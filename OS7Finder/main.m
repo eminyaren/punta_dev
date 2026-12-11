@@ -4051,6 +4051,7 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
     NSMutableArray   *fwdStack;
     NSMutableArray   *childControllers;
     OS7DirWatcher    *dirWatcher;
+    NSUInteger        dirLoadGen;
 }
 @end
 
@@ -4200,35 +4201,31 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
     [self reloadSidebarPlaces];
 }
 
-- (void) reloadCurrentDirectory
+static NSMutableArray *os7BuildDirectoryEntries(NSString *dirPath, NSArray *names, NSString *filter, BOOL showHidden)
 {
-    if (!win) {
-        [self ensureFinderWindow];
-    }
-    [entries removeAllObjects];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray *names = [fm directoryContentsAtPath: currentPath];
-    if (!names) names = [NSArray array];
-
     NSMutableArray *dirs = [NSMutableArray array];
     NSMutableArray *files = [NSMutableArray array];
+    NSUInteger i, count = [names count];
 
-    NSString *filter = searchField ? [[searchField stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
-    NSUInteger i;
-    for (i = 0; i < [names count]; i++) {
+    for (i = 0; i < count; i++) {
         NSString *name = [names objectAtIndex: i];
-        if ([name hasPrefix: @"."] && ![[NSUserDefaults standardUserDefaults] boolForKey: @"OS7FinderShowHidden"]) continue;
-        if (os7IsHiddenSystemEntryInDir(currentPath, name)) continue;
+        if ([name hasPrefix: @"."] && !showHidden) continue;
+        if (os7IsHiddenSystemEntryInDir(dirPath, name)) continue;
         if ([filter length] > 0 && [name rangeOfString: filter options: NSCaseInsensitiveSearch].location == NSNotFound) {
             continue;
         }
 
-        NSString *full = [currentPath stringByAppendingPathComponent: name];
+        NSString *full = [dirPath stringByAppendingPathComponent: name];
+        struct stat st;
         BOOL isDir = NO;
-        [fm fileExistsAtPath: full isDirectory: &isDir];
-
-        NSDictionary *attr = [fm fileAttributesAtPath: full traverseLink: YES];
-        unsigned long long sz = [[attr objectForKey: NSFileSize] unsignedLongLongValue];
+        unsigned long long sz = 0;
+        if (stat([full UTF8String], &st) == 0) {
+            isDir = S_ISDIR(st.st_mode) ? YES : NO;
+            sz = (unsigned long long)st.st_size;
+        } else if (lstat([full UTF8String], &st) == 0) {
+            isDir = S_ISDIR(st.st_mode) ? YES : NO;
+            sz = (unsigned long long)st.st_size;
+        }
 
         BOOL isApp = [name hasSuffix: @".app"];
         NSString *dispName = isDir
@@ -4256,16 +4253,75 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
         else       [files addObject: row];
     }
 
-    [entries addObjectsFromArray: dirs];
-    [entries addObjectsFromArray: files];
+    NSMutableArray *combined = [NSMutableArray arrayWithCapacity: [dirs count] + [files count]];
+    [combined addObjectsFromArray: dirs];
+    [combined addObjectsFromArray: files];
+    return combined;
+}
 
+- (void) _updateStatusBarCount
+{
+    NSString *freeStr = @"";
+    struct statvfs st;
+    if (statvfs([currentPath UTF8String], &st) == 0) {
+        unsigned long long avail = (unsigned long long)st.f_bavail * (unsigned long long)st.f_frsize;
+        freeStr = [NSString stringWithFormat: @"\n%@ available", formatBytes(avail)];
+    }
+    [statusLabel setStringValue: [NSString stringWithFormat: @"%lu items%@",
+                                  (unsigned long)[entries count], freeStr]];
+}
+
+- (void) _bgLoadDirectoryWorker: (NSDictionary *)req
+{
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSNumber *genNum   = [req objectForKey: @"gen"];
+    NSString *dirPath  = [req objectForKey: @"path"];
+    NSArray  *names    = [req objectForKey: @"names"];
+    NSString *filter   = [req objectForKey: @"filter"];
+    BOOL showHidden    = [[req objectForKey: @"showHidden"] boolValue];
+
+    NSMutableArray *built = os7BuildDirectoryEntries(dirPath, names, filter, showHidden);
+    NSDictionary *res = [NSDictionary dictionaryWithObjectsAndKeys:
+        genNum, @"gen",
+        built, @"entries",
+        nil];
+    [self performSelectorOnMainThread: @selector(_finishAsyncDirLoad:)
+                           withObject: res
+                        waitUntilDone: NO];
+    [pool release];
+}
+
+- (void) _finishAsyncDirLoad: (NSDictionary *)res
+{
+    NSUInteger gen = [[res objectForKey: @"gen"] unsignedIntegerValue];
+    if (gen != dirLoadGen) return;
+
+    NSArray *built = [res objectForKey: @"entries"];
+    [entries removeAllObjects];
+    if (built) [entries addObjectsFromArray: built];
     [self applyCurrentSort];
+    [tableView reloadData];
+    [self _updateStatusBarCount];
+}
+
+- (void) reloadCurrentDirectory
+{
+    if (!win) {
+        [self ensureFinderWindow];
+    }
+    dirLoadGen += 1;
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *names = [fm directoryContentsAtPath: currentPath];
+    if (!names) names = [NSArray array];
+
+    NSString *filter = searchField ? [[searchField stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+    BOOL showHidden = [[NSUserDefaults standardUserDefaults] boolForKey: @"OS7FinderShowHidden"];
 
     [self reloadSidebarPlaces];
     [pathField setStringValue: currentPath];
     [sidebar highlightPath: currentPath];
     [tableView setRootPath: currentPath];
-    [tableView reloadData];
 
     if ([self isInTrash]) {
         [trashBtn setTitle: @"Empty Trash"];
@@ -4281,15 +4337,29 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
         [win setTitle: [NSString stringWithFormat: @"%@ — %@", leaf, OS7L(@"Lighthouse", @"Lighthouse")]];
     }
 
-    /* Durum Çubuğu (Sol panel altı) */
-    NSString *freeStr = @"";
-    struct statvfs st;
-    if (statvfs([currentPath UTF8String], &st) == 0) {
-        unsigned long long avail = (unsigned long long)st.f_bavail * (unsigned long long)st.f_frsize;
-        freeStr = [NSString stringWithFormat: @"\n%@ available", formatBytes(avail)];
+    if ([names count] > 200) {
+        [entries removeAllObjects];
+        [tableView reloadData];
+        [statusLabel setStringValue: OS7L(@"Loading...", @"Loading...")];
+        NSDictionary *req = [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSNumber numberWithUnsignedInteger: dirLoadGen], @"gen",
+            currentPath, @"path",
+            names, @"names",
+            filter, @"filter",
+            [NSNumber numberWithBool: showHidden], @"showHidden",
+            nil];
+        [NSThread detachNewThreadSelector: @selector(_bgLoadDirectoryWorker:)
+                                 toTarget: self
+                               withObject: req];
+        return;
     }
-    [statusLabel setStringValue: [NSString stringWithFormat: @"%lu items%@",
-                                  (unsigned long)[entries count], freeStr]];
+
+    NSMutableArray *built = os7BuildDirectoryEntries(currentPath, names, filter, showHidden);
+    [entries removeAllObjects];
+    [entries addObjectsFromArray: built];
+    [self applyCurrentSort];
+    [tableView reloadData];
+    [self _updateStatusBarCount];
 }
 
 static NSInteger compareFinderEntries(id a, id b, void *ctx)

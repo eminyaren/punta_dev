@@ -10,7 +10,7 @@ APPS := OS7MenuServer OS7Dock OS7Finder OS7Web OS7Greeter OS7Activity \
         OS7Notes OS7Terminal OS7Settings OS7Preview OS7Screenshot \
         OS7Archive OS7Player OS7Software OS7Calendar
 
-.PHONY: all wm auth theme apps panes install clean iso help
+.PHONY: all wm auth theme apps panes install clean iso test help
 
 all: wm auth theme apps panes
 
@@ -47,10 +47,14 @@ clean:
 	done
 	$(call RUN_GS,$(MAKE) -C OS7PrefPanes clean || true)
 
+test:
+	python3 tests/run_tests.py
+
 help:
 	@echo "Punta OS Build Targets:"
 	@echo "  make all      - Build os7wm, OS7Auth, OS7Theme, all 15 apps, and 13 prefPanes"
 	@echo "  make wm       - Build os7wm only"
+	@echo "  make test     - Run automated verification and hygiene test suite"
 	@echo "  make install  - Run vm/install_os7.sh (root)"
 	@echo "  make iso      - Build bootable Live ISO (root)"
 	@echo "  make clean    - Clean all build artifacts"
