@@ -1,0 +1,276 @@
+#import <AppKit/AppKit.h>
+#import <PreferencePanes/NSPreferencePane.h>
+#import "../../OS7Kit/OS7Security.h"
+#import <time.h>
+#include <unistd.h>
+
+static NSString *capDT(NSString *cmd, int *exitCode)
+{
+    NSTask *t = [[[NSTask alloc] init] autorelease];
+    [t setLaunchPath: @"/bin/sh"];
+    [t setArguments: [NSArray arrayWithObjects: @"-c", cmd, nil]];
+    NSPipe *p = [NSPipe pipe];
+    [t setStandardOutput: p];
+    [t setStandardError: p];
+    @try {
+        [t launch];
+        NSData *d = [[p fileHandleForReading] readDataToEndOfFile];
+        [t waitUntilExit];
+        if (exitCode) *exitCode = [t terminationStatus];
+        return [[[NSString alloc] initWithData: d encoding: NSUTF8StringEncoding] autorelease];
+    } @catch (NSException *e) {
+        if (exitCode) *exitCode = -1;
+        return @"";
+    }
+}
+
+static NSString *gLastDTError = nil;
+
+static int runPrivDT(NSString *subcmd)
+{
+    int rc = 1;
+    NSString *out = nil;
+    [gLastDTError release];
+    gLastDTError = nil;
+
+    capDT([NSString stringWithFormat: @"sudo -n %@ >/dev/null 2>&1", subcmd], &rc);
+    if (rc == 0) return 0;
+
+    const char *ask = (access("/usr/local/bin/os7-askpass", X_OK) == 0) ? "/usr/local/bin/os7-askpass"
+                    : (access("/usr/bin/os7-askpass", X_OK) == 0) ? "/usr/bin/os7-askpass" : NULL;
+    if (ask) {
+        out = capDT([NSString stringWithFormat: @"SUDO_ASKPASS='%s' sudo -A %@", ask, subcmd], &rc);
+        if (rc == 0) return 0;
+    } else {
+        out = capDT(subcmd, &rc);
+        if (rc == 0) return 0;
+    }
+    if (out && [out length] > 0) {
+        gLastDTError = [[out stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]] retain];
+    }
+    return rc;
+}
+
+@interface OS7DateTimePane : NSPreferencePane
+{
+    NSTextField *liveClockLabel;
+    NSButton *ntpCheck;
+    NSTextField *dateField;
+    NSTextField *timeField;
+    NSButton *applyTimeBtn;
+    NSPopUpButton *tzPopup;
+    NSButton *applyTzBtn;
+    NSTextField *statusLabel;
+    NSTimer *clockTimer;
+}
+@end
+
+@implementation OS7DateTimePane
+
+- (void) dealloc
+{
+    [clockTimer invalidate];
+    [clockTimer release];
+    [super dealloc];
+}
+
+- (void) _updateClock: (NSTimer *)t
+{
+    time_t raw = time(NULL);
+    struct tm *tmInfo = localtime(&raw);
+    char buf[96];
+    if (tmInfo && strftime(buf, sizeof(buf), "%Y-%m-%d   %H:%M:%S   (%Z)", tmInfo) > 0) {
+        [liveClockLabel setStringValue: [NSString stringWithUTF8String: buf]];
+    }
+}
+
+- (void) _refreshState
+{
+    int rc = 0;
+    NSString *ntpOut = [capDT(@"timedatectl show -p NTP --value 2>/dev/null", &rc)
+                        stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    BOOL ntpOn = ([ntpOut isEqualToString: @"yes"] || [ntpOut isEqualToString: @"1"]);
+    [ntpCheck setState: (ntpOn ? NSOnState : NSOffState)];
+
+    [dateField setEnabled: !ntpOn];
+    [timeField setEnabled: !ntpOn];
+    [applyTimeBtn setEnabled: !ntpOn];
+
+    time_t raw = time(NULL);
+    struct tm *tmInfo = localtime(&raw);
+    char dbuf[32], tbuf[32];
+    if (tmInfo) {
+        strftime(dbuf, sizeof(dbuf), "%Y-%m-%d", tmInfo);
+        strftime(tbuf, sizeof(tbuf), "%H:%M:%S", tmInfo);
+        [dateField setStringValue: [NSString stringWithUTF8String: dbuf]];
+        [timeField setStringValue: [NSString stringWithUTF8String: tbuf]];
+    }
+
+    NSString *curTz = [capDT(@"timedatectl show -p Timezone --value 2>/dev/null", &rc)
+                       stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!curTz || [curTz length] == 0) {
+        curTz = [capDT(@"cat /etc/timezone 2>/dev/null", &rc)
+                 stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    }
+    if (curTz && [curTz length] > 0) {
+        if (![tzPopup itemWithTitle: curTz]) {
+            [tzPopup addItemWithTitle: curTz];
+        }
+        [tzPopup selectItemWithTitle: curTz];
+    }
+    [self _updateClock: nil];
+}
+
+- (NSView *) loadMainView
+{
+    if (_mainView) return _mainView;
+    NSView *v = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 520, 310)] autorelease];
+
+    NSTextField *hdr = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 276, 480, 20)] autorelease];
+    [hdr setStringValue: @"System Date, Time & Time Zone"];
+    [hdr setFont: [NSFont boldSystemFontOfSize: 13.0]];
+    [hdr setBezeled: NO]; [hdr setDrawsBackground: NO]; [hdr setEditable: NO];
+    [v addSubview: hdr];
+
+    liveClockLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 244, 480, 24)] autorelease];
+    [liveClockLabel setFont: [NSFont boldSystemFontOfSize: 16.0]];
+    [liveClockLabel setTextColor: [NSColor colorWithCalibratedRed: 0.14 green: 0.30 blue: 0.50 alpha: 1.0]];
+    [liveClockLabel setBezeled: NO]; [liveClockLabel setDrawsBackground: NO]; [liveClockLabel setEditable: NO];
+    [v addSubview: liveClockLabel];
+
+    ntpCheck = [[[NSButton alloc] initWithFrame: NSMakeRect(20, 208, 420, 22)] autorelease];
+    [ntpCheck setButtonType: NSSwitchButton];
+    [ntpCheck setTitle: @"Set date and time automatically (Internet NTP sync)"];
+    [ntpCheck setTarget: self];
+    [ntpCheck setAction: @selector(onToggleNTP:)];
+    [v addSubview: ntpCheck];
+
+    NSBox *dtBox = [[[NSBox alloc] initWithFrame: NSMakeRect(20, 122, 480, 76)] autorelease];
+    [dtBox setTitle: @"Manual Date & Time"];
+    [dtBox setTitleFont: [NSFont boldSystemFontOfSize: 11.5]];
+    [v addSubview: dtBox];
+
+    NSTextField *dl = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, 18, 42, 18)] autorelease];
+    [dl setStringValue: @"Date:"];
+    [dl setBezeled: NO]; [dl setDrawsBackground: NO]; [dl setEditable: NO];
+    [dtBox addSubview: dl];
+
+    dateField = [[[NSTextField alloc] initWithFrame: NSMakeRect(58, 15, 112, 24)] autorelease];
+    [dtBox addSubview: dateField];
+
+    NSTextField *tl = [[[NSTextField alloc] initWithFrame: NSMakeRect(182, 18, 44, 18)] autorelease];
+    [tl setStringValue: @"Time:"];
+    [tl setBezeled: NO]; [tl setDrawsBackground: NO]; [tl setEditable: NO];
+    [dtBox addSubview: tl];
+
+    timeField = [[[NSTextField alloc] initWithFrame: NSMakeRect(228, 15, 96, 24)] autorelease];
+    [dtBox addSubview: timeField];
+
+    applyTimeBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(338, 14, 126, 26)] autorelease];
+    [applyTimeBtn setTitle: @"Apply Date & Time"];
+    [applyTimeBtn setTarget: self];
+    [applyTimeBtn setAction: @selector(onApplyDateTime:)];
+    [dtBox addSubview: applyTimeBtn];
+
+    NSBox *tzBox = [[[NSBox alloc] initWithFrame: NSMakeRect(20, 40, 480, 72)] autorelease];
+    [tzBox setTitle: @"Time Zone"];
+    [tzBox setTitleFont: [NSFont boldSystemFontOfSize: 11.5]];
+    [v addSubview: tzBox];
+
+    tzPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(14, 14, 310, 26) pullsDown: NO] autorelease];
+    [tzBox addSubview: tzPopup];
+
+    int rc = 0;
+    NSString *zones = capDT(@"timedatectl list-timezones 2>/dev/null", &rc);
+    NSArray *zLines = [zones componentsSeparatedByString: @"\n"];
+    NSUInteger i;
+    for (i = 0; i < [zLines count]; i++) {
+        NSString *z = [[zLines objectAtIndex: i] stringByTrimmingCharactersInSet:
+                       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if ([z length] > 0) [tzPopup addItemWithTitle: z];
+    }
+    if ([tzPopup numberOfItems] == 0) {
+        [tzPopup addItemsWithTitles: [NSArray arrayWithObjects:
+            @"UTC", @"Europe/Istanbul", @"Europe/London", @"Europe/Berlin",
+            @"America/New_York", @"America/Los_Angeles", @"Asia/Tokyo", nil]];
+    }
+
+    applyTzBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(338, 14, 126, 26)] autorelease];
+    [applyTzBtn setTitle: @"Apply Time Zone"];
+    [applyTzBtn setTarget: self];
+    [applyTzBtn setAction: @selector(onApplyTimezone:)];
+    [tzBox addSubview: applyTzBtn];
+
+    statusLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 12, 480, 18)] autorelease];
+    [statusLabel setFont: [NSFont systemFontOfSize: 11.0]];
+    [statusLabel setTextColor: [NSColor darkGrayColor]];
+    [statusLabel setBezeled: NO]; [statusLabel setDrawsBackground: NO]; [statusLabel setEditable: NO];
+    [v addSubview: statusLabel];
+
+    [self _refreshState];
+
+    clockTimer = [[NSTimer scheduledTimerWithTimeInterval: 1.0
+                                                  target: self
+                                                selector: @selector(_updateClock:)
+                                                userInfo: nil
+                                                 repeats: YES] retain];
+
+    _mainView = [v retain];
+    return v;
+}
+
+- (void) onToggleNTP: (id)sender
+{
+    BOOL wantOn = ([ntpCheck state] == NSOnState);
+    int rc = runPrivDT(wantOn ? @"timedatectl set-ntp true" : @"timedatectl set-ntp false");
+    if (rc == 0) {
+        [statusLabel setStringValue: wantOn
+            ? @"Internet time sync (NTP) enabled."
+            : @"Internet time sync (NTP) disabled. You can now set date & time manually."];
+    } else {
+        [statusLabel setStringValue: gLastDTError ? gLastDTError : @"Permission denied or failed to toggle NTP."];
+    }
+    [self _refreshState];
+}
+
+- (void) onApplyDateTime: (id)sender
+{
+    NSString *d = [[dateField stringValue] stringByTrimmingCharactersInSet:
+                   [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *t = [[timeField stringValue] stringByTrimmingCharactersInSet:
+                   [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSCharacterSet *dtAllowed = [NSCharacterSet characterSetWithCharactersInString: @"0123456789-:"];
+    if ([d length] < 8 || [t length] < 5 ||
+        [[d stringByTrimmingCharactersInSet: dtAllowed] length] > 0 ||
+        [[t stringByTrimmingCharactersInSet: dtAllowed] length] > 0) {
+        [statusLabel setStringValue: @"Format must be YYYY-MM-DD and HH:MM:SS"];
+        return;
+    }
+    NSString *cmd = [NSString stringWithFormat: @"timedatectl set-time %@",
+        os7ShellQuote([NSString stringWithFormat: @"%@ %@", d, t])];
+    int rc = runPrivDT(cmd);
+    if (rc == 0) {
+        [statusLabel setStringValue: [NSString stringWithFormat: @"Date & time updated to %@ %@", d, t]];
+        [[NSDistributedNotificationCenter defaultCenter]
+            postNotificationName: @"OS7MenuBarConfigChanged" object: nil];
+    } else {
+        [statusLabel setStringValue: @"Failed to set date & time (disable NTP first or check format)."];
+    }
+    [self _refreshState];
+}
+
+- (void) onApplyTimezone: (id)sender
+{
+    NSString *tz = [tzPopup titleOfSelectedItem];
+    if (!tz || [tz length] == 0) return;
+    int rc = runPrivDT([NSString stringWithFormat: @"timedatectl set-timezone '%@'", tz]);
+    if (rc == 0) {
+        [statusLabel setStringValue: [NSString stringWithFormat: @"Time zone set to %@", tz]];
+        [[NSDistributedNotificationCenter defaultCenter]
+            postNotificationName: @"OS7MenuBarConfigChanged" object: nil];
+    } else {
+        [statusLabel setStringValue: gLastDTError ? gLastDTError : @"Failed to set time zone."];
+    }
+    [self _refreshState];
+}
+@end

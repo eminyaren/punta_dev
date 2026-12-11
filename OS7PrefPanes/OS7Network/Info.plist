@@ -1,0 +1,4 @@
+{
+    NSPrincipalClass = OS7NetworkPane;
+    NSPrefPaneIconLabel = "OS7 Network";
+}

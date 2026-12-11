@@ -1,0 +1,13 @@
+include $(GNUSTEP_MAKEFILES)/common.make
+
+BUNDLE_NAME = OS7Sound
+BUNDLE_EXTENSION = .prefPane
+OS7Sound_OBJC_FILES = OS7SoundPane.m
+OS7Sound_RESOURCE_FILES = icon.tiff
+OS7Sound_PRINCIPAL_CLASS = OS7SoundPane
+OS7Sound_BUNDLE_LIBS += -lPreferencePanes -lm
+
+GNUSTEP_INSTALLATION_DOMAIN = USER
+BUNDLE_INSTALL_DIR = $(GNUSTEP_USER_LIBRARY)/PreferencePanes
+
+include $(GNUSTEP_MAKEFILES)/bundle.make

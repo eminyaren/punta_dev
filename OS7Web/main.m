@@ -1,0 +1,3216 @@
+#import <AppKit/AppKit.h>
+#import "../OS7Kit/OS7Kit.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <wpe/webkit.h>
+#include <wpe/fdo.h>
+#include <wpe/unstable/fdo-shm.h>
+#include <wayland-server-core.h>
+
+#define TOOLBAR_HEIGHT  34.0
+#define BMBAR_HEIGHT    24.0
+#define TABBAR_HEIGHT   26.0
+#define FINDBAR_HEIGHT  28.0
+#define HEADER_HEIGHT   (TOOLBAR_HEIGHT + BMBAR_HEIGHT + TABBAR_HEIGHT)
+#define HOME_URL        @"https://duckduckgo.com"
+
+static NSString *os7WebHomeURL(void)
+{
+    NSString *h = [[NSUserDefaults standardUserDefaults] stringForKey: @"OS7WebHomePage"];
+    return (h && [h length] > 0) ? h : HOME_URL;
+}
+
+static NSString *os7WebDownloadDir(void)
+{
+    NSString *d = [[NSUserDefaults standardUserDefaults] stringForKey: @"OS7WebDownloadDir"];
+    if (!d || [d length] == 0) {
+        d = [NSHomeDirectory() stringByAppendingPathComponent: @"Downloads"];
+    }
+    [[NSFileManager defaultManager] createDirectoryAtPath: d
+                              withIntermediateDirectories: YES
+                                               attributes: nil
+                                                    error: NULL];
+    return d;
+}
+
+static NSString *os7WebDataDir(void)
+{
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent: @"GNUstep/Library/OS7Web"];
+    [[NSFileManager defaultManager] createDirectoryAtPath: dir
+                              withIntermediateDirectories: YES
+                                               attributes: nil
+                                                    error: NULL];
+    return dir;
+}
+
+/* Paylaşılan kalıcı & gizli ağ oturumları */
+static WebKitNetworkSession *gSharedNetSession    = NULL;
+static WebKitNetworkSession *gEphemeralNetSession = NULL;
+static NSMutableArray       *gDownloads           = nil;
+
+/* ============================================================================
+ * OS7WebView: Her Sekmenin Kendi WPE WebKit SHM Görünümü
+ * ============================================================================ */
+@class OS7WebView;
+
+@protocol OS7WebViewDelegate
+- (void) webViewDidUpdate: (OS7WebView *)wv;
+- (void) webView: (OS7WebView *)wv openNewTabWithURL: (NSString *)url;
+- (void) webViewDownloadStatus: (NSString *)statusText;
+- (void) webViewDownloadStarted;
+- (void) webViewDownloadsUpdated;
+- (void) webView: (OS7WebView *)wv didUpdateFindMatches: (int)count;
+- (void) webView: (OS7WebView *)wv didReceiveConsoleLog: (NSString *)msg;
+- (void) webView: (OS7WebView *)wv didFinishSourceHTML: (NSString *)html action: (NSString *)act;
+- (void) webViewShortcutAction: (NSString *)actName arg: (NSInteger)arg;
+@end
+
+@interface OS7WebView : NSView
+{
+    struct wpe_view_backend_exportable_fdo *exportable;
+    struct wpe_view_backend *wpeBackend;
+    WebKitWebView *webView;
+    NSBitmapImageRep *frameRep;
+    unsigned char *pixelBuf;
+    int bufW;
+    int bufH;
+    BOOL tabActive;
+    BOOL frameCompletePending;
+    BOOL isShutDown;
+    BOOL isSleeping;
+    NSString *sleepingURI;
+    NSTimeInterval lastActiveTime;
+    NSTimeInterval lastFrameTime;
+    id delegate;
+    NSString *currentTitle;
+    NSString *currentURI;
+    double loadProgress;
+    BOOL isPrivate;
+    BOOL hasTLSError;
+    int curCursorKind; /* 0:arrow, 1:hand, 2:ibeam */
+    BOOL btn1Down;
+    NSString *hoverLinkURI;
+    NSString *hoverImageURI;
+    NSString *hoverMediaURI;
+    NSString *ctxLinkURI;
+    NSString *ctxImageURI;
+    NSString *ctxMediaURI;
+    NSTrackingRectTag trackTag;
+    NSTimeInterval lastCursorCheck;
+    NSTimeInterval lastDragSel;
+    int dragStartX;
+    int dragStartY;
+    BOOL didDragSelect;
+}
+- (id) initWithFrame: (NSRect)frame ephemeral: (BOOL)priv;
+- (void) setDelegate: (id)del;
+- (void) setTabActive: (BOOL)active;
+- (void) flushPendingFrame;
+- (void) suspendToSleep;
+- (BOOL) isSleeping;
+- (NSTimeInterval) lastActiveTime;
+- (void) handleWebProcessTerminated: (WebKitWebProcessTerminationReason)reason;
+- (void) shutdown;
+- (BOOL) isPrivate;
+- (BOOL) hasTLSError;
+- (BOOL) isMuted;
+- (void) setMuted: (BOOL)m;
+- (void) toggleMute;
+- (void) loadURLString: (NSString *)urlStr;
+- (void) goBack;
+- (void) goForward;
+- (void) reload;
+- (void) stopLoading;
+- (void) zoomIn;
+- (void) zoomOut;
+- (void) applySettingsToWebView;
+- (void) zoomReset;
+- (void) findText: (NSString *)q;
+- (void) findNext;
+- (void) findPrevious;
+- (void) findFinish;
+- (void) requestPageSourceForAction: (NSString *)act;
+- (void) evalJavaScript: (NSString *)js;
+- (void) execEditCommand: (const char *)cmd;
+- (void) copyToPasteboard;
+- (void) cutToPasteboard;
+- (void) pasteFromPasteboard;
+- (NSString *) currentTitle;
+- (NSString *) currentURI;
+- (double) loadProgress;
+- (void) updateFrameFromShm: (struct wpe_fdo_shm_exported_buffer *)buffer;
+- (void) notifyURIChanged;
+- (void) notifyTitleChanged;
+- (void) notifyProgressChanged;
+- (void) requestNewTabWithURI: (const char *)uri;
+- (void) updateCursorKind: (int)kind linkURI: (const char *)uri imageURI: (const char *)imgUri mediaURI: (const char *)medUri;
+@end
+
+/* WPE / WebKit C Geri Çağrıları */
+static void on_export_shm_buffer(void *data, struct wpe_fdo_shm_exported_buffer *buffer)
+{
+    OS7WebView *view = (OS7WebView *)data;
+    [view updateFrameFromShm: buffer];
+}
+
+static void on_uri_changed(GObject *obj, GParamSpec *pspec, gpointer user_data)
+{
+    (void)obj; (void)pspec;
+    [(OS7WebView *)user_data notifyURIChanged];
+}
+
+static void on_title_changed(GObject *obj, GParamSpec *pspec, gpointer user_data)
+{
+    (void)obj; (void)pspec;
+    [(OS7WebView *)user_data notifyTitleChanged];
+}
+
+static void on_progress_changed(GObject *obj, GParamSpec *pspec, gpointer user_data)
+{
+    (void)obj; (void)pspec;
+    [(OS7WebView *)user_data notifyProgressChanged];
+}
+
+static WebKitWebView *on_create_web_view(WebKitWebView *wv, WebKitNavigationAction *action, gpointer user_data)
+{
+    (void)wv;
+    WebKitURIRequest *req = webkit_navigation_action_get_request(action);
+    if (req) {
+        const char *uri = webkit_uri_request_get_uri(req);
+        if (uri) {
+            [(OS7WebView *)user_data requestNewTabWithURI: uri];
+        }
+    }
+    return NULL;
+}
+
+static void on_mouse_target_changed(WebKitWebView *wv,
+                                    WebKitHitTestResult *hit,
+                                    guint modifiers,
+                                    gpointer user_data)
+{
+    (void)wv; (void)modifiers;
+    int kind = 0;
+    const char *link = NULL;
+    const char *img  = NULL;
+    const char *med  = NULL;
+    if (hit) {
+        if (webkit_hit_test_result_context_is_link(hit)) {
+            kind = 1;
+            link = webkit_hit_test_result_get_link_uri(hit);
+        } else if (webkit_hit_test_result_context_is_editable(hit) ||
+                   webkit_hit_test_result_context_is_selection(hit)) {
+            kind = 2;
+        }
+        if (webkit_hit_test_result_context_is_image(hit)) {
+            img = webkit_hit_test_result_get_image_uri(hit);
+        }
+        if (webkit_hit_test_result_context_is_media(hit)) {
+            med = webkit_hit_test_result_get_media_uri(hit);
+        }
+    }
+    [(OS7WebView *)user_data updateCursorKind: kind linkURI: link imageURI: img mediaURI: med];
+}
+
+/* İndirme Yöneticisi C Geri Çağrıları */
+static id gDownloadDelegate = nil;
+static BOOL gForceAskSaveDestination = NO;
+
+static NSMutableDictionary *findDownloadEntry(WebKitDownload *dl)
+{
+    if (!gDownloads) return nil;
+    NSValue *ptrVal = [NSValue valueWithPointer: dl];
+    NSUInteger i;
+    for (i = 0; i < [gDownloads count]; i++) {
+        NSMutableDictionary *d = [gDownloads objectAtIndex: i];
+        if ([[d objectForKey: @"ptr"] isEqual: ptrVal]) return d;
+    }
+    return nil;
+}
+
+static gboolean on_decide_destination(WebKitDownload *download,
+                                      const gchar *suggested_filename,
+                                      gpointer user_data)
+{
+    (void)user_data;
+    NSString *dlDir = os7WebDownloadDir();
+    NSString *fname = (suggested_filename && strlen(suggested_filename) > 0)
+        ? [NSString stringWithUTF8String: suggested_filename]
+        : @"download.bin";
+
+    NSString *destPath = [dlDir stringByAppendingPathComponent: fname];
+    BOOL askSave = gForceAskSaveDestination || [[NSUserDefaults standardUserDefaults] boolForKey: @"OS7WebAskDownload"];
+    gForceAskSaveDestination = NO;
+    if (askSave) {
+        NSSavePanel *sp = [NSSavePanel savePanel];
+        [sp setDirectory: dlDir];
+        if ([sp runModalForDirectory: dlDir file: fname] == NSOKButton && [sp filename]) {
+            destPath = [sp filename];
+        } else {
+            webkit_download_cancel(download);
+            return TRUE;
+        }
+    }
+    webkit_download_set_destination(download, [destPath UTF8String]);
+
+    NSMutableDictionary *entry = findDownloadEntry(download);
+    if (entry) {
+        [entry setObject: [destPath lastPathComponent] forKey: @"filename"];
+        [entry setObject: destPath forKey: @"path"];
+        [entry setObject: @"Downloading" forKey: @"status"];
+    }
+    if (gDownloadDelegate) {
+        NSString *msg = [NSString stringWithFormat: @"İndiriliyor: %@ -> %@", [destPath lastPathComponent], dlDir];
+        [gDownloadDelegate webViewDownloadStatus: msg];
+        [gDownloadDelegate webViewDownloadsUpdated];
+    }
+    return TRUE;
+}
+
+static void on_download_progress(GObject *obj, GParamSpec *pspec, gpointer user_data)
+{
+    (void)pspec; (void)user_data;
+    WebKitDownload *dl = WEBKIT_DOWNLOAD(obj);
+    NSMutableDictionary *entry = findDownloadEntry(dl);
+    if (entry) {
+        double p = webkit_download_get_estimated_progress(dl);
+        [entry setObject: [NSNumber numberWithDouble: p] forKey: @"progress"];
+        if (gDownloadDelegate) [gDownloadDelegate webViewDownloadsUpdated];
+    }
+}
+
+static void on_download_failed(WebKitDownload *download, GError *error, gpointer user_data)
+{
+    (void)user_data;
+    NSMutableDictionary *entry = findDownloadEntry(download);
+    if (entry) {
+        NSString *err = (error && error->message) ? [NSString stringWithUTF8String: error->message] : @"Failed";
+        [entry setObject: [NSString stringWithFormat: @"Failed: %@", err] forKey: @"status"];
+        if (gDownloadDelegate) [gDownloadDelegate webViewDownloadsUpdated];
+    }
+}
+
+static void on_download_finished(WebKitDownload *download, gpointer user_data)
+{
+    (void)user_data;
+    const gchar *dest = webkit_download_get_destination(download);
+    NSString *fname = dest ? [[NSString stringWithUTF8String: dest] lastPathComponent] : @"dosya";
+    NSMutableDictionary *entry = findDownloadEntry(download);
+    if (entry) {
+        [entry setObject: [NSNumber numberWithDouble: 1.0] forKey: @"progress"];
+        if (![[entry objectForKey: @"status"] hasPrefix: @"Failed"]) {
+            [entry setObject: @"Completed" forKey: @"status"];
+        }
+    }
+    if (gDownloadDelegate) {
+        NSString *msg = [NSString stringWithFormat: @"İndirildi: ~/Downloads/%@", fname];
+        [gDownloadDelegate webViewDownloadStatus: msg];
+        [gDownloadDelegate webViewDownloadsUpdated];
+    }
+}
+
+static void on_download_started(WebKitNetworkSession *session,
+                                WebKitDownload *download,
+                                gpointer user_data)
+{
+    (void)session; (void)user_data;
+    if (!gDownloads) gDownloads = [[NSMutableArray alloc] init];
+    NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+        [NSValue valueWithPointer: download], @"ptr",
+        @"download", @"filename",
+        @"", @"path",
+        [NSNumber numberWithDouble: 0.0], @"progress",
+        @"Starting", @"status",
+        nil];
+    [gDownloads insertObject: entry atIndex: 0];
+    g_object_ref(download);
+    g_signal_connect(download, "decide-destination",          G_CALLBACK(on_decide_destination), NULL);
+    g_signal_connect(download, "notify::estimated-progress",  G_CALLBACK(on_download_progress),  NULL);
+    g_signal_connect(download, "failed",                      G_CALLBACK(on_download_failed),    NULL);
+    g_signal_connect(download, "finished",                    G_CALLBACK(on_download_finished),  NULL);
+    if (gDownloadDelegate) [gDownloadDelegate webViewDownloadStarted];
+}
+
+static gboolean on_script_dialog(WebKitWebView *wv,
+                                 WebKitScriptDialog *dialog,
+                                 gpointer user_data)
+{
+    (void)wv; (void)user_data;
+    WebKitScriptDialogType dtype = webkit_script_dialog_get_dialog_type(dialog);
+    const gchar *msgC = webkit_script_dialog_get_message(dialog);
+    NSString *msg = msgC ? [NSString stringWithUTF8String: msgC] : @"";
+
+    NSAlert *al = [[[NSAlert alloc] init] autorelease];
+    [al setMessageText: @"OS7Web"];
+    [al setInformativeText: msg];
+
+    if (dtype == WEBKIT_SCRIPT_DIALOG_ALERT) {
+        [al addButtonWithTitle: @"OK"];
+        [al runModal];
+    } else if (dtype == WEBKIT_SCRIPT_DIALOG_CONFIRM ||
+               dtype == WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM) {
+        [al addButtonWithTitle: @"OK"];
+        [al addButtonWithTitle: @"Cancel"];
+        NSInteger res = [al runModal];
+        webkit_script_dialog_confirm_set_confirmed(dialog, (res == NSAlertFirstButtonReturn));
+    } else if (dtype == WEBKIT_SCRIPT_DIALOG_PROMPT) {
+        const gchar *defC = webkit_script_dialog_prompt_get_default_text(dialog);
+        NSTextField *tf = [[[NSTextField alloc] initWithFrame: NSMakeRect(0, 0, 260, 24)] autorelease];
+        if (defC) [tf setStringValue: [NSString stringWithUTF8String: defC]];
+        [al setAccessoryView: tf];
+        [al addButtonWithTitle: @"OK"];
+        [al addButtonWithTitle: @"Cancel"];
+        NSInteger res = [al runModal];
+        if (res == NSAlertFirstButtonReturn) {
+            webkit_script_dialog_prompt_set_text(dialog, [[tf stringValue] UTF8String]);
+        }
+    }
+    return TRUE;
+}
+
+static gboolean on_tls_error(WebKitWebView *wv,
+                             const gchar *failing_uri,
+                             GTlsCertificate *certificate,
+                             GTlsCertificateFlags errors,
+                             gpointer user_data)
+{
+    (void)errors;
+    OS7WebView *view = (OS7WebView *)user_data;
+    NSString *uriStr = failing_uri ? [NSString stringWithUTF8String: failing_uri] : @"";
+    NSURL *u = [NSURL URLWithString: uriStr];
+    NSString *host = [u host] ? [u host] : uriStr;
+
+    NSAlert *al = [[[NSAlert alloc] init] autorelease];
+    [al setMessageText: @"Security Warning — Invalid Certificate"];
+    [al setInformativeText: [NSString stringWithFormat:
+        @"The certificate for \"%@\" is not trusted or has expired.", host]];
+    [al addButtonWithTitle: @"Go Back"];
+    [al addButtonWithTitle: @"Continue Anyway"];
+    if ([al runModal] == NSAlertSecondButtonReturn && certificate && host) {
+        webkit_network_session_allow_tls_certificate_for_host(
+            webkit_web_view_get_network_session(wv), certificate, [host UTF8String]);
+        webkit_web_view_load_uri(wv, [uriStr UTF8String]);
+        return TRUE;
+    }
+    (void)view;
+    return TRUE;
+}
+
+static void on_find_counted(WebKitFindController *fc, guint match_count, gpointer user_data)
+{
+    (void)fc;
+    OS7WebView *view = (OS7WebView *)user_data;
+    if (view) [view notifyFindMatches: (int)match_count];
+}
+
+static void on_find_failed(WebKitFindController *fc, gpointer user_data)
+{
+    (void)fc;
+    OS7WebView *view = (OS7WebView *)user_data;
+    if (view) [view notifyFindMatches: 0];
+}
+
+static void os7ApplyCookiePolicy(WebKitNetworkSession *sess)
+{
+    if (!sess) return;
+    WebKitCookieManager *cm = webkit_network_session_get_cookie_manager(sess);
+    if (!cm) return;
+    NSInteger pol = [[NSUserDefaults standardUserDefaults] integerForKey: @"OS7WebCookiePolicy"];
+    WebKitCookieAcceptPolicy wkPol = WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS;
+    if (pol == 1) wkPol = WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY;
+    else if (pol == 2) wkPol = WEBKIT_COOKIE_POLICY_ACCEPT_NEVER;
+    webkit_cookie_manager_set_accept_policy(cm, wkPol);
+}
+
+static unsigned int os7SystemRAMMB(void)
+{
+    static unsigned int cachedMB = 0;
+    if (cachedMB == 0) {
+        long pages = sysconf(_SC_PHYS_PAGES);
+        long pageSz = sysconf(_SC_PAGE_SIZE);
+        cachedMB = 2048;
+        if (pages > 0 && pageSz > 0) {
+            unsigned long long bytes = (unsigned long long)pages * (unsigned long long)pageSz;
+            cachedMB = (unsigned int)(bytes / (1024ULL * 1024ULL));
+            if (cachedMB < 128) cachedMB = 512;
+        }
+    }
+    return cachedMB;
+}
+
+static WebKitUserContentManager *gSharedUserContentMgr = NULL;
+
+static WebKitUserContentManager *getSharedUserContentManager(void)
+{
+    if (gSharedUserContentMgr == NULL) {
+        gSharedUserContentMgr = webkit_user_content_manager_new();
+        /* Scroll tabanlı tembel yükleme: ekran dışı görsel ve iframe'leri kaydırdıkça yükle (video/MSE'ye dokunma) */
+        static const char *kLazyScript =
+            "(function(){"
+            "function applyLazy(el){"
+            "  if(!el||el.nodeType!==1) return;"
+            "  var t=el.tagName;"
+            "  if(t==='IMG'){"
+            "    if(!el.hasAttribute('loading')) el.setAttribute('loading','lazy');"
+            "    if(!el.hasAttribute('decoding')) el.setAttribute('decoding','async');"
+            "  } else if(t==='IFRAME'){"
+            "    if(!el.hasAttribute('loading')) el.setAttribute('loading','lazy');"
+            "  }"
+            "}"
+            "function scan(r){"
+            "  if(!r||!r.querySelectorAll) return;"
+            "  var l=r.querySelectorAll('img,iframe');"
+            "  for(var i=0;i<l.length;i++) applyLazy(l[i]);"
+            "}"
+            "document.addEventListener('DOMContentLoaded',function(){scan(document);},{once:true});"
+            "var obs=new MutationObserver(function(ms){"
+            "  for(var i=0;i<ms.length;i++){"
+            "    var a=ms[i].addedNodes;"
+            "    for(var j=0;j<a.length;j++){"
+            "      var n=a[j];"
+            "      if(n&&n.nodeType===1){applyLazy(n);if(n.children&&n.children.length)scan(n);}"
+            "    }"
+            "  }"
+            "});"
+            "function start(){if(document.documentElement)obs.observe(document.documentElement,{childList:true,subtree:true});}"
+            "if(document.documentElement) start();"
+            "else document.addEventListener('readystatechange',start,{once:true});"
+            "})();";
+        WebKitUserScript *script = webkit_user_script_new(
+            kLazyScript,
+            WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+            NULL, NULL);
+        webkit_user_content_manager_add_script(gSharedUserContentMgr, script);
+        webkit_user_script_unref(script);
+    }
+    return gSharedUserContentMgr;
+}
+
+static void on_web_process_terminated(WebKitWebView *wv, WebKitWebProcessTerminationReason reason, gpointer data)
+{
+    OS7WebView *view = (OS7WebView *)data;
+    if (view) [view handleWebProcessTerminated: reason];
+}
+
+static WebKitWebContext *gSharedWebContext = NULL;
+
+static WebKitWebContext *getSharedWebContext(void)
+{
+    if (gSharedWebContext == NULL) {
+        unsigned int totalMB = os7SystemRAMMB();
+        BOOL lowRAM = (totalMB <= 1024);
+        unsigned int limitMB = (totalMB * 55) / 100;
+        if (limitMB < 320) limitMB = 320;
+        if (limitMB > 1536) limitMB = 1536;
+
+        WebKitMemoryPressureSettings *mps = webkit_memory_pressure_settings_new();
+        webkit_memory_pressure_settings_set_memory_limit(mps, limitMB);
+        webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.45);
+        webkit_memory_pressure_settings_set_strict_threshold(mps, 0.70);
+        webkit_memory_pressure_settings_set_kill_threshold(mps, 0.0);
+        webkit_memory_pressure_settings_set_poll_interval(mps, lowRAM ? 5.0 : 10.0);
+
+        webkit_network_session_set_memory_pressure_settings(mps);
+        gSharedWebContext = WEBKIT_WEB_CONTEXT(g_object_new(
+            WEBKIT_TYPE_WEB_CONTEXT,
+            "memory-pressure-settings", mps,
+            NULL));
+        webkit_memory_pressure_settings_free(mps);
+
+        webkit_web_context_set_cache_model(
+            gSharedWebContext,
+            lowRAM ? WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER : WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);
+    }
+    return gSharedWebContext;
+}
+
+static WebKitNetworkSession *getSharedNetworkSession(void)
+{
+    if (gSharedNetSession == NULL) {
+        getSharedWebContext();
+        NSString *base = os7WebDataDir();
+        NSString *dataDir  = [base stringByAppendingPathComponent: @"data"];
+        NSString *cacheDir = [base stringByAppendingPathComponent: @"cache"];
+        [[NSFileManager defaultManager] createDirectoryAtPath: dataDir
+                                  withIntermediateDirectories: YES
+                                                   attributes: nil
+                                                        error: NULL];
+        [[NSFileManager defaultManager] createDirectoryAtPath: cacheDir
+                                  withIntermediateDirectories: YES
+                                                   attributes: nil
+                                                        error: NULL];
+
+        gSharedNetSession = webkit_network_session_new([dataDir UTF8String], [cacheDir UTF8String]);
+        g_signal_connect(gSharedNetSession, "download-started", G_CALLBACK(on_download_started), NULL);
+        os7ApplyCookiePolicy(gSharedNetSession);
+    }
+    return gSharedNetSession;
+}
+
+static WebKitNetworkSession *getEphemeralNetworkSession(void)
+{
+    if (gEphemeralNetSession == NULL) {
+        gEphemeralNetSession = webkit_network_session_new_ephemeral();
+        g_signal_connect(gEphemeralNetSession, "download-started", G_CALLBACK(on_download_started), NULL);
+    }
+    return gEphemeralNetSession;
+}
+
+@implementation OS7WebView
+
+- (id) initWithFrame: (NSRect)frame
+{
+    return [self initWithFrame: frame ephemeral: NO];
+}
+
+- (void) _createWebEngineWithWidth: (int)w height: (int)h
+{
+    if (w < 200) w = 820;
+    if (h < 150) h = 500;
+
+    static struct wpe_view_backend_exportable_fdo_client client = {
+        .export_buffer_resource = NULL,
+        .export_dmabuf_resource = NULL,
+        .export_shm_buffer      = on_export_shm_buffer,
+    };
+
+    exportable = wpe_view_backend_exportable_fdo_create(&client, self, w, h);
+    wpeBackend = wpe_view_backend_exportable_fdo_get_view_backend(exportable);
+
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    BOOL enJS   = ![ud boolForKey: @"OS7WebDisableJS"];
+    BOOL enStor = ![ud boolForKey: @"OS7WebDisableStorage"];
+    WebKitSettings *settings = webkit_settings_new_with_settings(
+        "enable-javascript", enJS,
+        "enable-mediasource", YES,
+        "enable-media", YES,
+        "enable-media-stream", YES,
+        "enable-webaudio", YES,
+        "enable-webgl", NO,
+        "enable-smooth-scrolling", NO,
+        "enable-html5-local-storage", enStor,
+        "enable-html5-database", enStor,
+        "enable-developer-extras", NO,
+        "user-agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15 OS7Web/1.0",
+        NULL);
+
+    WebKitWebViewBackend *wkBackend = webkit_web_view_backend_new(wpeBackend, NULL, NULL);
+    WebKitNetworkSession *sess = isPrivate ? getEphemeralNetworkSession() : getSharedNetworkSession();
+    WebKitWebContext *ctx = getSharedWebContext();
+    WebKitUserContentManager *ucm = getSharedUserContentManager();
+    webView = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
+                                           "backend", wkBackend,
+                                           "web-context", ctx,
+                                           "network-session", sess,
+                                           "user-content-manager", ucm,
+                                           "settings", settings,
+                                           NULL));
+    g_object_unref(settings);
+
+    g_signal_connect(webView, "notify::uri",                     G_CALLBACK(on_uri_changed),            self);
+    g_signal_connect(webView, "notify::title",                   G_CALLBACK(on_title_changed),          self);
+    g_signal_connect(webView, "notify::estimated-load-progress", G_CALLBACK(on_progress_changed),       self);
+    g_signal_connect(webView, "create",                          G_CALLBACK(on_create_web_view),        self);
+    g_signal_connect(webView, "mouse-target-changed",            G_CALLBACK(on_mouse_target_changed),   self);
+    g_signal_connect(webView, "script-dialog",                   G_CALLBACK(on_script_dialog),          self);
+    g_signal_connect(webView, "load-failed-with-tls-errors",     G_CALLBACK(on_tls_error),              self);
+    g_signal_connect(webView, "web-process-terminated",          G_CALLBACK(on_web_process_terminated), self);
+
+    WebKitFindController *fc = webkit_web_view_get_find_controller(webView);
+    if (fc) {
+        g_signal_connect(fc, "counted-matches",     G_CALLBACK(on_find_counted), self);
+        g_signal_connect(fc, "failed-to-find-text", G_CALLBACK(on_find_failed),  self);
+    }
+
+    isShutDown = NO;
+    isSleeping = NO;
+    frameCompletePending = NO;
+    lastFrameTime = 0.0;
+    if (tabActive) {
+        wpe_view_backend_add_activity_state(wpeBackend,
+            wpe_view_activity_state_visible | wpe_view_activity_state_focused | wpe_view_activity_state_in_window);
+    } else {
+        wpe_view_backend_add_activity_state(wpeBackend, wpe_view_activity_state_in_window);
+    }
+}
+
+- (id) initWithFrame: (NSRect)frame ephemeral: (BOOL)priv
+{
+    self = [super initWithFrame: frame];
+    if (self) {
+        isPrivate = priv;
+        ASSIGN(currentTitle, (priv ? @"Private Tab" : @"Yeni Sekme"));
+        ASSIGN(currentURI, @"");
+        loadProgress = 0.0;
+        tabActive = YES;
+        lastActiveTime = [NSDate timeIntervalSinceReferenceDate];
+        [self _createWebEngineWithWidth: (int)frame.size.width height: (int)frame.size.height];
+    }
+    return self;
+}
+
+- (void) _dispatchFrameComplete
+{
+    frameCompletePending = NO;
+    if (!isShutDown && !isSleeping && exportable && tabActive) {
+        lastFrameTime = [NSDate timeIntervalSinceReferenceDate];
+        wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable);
+    }
+}
+
+- (BOOL) isSleeping { return isSleeping; }
+- (NSTimeInterval) lastActiveTime { return lastActiveTime; }
+
+- (void) suspendToSleep
+{
+    if (isShutDown || isSleeping || tabActive) return;
+    if (!currentURI || [currentURI length] == 0) return;
+    ASSIGN(sleepingURI, currentURI);
+    [self shutdown];
+    isShutDown = NO;
+    isSleeping = YES;
+}
+
+- (void) handleWebProcessTerminated: (WebKitWebProcessTerminationReason)reason
+{
+    if (isShutDown) return;
+    if (reason == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT || reason == WEBKIT_WEB_PROCESS_CRASHED) {
+        ASSIGN(currentTitle, @"Low Memory — Click Reload");
+        if (delegate) [delegate webViewDidUpdate: self];
+    }
+}
+
+- (void) setTabActive: (BOOL)active
+{
+    if (isShutDown) return;
+    tabActive = active;
+    if (active) {
+        lastActiveTime = [NSDate timeIntervalSinceReferenceDate];
+        if (isSleeping) {
+            NSRect b = [self bounds];
+            [self _createWebEngineWithWidth: (int)b.size.width height: (int)b.size.height];
+            if (sleepingURI && [sleepingURI length] > 0) {
+                [self loadURLString: sleepingURI];
+            }
+            return;
+        }
+    } else {
+        lastActiveTime = [NSDate timeIntervalSinceReferenceDate];
+    }
+    if (wpeBackend) {
+        if (active) {
+            wpe_view_backend_add_activity_state(wpeBackend,
+                wpe_view_activity_state_visible | wpe_view_activity_state_focused | wpe_view_activity_state_in_window);
+            if (frameCompletePending) {
+                [self _dispatchFrameComplete];
+            }
+        } else {
+            wpe_view_backend_remove_activity_state(wpeBackend,
+                wpe_view_activity_state_visible | wpe_view_activity_state_focused);
+        }
+    }
+}
+
+- (void) shutdown
+{
+    if (isShutDown) return;
+    isShutDown = YES;
+    tabActive = NO;
+    frameCompletePending = NO;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self];
+    if (webView) {
+        WebKitFindController *fc = webkit_web_view_get_find_controller(webView);
+        if (fc) g_signal_handlers_disconnect_by_data(fc, self);
+        g_signal_handlers_disconnect_by_data(webView, self);
+        webkit_web_view_stop_loading(webView);
+        webkit_web_view_terminate_web_process(webView);
+        g_object_unref(webView);
+        webView = NULL;
+    }
+    if (exportable) {
+        wpe_view_backend_exportable_fdo_destroy(exportable);
+        exportable = NULL;
+        wpeBackend = NULL;
+    }
+    RELEASE(frameRep);
+    frameRep = nil;
+    if (pixelBuf) {
+        free(pixelBuf);
+        pixelBuf = NULL;
+    }
+    bufW = 0;
+    bufH = 0;
+}
+
+- (void) dealloc
+{
+    [self shutdown];
+    RELEASE(sleepingURI);
+    RELEASE(currentTitle);
+    RELEASE(currentURI);
+    RELEASE(hoverLinkURI);
+    RELEASE(hoverImageURI);
+    RELEASE(hoverMediaURI);
+    RELEASE(ctxLinkURI);
+    RELEASE(ctxImageURI);
+    RELEASE(ctxMediaURI);
+    [super dealloc];
+}
+
+- (void) setDelegate: (id)del { delegate = del; }
+- (NSString *) currentTitle   { return currentTitle; }
+- (NSString *) currentURI     { return currentURI; }
+- (double) loadProgress       { return loadProgress; }
+
+- (void) flushPendingFrame
+{
+    if (!frameCompletePending || isShutDown || isSleeping || !exportable || !tabActive) return;
+    NSTimeInterval minFrame = (os7SystemRAMMB() <= 1024) ? 0.050 : 0.036;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if ((now - lastFrameTime) >= minFrame) {
+        frameCompletePending = NO;
+        lastFrameTime = now;
+        wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable);
+    }
+}
+
+- (void) updateFrameFromShm: (struct wpe_fdo_shm_exported_buffer *)buffer
+{
+    if (isShutDown || !exportable) return;
+
+    if (!tabActive) {
+        wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(exportable, buffer);
+        frameCompletePending = YES;
+        return;
+    }
+
+    struct wl_shm_buffer *shm = wpe_fdo_shm_exported_buffer_get_shm_buffer(buffer);
+    if (shm) {
+        wl_shm_buffer_begin_access(shm);
+
+        int w      = wl_shm_buffer_get_width(shm);
+        int h      = wl_shm_buffer_get_height(shm);
+        int stride = wl_shm_buffer_get_stride(shm);
+        const unsigned char *src = (const unsigned char *)wl_shm_buffer_get_data(shm);
+
+        if (w > 0 && h > 0 && src != NULL) {
+            if (w != bufW || h != bufH || pixelBuf == NULL) {
+                if (pixelBuf) free(pixelBuf);
+                bufW = w;
+                bufH = h;
+                pixelBuf = (unsigned char *)malloc((size_t)w * (size_t)h * 4);
+                RELEASE(frameRep);
+                frameRep = [[NSBitmapImageRep alloc]
+                    initWithBitmapDataPlanes: &pixelBuf
+                                  pixelsWide: w
+                                  pixelsHigh: h
+                               bitsPerSample: 8
+                             samplesPerPixel: 4
+                                    hasAlpha: YES
+                                    isPlanar: NO
+                              colorSpaceName: NSCalibratedRGBColorSpace
+                                 bytesPerRow: w * 4
+                                bitsPerPixel: 32];
+            }
+
+            int x, y;
+            for (y = 0; y < h; y++) {
+                const uint32_t *srow = (const uint32_t *)(src + (y * stride));
+                uint32_t *drow = (uint32_t *)(pixelBuf + (y * w * 4));
+                for (x = 0; x < w; x++) {
+                    uint32_t px = srow[x];
+                    drow[x] = ((px & 0x000000FFU) << 16) |
+                              (px & 0x0000FF00U) |
+                              ((px & 0x00FF0000U) >> 16) |
+                              0xFF000000U;
+                }
+            }
+        }
+
+        wl_shm_buffer_end_access(shm);
+    }
+
+    wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(exportable, buffer);
+    [self setNeedsDisplay: YES];
+
+    /* Pace software rendering via shared GLib timer (runs in all RunLoop modes, never stalls) */
+    NSTimeInterval minFrame = (os7SystemRAMMB() <= 1024) ? 0.050 : 0.036;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if ((now - lastFrameTime) >= minFrame) {
+        lastFrameTime = now;
+        frameCompletePending = NO;
+        wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable);
+    } else {
+        frameCompletePending = YES;
+    }
+}
+
+- (void) drawRect: (NSRect)dirtyRect
+{
+    NSRect b = [self bounds];
+    [[NSColor whiteColor] set];
+    NSRectFill(b);
+
+    int cw = (int)b.size.width;
+    int ch = (int)b.size.height;
+    if (wpeBackend && cw > 50 && ch > 50 && (cw != bufW || ch != bufH)) {
+        wpe_view_backend_dispatch_set_size(wpeBackend, (uint32_t)cw, (uint32_t)ch);
+    }
+
+    if (frameRep != nil) {
+        NSRect dst = NSMakeRect(0.0, b.size.height - (CGFloat)bufH, (CGFloat)bufW, (CGFloat)bufH);
+        [frameRep drawInRect: dst];
+    }
+}
+
+- (void) setFrameSize: (NSSize)newSize
+{
+    [super setFrameSize: newSize];
+    if (wpeBackend && newSize.width > 50 && newSize.height > 50) {
+        wpe_view_backend_dispatch_set_size(wpeBackend,
+                                           (uint32_t)newSize.width,
+                                           (uint32_t)newSize.height);
+    }
+}
+
+- (BOOL) isPrivate   { return isPrivate; }
+- (BOOL) hasTLSError { return hasTLSError; }
+- (BOOL) isMuted     { return webView ? (BOOL)webkit_web_view_get_is_muted(webView) : NO; }
+- (void) setMuted: (BOOL)m { if (webView) webkit_web_view_set_is_muted(webView, m); if (delegate) [delegate webViewDidUpdate: self]; }
+- (void) toggleMute  { [self setMuted: ![self isMuted]]; }
+
+- (void) loadURLString: (NSString *)urlStr
+{
+    if (!urlStr || [urlStr length] == 0) return;
+    NSString *trimmed = [urlStr stringByTrimmingCharactersInSet:
+                         [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (![trimmed hasPrefix: @"http://"] &&
+        ![trimmed hasPrefix: @"https://"] &&
+        ![trimmed hasPrefix: @"file://"]) {
+        if ([trimmed hasPrefix: @"/"]) {
+            trimmed = [@"file://" stringByAppendingString: trimmed];
+        } else if ([trimmed rangeOfString: @"."].location != NSNotFound &&
+                   [trimmed rangeOfString: @" "].location == NSNotFound) {
+            trimmed = [@"https://" stringByAppendingString: trimmed];
+        } else {
+            NSString *q = [trimmed stringByReplacingOccurrencesOfString: @" " withString: @"+"];
+            NSString *eng = [[NSUserDefaults standardUserDefaults] stringForKey: @"OS7WebSearchEngine"];
+            if ([eng isEqualToString: @"Google"]) {
+                trimmed = [NSString stringWithFormat: @"https://www.google.com/search?q=%@", q];
+            } else if ([eng isEqualToString: @"Wikipedia"]) {
+                trimmed = [NSString stringWithFormat: @"https://tr.wikipedia.org/w/index.php?search=%@", q];
+            } else if ([eng isEqualToString: @"Bing"]) {
+                trimmed = [NSString stringWithFormat: @"https://www.bing.com/search?q=%@", q];
+            } else {
+                trimmed = [NSString stringWithFormat: @"https://duckduckgo.com/?q=%@", q];
+            }
+        }
+    }
+    webkit_web_view_load_uri(webView, [trimmed UTF8String]);
+}
+
+- (void) goBack      { if (webView) webkit_web_view_go_back(webView); }
+- (void) goForward   { if (webView) webkit_web_view_go_forward(webView); }
+- (void) reload      { if (webView) webkit_web_view_reload(webView); }
+- (void) stopLoading { if (webView) webkit_web_view_stop_loading(webView); }
+
+- (void) zoomIn
+{
+    if (!webView) return;
+    gdouble z = webkit_web_view_get_zoom_level(webView);
+    if (z < 3.0) webkit_web_view_set_zoom_level(webView, z + 0.15);
+}
+
+- (void) zoomOut
+{
+    if (!webView) return;
+    gdouble z = webkit_web_view_get_zoom_level(webView);
+    if (z > 0.4) webkit_web_view_set_zoom_level(webView, z - 0.15);
+}
+
+- (void) applySettingsToWebView
+{
+    if (!webView) return;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    WebKitSettings *s = webkit_web_view_get_settings(webView);
+    if (s) {
+        webkit_settings_set_enable_javascript(s, ![ud boolForKey: @"OS7WebDisableJS"]);
+        BOOL enStor = ![ud boolForKey: @"OS7WebDisableStorage"];
+        webkit_settings_set_enable_html5_local_storage(s, enStor);
+        webkit_settings_set_enable_html5_database(s, enStor);
+    }
+    os7ApplyCookiePolicy(webkit_web_view_get_network_session(webView));
+}
+
+- (void) zoomReset
+{
+    if (webView) webkit_web_view_set_zoom_level(webView, 1.0);
+}
+
+- (void) findText: (NSString *)q
+{
+    if (!webView) return;
+    WebKitFindController *fc = webkit_web_view_get_find_controller(webView);
+    if (!fc) return;
+    if (!q || [q length] == 0) {
+        webkit_find_controller_search_finish(fc);
+        [self notifyFindMatches: 0];
+        return;
+    }
+    webkit_find_controller_search(fc, [q UTF8String],
+        WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE | WEBKIT_FIND_OPTIONS_WRAP_AROUND, 500);
+}
+
+- (void) findNext
+{
+    WebKitFindController *fc = webView ? webkit_web_view_get_find_controller(webView) : NULL;
+    if (fc) webkit_find_controller_search_next(fc);
+}
+
+- (void) findPrevious
+{
+    WebKitFindController *fc = webView ? webkit_web_view_get_find_controller(webView) : NULL;
+    if (fc) webkit_find_controller_search_previous(fc);
+}
+
+- (void) findFinish
+{
+    WebKitFindController *fc = webView ? webkit_web_view_get_find_controller(webView) : NULL;
+    if (fc) webkit_find_controller_search_finish(fc);
+}
+
+- (void) notifyFindMatches: (int)count
+{
+    if (delegate) [delegate webView: self didUpdateFindMatches: count];
+}
+
+static void on_js_source_done(GObject *src, GAsyncResult *res, gpointer user_data)
+{
+    NSArray *ctx = (NSArray *)user_data;
+    OS7WebView *view = [ctx objectAtIndex: 0];
+    NSString *act    = [ctx objectAtIndex: 1];
+    GError *err = NULL;
+    JSCValue *val = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(src), res, &err);
+    NSString *html = @"";
+    if (val) {
+        char *s = jsc_value_to_string(val);
+        if (s) {
+            html = [NSString stringWithUTF8String: s];
+            g_free(s);
+        }
+        g_object_unref(val);
+    }
+    if (err) g_error_free(err);
+    if (view && view->delegate) {
+        [view->delegate webView: view didFinishSourceHTML: html action: act];
+    }
+    [ctx release];
+}
+
+- (void) requestPageSourceForAction: (NSString *)act
+{
+    if (!webView) return;
+    NSArray *ctx = [[NSArray alloc] initWithObjects: self, (act ? act : @"source"), nil];
+    webkit_web_view_evaluate_javascript(webView,
+        "document.documentElement ? document.documentElement.outerHTML : ''",
+        -1, NULL, NULL, NULL, on_js_source_done, ctx);
+}
+
+static void on_js_eval_done(GObject *src, GAsyncResult *res, gpointer user_data)
+{
+    OS7WebView *view = (OS7WebView *)user_data;
+    GError *err = NULL;
+    JSCValue *val = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(src), res, &err);
+    NSString *outStr = @"undefined";
+    if (err) {
+        outStr = [NSString stringWithFormat: @"Error: %s", err->message ? err->message : "JS Error"];
+        g_error_free(err);
+    } else if (val) {
+        char *s = jsc_value_to_string(val);
+        if (s) {
+            outStr = [NSString stringWithUTF8String: s];
+            g_free(s);
+        }
+        g_object_unref(val);
+    }
+    if (view && view->delegate) {
+        [view->delegate webView: view didReceiveConsoleLog: outStr];
+    }
+}
+
+- (void) evalJavaScript: (NSString *)js
+{
+    if (!webView || !js || [js length] == 0) return;
+    webkit_web_view_evaluate_javascript(webView, [js UTF8String], -1, NULL, NULL, NULL, on_js_eval_done, self);
+}
+
+static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
+{
+    GError *err = NULL;
+    JSCValue *val = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(src), res, &err);
+    if (val) {
+        if (jsc_value_is_string(val)) {
+            char *s = jsc_value_to_string(val);
+            if (s && s[0] != '\0') {
+                NSString *ns = [NSString stringWithUTF8String: s];
+                if (ns) {
+                    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+                    [pb declareTypes: [NSArray arrayWithObject: NSStringPboardType] owner: nil];
+                    [pb setString: ns forType: NSStringPboardType];
+                }
+            }
+            g_free(s);
+        }
+        g_object_unref(val);
+    }
+    if (err) g_error_free(err);
+}
+
+- (void) execEditCommand: (const char *)cmd
+{
+    if (webView && cmd) {
+        webkit_web_view_execute_editing_command(webView, cmd);
+    }
+}
+
+- (void) copyToPasteboard
+{
+    if (!webView) return;
+    const char *js =
+        "(function(){var e=document.activeElement;"
+        "if(e&&(e.tagName==='INPUT'||e.tagName==='TEXTAREA')&&typeof e.selectionStart==='number'&&e.selectionEnd>e.selectionStart)"
+        "{return e.value.substring(e.selectionStart,e.selectionEnd);}"
+        "return window.getSelection().toString();})()";
+    webkit_web_view_evaluate_javascript(webView, js, -1, NULL, NULL, NULL, on_js_copy_done, NULL);
+    webkit_web_view_execute_editing_command(webView, "Copy");
+}
+
+- (void) cutToPasteboard
+{
+    if (!webView) return;
+    [self copyToPasteboard];
+    webkit_web_view_execute_editing_command(webView, "Cut");
+}
+
+- (void) pasteFromPasteboard
+{
+    if (!webView) return;
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    NSString *str = [pb stringForType: NSStringPboardType];
+    if (!str || [str length] == 0) return;
+
+    NSMutableString *esc = [NSMutableString stringWithCapacity: [str length] + 16];
+    NSUInteger i;
+    for (i = 0; i < [str length]; i++) {
+        unichar ch = [str characterAtIndex: i];
+        if (ch == '\\') [esc appendString: @"\\\\"];
+        else if (ch == '"') [esc appendString: @"\\\""];
+        else if (ch == '\n') [esc appendString: @"\\n"];
+        else if (ch == '\r') [esc appendString: @"\\r"];
+        else if (ch == '\t') [esc appendString: @"\\t"];
+        else [esc appendFormat: @"%C", ch];
+    }
+    NSString *js = [NSString stringWithFormat: @"document.execCommand('insertText', false, \"%@\");", esc];
+    webkit_web_view_evaluate_javascript(webView, [js UTF8String], -1, NULL, NULL, NULL, NULL, NULL);
+}
+
+- (void) notifyURIChanged
+{
+    const char *uri = webkit_web_view_get_uri(webView);
+    if (uri) {
+        ASSIGN(currentURI, [NSString stringWithUTF8String: uri]);
+        if (delegate) [delegate webViewDidUpdate: self];
+    }
+}
+
+- (void) notifyTitleChanged
+{
+    const char *title = webkit_web_view_get_title(webView);
+    if (title && strlen(title) > 0) {
+        ASSIGN(currentTitle, [NSString stringWithUTF8String: title]);
+        if (delegate) [delegate webViewDidUpdate: self];
+    }
+}
+
+- (void) notifyProgressChanged
+{
+    loadProgress = webkit_web_view_get_estimated_load_progress(webView);
+    if (delegate) [delegate webViewDidUpdate: self];
+}
+
+- (void) requestNewTabWithURI: (const char *)uri
+{
+    if (uri && delegate) {
+        [delegate webView: self openNewTabWithURL: [NSString stringWithUTF8String: uri]];
+    }
+}
+
+/* ============================================================================
+ * Fare, Tekerlek ve Türkçe/Unicode Klavye Olayları
+ * ============================================================================ */
+- (BOOL) acceptsFirstResponder { return YES; }
+
+- (NSCursor *) cursorForKind: (int)kind
+{
+    if (kind == 1) return [NSCursor pointingHandCursor];
+    if (kind == 2) return [NSCursor IBeamCursor];
+    return [NSCursor arrowCursor];
+}
+
+- (void) updateCursorKind: (int)kind linkURI: (const char *)uri imageURI: (const char *)imgUri mediaURI: (const char *)medUri
+{
+    if (uri && uri[0] != '\0') {
+        ASSIGN(hoverLinkURI, [NSString stringWithUTF8String: uri]);
+    } else {
+        RELEASE(hoverLinkURI);
+        hoverLinkURI = nil;
+    }
+    if (imgUri && imgUri[0] != '\0') {
+        ASSIGN(hoverImageURI, [NSString stringWithUTF8String: imgUri]);
+    } else {
+        RELEASE(hoverImageURI);
+        hoverImageURI = nil;
+    }
+    if (medUri && medUri[0] != '\0') {
+        ASSIGN(hoverMediaURI, [NSString stringWithUTF8String: medUri]);
+    } else {
+        RELEASE(hoverMediaURI);
+        hoverMediaURI = nil;
+    }
+    if (curCursorKind == kind) return;
+    curCursorKind = kind;
+    [[self cursorForKind: curCursorKind] set];
+    [[self window] invalidateCursorRectsForView: self];
+}
+
+- (void) resetCursorRects
+{
+    [self addCursorRect: [self bounds] cursor: [self cursorForKind: curCursorKind]];
+    if (trackTag) [self removeTrackingRect: trackTag];
+    trackTag = [self addTrackingRect: [self bounds] owner: self userData: NULL assumeInside: NO];
+}
+
+- (void) _dispatchPointer: (enum wpe_input_pointer_event_type)type button: (uint32_t)btn state: (uint32_t)state event: (NSEvent *)ev
+{
+    if (!wpeBackend) return;
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    struct wpe_input_pointer_event pev;
+    memset(&pev, 0, sizeof(pev));
+    pev.type      = type;
+    pev.time      = (uint32_t)(g_get_monotonic_time() / 1000);
+    pev.x         = (int)pt.x;
+    pev.y         = (int)([self bounds].size.height - pt.y);
+    pev.button    = btn;
+    pev.state     = state;
+    pev.modifiers = btn1Down ? wpe_input_pointer_modifier_button1 : 0;
+    wpe_view_backend_dispatch_pointer_event(wpeBackend, &pev);
+}
+
+- (void) mouseDown: (NSEvent *)ev
+{
+    [[self window] makeFirstResponder: self];
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    dragStartX = (int)pt.x;
+    dragStartY = (int)([self bounds].size.height - pt.y);
+    didDragSelect = NO;
+    [self _dispatchPointer: wpe_input_pointer_event_type_button button: 1 state: 1 event: ev];
+    btn1Down = YES;
+}
+
+- (void) _updateSelectionToX: (int)wx y: (int)wy
+{
+    if (!webView) return;
+    NSString *js = [NSString stringWithFormat:
+        @"(function(x1,y1,x2,y2){"
+        "var r1=document.caretRangeFromPoint(x1,y1),r2=document.caretRangeFromPoint(x2,y2);"
+        "if(!r1||!r2)return;"
+        "var s=window.getSelection();s.removeAllRanges();"
+        "var r=document.createRange();"
+        "if(r1.compareBoundaryPoints(Range.START_TO_START,r2)<=0){"
+        "r.setStart(r1.startContainer,r1.startOffset);r.setEnd(r2.startContainer,r2.startOffset);"
+        "}else{"
+        "r.setStart(r2.startContainer,r2.startOffset);r.setEnd(r1.startContainer,r1.startOffset);"
+        "}s.addRange(r);})(%d,%d,%d,%d);", dragStartX, dragStartY, wx, wy];
+    webkit_web_view_evaluate_javascript(webView, [js UTF8String], -1, NULL, NULL, NULL, NULL, NULL);
+}
+
+- (void) mouseUp: (NSEvent *)ev
+{
+    btn1Down = NO;
+    if (didDragSelect) {
+        NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+        [self _updateSelectionToX: (int)pt.x y: (int)([self bounds].size.height - pt.y)];
+    }
+    [self _dispatchPointer: wpe_input_pointer_event_type_button button: 1 state: 0 event: ev];
+}
+
+- (void) _copyStringToPasteboard: (NSString *)s
+{
+    if (!s || [s length] == 0) return;
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    [pb declareTypes: [NSArray arrayWithObject: NSStringPboardType] owner: nil];
+    [pb setString: s forType: NSStringPboardType];
+}
+
+- (void) _saveURIAs: (NSString *)uri
+{
+    if (!webView || !uri || [uri length] == 0) return;
+    gForceAskSaveDestination = YES;
+    webkit_web_view_download_uri(webView, [uri UTF8String]);
+}
+
+- (void) onCtxOpenLinkNewTab: (id)sender
+{
+    if (ctxLinkURI && delegate) [delegate webView: self openNewTabWithURL: ctxLinkURI];
+}
+
+- (void) onCtxCopyLink: (id)sender
+{
+    [self _copyStringToPasteboard: ctxLinkURI];
+}
+
+- (void) onCtxSaveLinkAs: (id)sender
+{
+    [self _saveURIAs: ctxLinkURI];
+}
+
+- (void) onCtxOpenImageNewTab: (id)sender
+{
+    if (ctxImageURI && delegate) [delegate webView: self openNewTabWithURL: ctxImageURI];
+}
+
+- (void) onCtxSaveImageAs: (id)sender
+{
+    [self _saveURIAs: ctxImageURI];
+}
+
+- (void) onCtxCopyImageAddr: (id)sender
+{
+    [self _copyStringToPasteboard: ctxImageURI];
+}
+
+- (void) onCtxOpenMediaNewTab: (id)sender
+{
+    if (ctxMediaURI && delegate) [delegate webView: self openNewTabWithURL: ctxMediaURI];
+}
+
+- (void) onCtxSaveMediaAs: (id)sender
+{
+    [self _saveURIAs: ctxMediaURI];
+}
+
+- (void) onCtxCopyMediaAddr: (id)sender
+{
+    [self _copyStringToPasteboard: ctxMediaURI];
+}
+
+- (void) onCtxSavePageAs: (id)sender
+{
+    [self requestPageSourceForAction: @"save"];
+}
+
+- (void) onCtxViewSource: (id)sender
+{
+    [self requestPageSourceForAction: @"view"];
+}
+
+- (void) onCtxCopy: (id)sender      { [self copyToPasteboard]; }
+- (void) onCtxPaste: (id)sender     { [self pasteFromPasteboard]; }
+- (void) onCtxSelectAll: (id)sender { [self execEditCommand: "SelectAll"]; }
+- (void) onCtxBack: (id)sender      { [self goBack]; }
+- (void) onCtxForward: (id)sender   { [self goForward]; }
+- (void) onCtxReload: (id)sender    { [self reload]; }
+
+- (void) rightMouseDown: (NSEvent *)ev
+{
+    [[self window] makeFirstResponder: self];
+    ASSIGN(ctxLinkURI, hoverLinkURI);
+    ASSIGN(ctxImageURI, hoverImageURI);
+    ASSIGN(ctxMediaURI, hoverMediaURI);
+
+    NSMenu *m = [[[NSMenu alloc] initWithTitle: @"Context"] autorelease];
+    BOOL addedSection = NO;
+
+    if (ctxLinkURI && [ctxLinkURI length] > 0) {
+        [[m addItemWithTitle: OS7L(@"Open Link in New Tab", @"Open Link in New Tab") action: @selector(onCtxOpenLinkNewTab:) keyEquivalent: @""] setTarget: self];
+        [[m addItemWithTitle: OS7L(@"Copy Link Address", @"Copy Link Address") action: @selector(onCtxCopyLink:) keyEquivalent: @""] setTarget: self];
+        [[m addItemWithTitle: OS7L(@"Save Link As...", @"Save Link As...") action: @selector(onCtxSaveLinkAs:) keyEquivalent: @""] setTarget: self];
+        addedSection = YES;
+    }
+    if (ctxImageURI && [ctxImageURI length] > 0) {
+        if (addedSection) [m addItem: [NSMenuItem separatorItem]];
+        [[m addItemWithTitle: OS7L(@"Open Image in New Tab", @"Open Image in New Tab") action: @selector(onCtxOpenImageNewTab:) keyEquivalent: @""] setTarget: self];
+        [[m addItemWithTitle: OS7L(@"Save Image As...", @"Save Image As...") action: @selector(onCtxSaveImageAs:) keyEquivalent: @""] setTarget: self];
+        [[m addItemWithTitle: OS7L(@"Copy Image Address", @"Copy Image Address") action: @selector(onCtxCopyImageAddr:) keyEquivalent: @""] setTarget: self];
+        addedSection = YES;
+    }
+    if (ctxMediaURI && [ctxMediaURI length] > 0) {
+        if (addedSection) [m addItem: [NSMenuItem separatorItem]];
+        [[m addItemWithTitle: OS7L(@"Open Media in New Tab", @"Open Media in New Tab") action: @selector(onCtxOpenMediaNewTab:) keyEquivalent: @""] setTarget: self];
+        [[m addItemWithTitle: OS7L(@"Save Media As...", @"Save Media As...") action: @selector(onCtxSaveMediaAs:) keyEquivalent: @""] setTarget: self];
+        [[m addItemWithTitle: OS7L(@"Copy Media Address", @"Copy Media Address") action: @selector(onCtxCopyMediaAddr:) keyEquivalent: @""] setTarget: self];
+        addedSection = YES;
+    }
+    if (addedSection) [m addItem: [NSMenuItem separatorItem]];
+
+    [[m addItemWithTitle: OS7L(@"Back", @"Back") action: @selector(onCtxBack:) keyEquivalent: @""] setTarget: self];
+    [[m addItemWithTitle: OS7L(@"Forward", @"Forward") action: @selector(onCtxForward:) keyEquivalent: @""] setTarget: self];
+    [[m addItemWithTitle: OS7L(@"Reload", @"Reload") action: @selector(onCtxReload:) keyEquivalent: @""] setTarget: self];
+    [m addItem: [NSMenuItem separatorItem]];
+    [[m addItemWithTitle: OS7L(@"Copy", @"Copy") action: @selector(onCtxCopy:) keyEquivalent: @""] setTarget: self];
+    [[m addItemWithTitle: OS7L(@"Paste", @"Paste") action: @selector(onCtxPaste:) keyEquivalent: @""] setTarget: self];
+    [[m addItemWithTitle: OS7L(@"Select All", @"Select All") action: @selector(onCtxSelectAll:) keyEquivalent: @""] setTarget: self];
+    [m addItem: [NSMenuItem separatorItem]];
+    [[m addItemWithTitle: OS7L(@"Save Page As...", @"Save Page As...") action: @selector(onCtxSavePageAs:) keyEquivalent: @""] setTarget: self];
+    [[m addItemWithTitle: OS7L(@"View Page Source", @"View Page Source") action: @selector(onCtxViewSource:) keyEquivalent: @""] setTarget: self];
+    [NSMenu popUpContextMenu: m withEvent: ev forView: self];
+}
+
+- (void) rightMouseUp: (NSEvent *)ev { (void)ev; }
+
+static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_data)
+{
+    GError *err = NULL;
+    JSCValue *val = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(src), res, &err);
+    OS7WebView *view = (OS7WebView *)user_data;
+    if (val) {
+        if (jsc_value_is_string(val)) {
+            char *s = jsc_value_to_string(val);
+            if (s && strcmp(s, "text") == 0) {
+                [view updateCursorKind: 2 linkURI: NULL imageURI: NULL mediaURI: NULL];
+            }
+            g_free(s);
+        }
+        g_object_unref(val);
+    }
+    if (err) g_error_free(err);
+}
+
+- (void) mouseMoved: (NSEvent *)ev
+{
+    [self _dispatchPointer: wpe_input_pointer_event_type_motion button: 0 state: 0 event: ev];
+    [[self cursorForKind: curCursorKind] set];
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (!btn1Down && webView && curCursorKind != 1 && (now - lastCursorCheck) > 0.12) {
+        lastCursorCheck = now;
+        NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+        int wx = (int)pt.x;
+        int wy = (int)([self bounds].size.height - pt.y);
+        NSString *js = [NSString stringWithFormat:
+            @"(function(x,y){var r=document.caretRangeFromPoint(x,y);"
+            "if(r&&r.startContainer&&r.startContainer.nodeType===3&&r.startContainer.nodeValue.trim().length>0){"
+            "var b=r.getBoundingClientRect();if(x>=b.left-4&&x<=b.right+4&&y>=b.top-4&&y<=b.bottom+4)return 'text';}"
+            "return 'arrow';})(%d,%d)", wx, wy];
+        webkit_web_view_evaluate_javascript(webView, [js UTF8String], -1, NULL, NULL, NULL, on_js_cursor_done, self);
+    }
+}
+
+- (void) mouseDragged: (NSEvent *)ev
+{
+    [self _dispatchPointer: wpe_input_pointer_event_type_motion button: 0 state: 0 event: ev];
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    int wx = (int)pt.x;
+    int wy = (int)([self bounds].size.height - pt.y);
+    if (abs(wx - dragStartX) > 4 || abs(wy - dragStartY) > 4) {
+        didDragSelect = YES;
+        NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+        if ((now - lastDragSel) > 0.04) {
+            lastDragSel = now;
+            [self _updateSelectionToX: wx y: wy];
+        }
+    }
+    [self _pumpGLib: nil];
+}
+
+- (void) scrollWheel: (NSEvent *)ev
+{
+    if (!wpeBackend) return;
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    struct wpe_input_axis_event aev;
+    memset(&aev, 0, sizeof(aev));
+    aev.type  = wpe_input_axis_event_type_motion;
+    aev.time  = (uint32_t)([ev timestamp] * 1000.0);
+    aev.x     = (int)pt.x;
+    aev.y     = (int)([self bounds].size.height - pt.y);
+    aev.axis  = 0;
+    aev.value = (int32_t)([ev deltaY] * 25.0);
+    wpe_view_backend_dispatch_axis_event(wpeBackend, &aev);
+}
+
+- (void) keyDown: (NSEvent *)ev
+{
+    if (!wpeBackend) return;
+    NSUInteger mFlags = [ev modifierFlags];
+    if (mFlags & (NSCommandKeyMask | NSControlKeyMask)) {
+        NSString *ign = [[ev charactersIgnoringModifiers] lowercaseString];
+        BOOL shift = ((mFlags & NSShiftKeyMask) != 0);
+        if ([ign isEqualToString: @"c"]) { [self copyToPasteboard]; return; }
+        if ([ign isEqualToString: @"x"]) { [self cutToPasteboard]; return; }
+        if ([ign isEqualToString: @"v"]) { [self pasteFromPasteboard]; return; }
+        if ([ign isEqualToString: @"a"]) { [self execEditCommand: "SelectAll"]; return; }
+        if ([ign isEqualToString: @"f"] && delegate) { [delegate webViewShortcutAction: @"find" arg: 0]; return; }
+        if ([ign isEqualToString: @"h"] && delegate) { [delegate webViewShortcutAction: @"history" arg: 0]; return; }
+        if ([ign isEqualToString: @"j"] && delegate) { [delegate webViewShortcutAction: @"downloads" arg: 0]; return; }
+        if ([ign isEqualToString: @"u"] && delegate) { [delegate webViewShortcutAction: @"source" arg: 0]; return; }
+        if ([ign isEqualToString: @"s"] && delegate) { [delegate webViewShortcutAction: @"save" arg: 0]; return; }
+        if ([ign isEqualToString: @"p"] && delegate) { [delegate webViewShortcutAction: @"print" arg: 0]; return; }
+        if ([ign isEqualToString: @"t"] && shift && delegate) { [delegate webViewShortcutAction: @"reopenTab" arg: 0]; return; }
+        if ([ign isEqualToString: @"i"] && shift && delegate) { [delegate webViewShortcutAction: @"console" arg: 0]; return; }
+        if ([ign isEqualToString: @"n"] && shift && delegate) { [delegate webViewShortcutAction: @"privateTab" arg: 0]; return; }
+        if ([ign isEqualToString: @"\t"] && delegate) { [delegate webViewShortcutAction: (shift ? @"prevTab" : @"nextTab") arg: 0]; return; }
+        if ([ign length] == 1) {
+            unichar uc = [ign characterAtIndex: 0];
+            if (uc >= '1' && uc <= '9' && delegate) {
+                [delegate webViewShortcutAction: @"selectTab" arg: (NSInteger)(uc - '1')];
+                return;
+            }
+        }
+    }
+    NSString *chars = [ev characters];
+    if (!chars || [chars length] == 0) return;
+
+    unichar ch = [chars characterAtIndex: 0];
+    if (ch == NSF5FunctionKey && delegate) { [delegate webViewShortcutAction: @"reload" arg: 0]; return; }
+    uint32_t keyval = ch;
+
+    if (ch == '\r' || ch == '\n')              keyval = 0xff0d;
+    else if (ch == 0x7f || ch == 0x08)         keyval = 0xff08;
+    else if (ch == '\t')                       keyval = 0xff09;
+    else if (ch == 0x1b)                       keyval = 0xff1b;
+    else if (ch == NSDeleteFunctionKey)        keyval = 0xffff;
+    else if (ch == NSLeftArrowFunctionKey)     keyval = 0xff51;
+    else if (ch == NSUpArrowFunctionKey)       keyval = 0xff52;
+    else if (ch == NSRightArrowFunctionKey)    keyval = 0xff53;
+    else if (ch == NSDownArrowFunctionKey)     keyval = 0xff54;
+    else if (ch == NSHomeFunctionKey)          keyval = 0xff50;
+    else if (ch == NSEndFunctionKey)           keyval = 0xff57;
+    else if (ch == NSPageUpFunctionKey)        keyval = 0xff55;
+    else if (ch == NSPageDownFunctionKey)      keyval = 0xff56;
+    else if (ch >= 0x100)                      keyval = 0x01000000 | (uint32_t)ch;
+
+    uint32_t mods = 0;
+    NSUInteger flags = [ev modifierFlags];
+    if (flags & NSControlKeyMask)   mods |= wpe_input_keyboard_modifier_control;
+    if (flags & NSShiftKeyMask)     mods |= wpe_input_keyboard_modifier_shift;
+    if (flags & NSAlternateKeyMask) mods |= wpe_input_keyboard_modifier_alt;
+
+    struct wpe_input_keyboard_event kev;
+    memset(&kev, 0, sizeof(kev));
+    kev.time      = (uint32_t)([ev timestamp] * 1000.0);
+    kev.key_code  = keyval;
+    kev.hardware_key_code = [ev keyCode];
+    kev.pressed   = true;
+    kev.modifiers = mods;
+    wpe_view_backend_dispatch_keyboard_event(wpeBackend, &kev);
+
+    kev.pressed   = false;
+    wpe_view_backend_dispatch_keyboard_event(wpeBackend, &kev);
+}
+
+@end
+
+/* ============================================================================
+ * OS7TabBarView: Modernize System 7 Sekme Şeridi + İlerleme Çubuğu
+ * ============================================================================ */
+@protocol OS7TabBarDelegate
+- (void) tabBarDidSelectIndex: (NSUInteger)index;
+- (void) tabBarDidCloseIndex: (NSUInteger)index;
+- (void) tabBarDidRequestNewTab;
+@end
+
+@interface OS7TabBarView : NSView
+{
+    NSArray    *tabs;
+    NSUInteger  activeIndex;
+    double      progress;
+    id          delegate;
+}
+- (void) setDelegate: (id)del;
+- (void) setTabs: (NSArray *)list activeIndex: (NSUInteger)idx progress: (double)prog;
+@end
+
+@implementation OS7TabBarView
+
+- (void) setDelegate: (id)del { delegate = del; }
+
+- (void) setTabs: (NSArray *)list activeIndex: (NSUInteger)idx progress: (double)prog
+{
+    ASSIGN(tabs, list);
+    activeIndex = idx;
+    progress = prog;
+    [self setNeedsDisplay: YES];
+}
+
+- (void) dealloc
+{
+    RELEASE(tabs);
+    [super dealloc];
+}
+
+- (CGFloat) _tabWidth
+{
+    NSUInteger count = [tabs count];
+    if (count == 0) return 140.0;
+    CGFloat avail = [self bounds].size.width - 34.0;
+    CGFloat w = avail / (CGFloat)count;
+    if (w > 180.0) w = 180.0;
+    if (w < 80.0)  w = 80.0;
+    return w;
+}
+
+- (void) drawRect: (NSRect)dirtyRect
+{
+    NSRect b = [self bounds];
+
+    /* Sekme barı arka planı */
+    [[NSColor colorWithCalibratedRed: 0.85 green: 0.85 blue: 0.89 alpha: 1.0] set];
+    NSRectFill(b);
+
+    /* Alt sınır */
+    [[NSColor colorWithCalibratedRed: 0.52 green: 0.52 blue: 0.58 alpha: 1.0] set];
+    NSRectFill(NSMakeRect(0.0, 0.0, b.size.width, 1.0));
+
+    CGFloat tw = [self _tabWidth];
+    NSUInteger i, count = [tabs count];
+
+    NSDictionary *activeAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSFont boldSystemFontOfSize: 11.0], NSFontAttributeName,
+        [NSColor colorWithCalibratedRed: 0.10 green: 0.10 blue: 0.14 alpha: 1.0],
+            NSForegroundColorAttributeName,
+        nil];
+    NSDictionary *idleAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSFont systemFontOfSize: 11.0], NSFontAttributeName,
+        [NSColor colorWithCalibratedRed: 0.35 green: 0.35 blue: 0.40 alpha: 1.0],
+            NSForegroundColorAttributeName,
+        nil];
+
+    for (i = 0; i < count; i++) {
+        OS7WebView *wv = [tabs objectAtIndex: i];
+        CGFloat x = 4.0 + (i * (tw + 2.0));
+        NSRect tr = NSMakeRect(x, 1.0, tw, b.size.height - 3.0);
+
+        if (i == activeIndex) {
+            [[NSColor colorWithCalibratedRed: 0.98 green: 0.98 blue: 1.00 alpha: 1.0] set];
+            NSRectFill(NSMakeRect(tr.origin.x, 0.0, tr.size.width, tr.size.height + 1.0));
+            [[NSColor colorWithCalibratedRed: 0.45 green: 0.45 blue: 0.52 alpha: 1.0] set];
+            NSFrameRect(tr);
+            /* Alt çizgiyi sil ki aktif sekme sayfayla birleşsin */
+            [[NSColor colorWithCalibratedRed: 0.98 green: 0.98 blue: 1.00 alpha: 1.0] set];
+            NSRectFill(NSMakeRect(tr.origin.x + 1.0, 0.0, tr.size.width - 2.0, 2.0));
+        } else {
+            [[NSColor colorWithCalibratedRed: 0.89 green: 0.89 blue: 0.93 alpha: 1.0] set];
+            NSRectFill(tr);
+            [[NSColor colorWithCalibratedRed: 0.62 green: 0.62 blue: 0.68 alpha: 1.0] set];
+            NSFrameRect(tr);
+        }
+
+        /* Sekme başlığı */
+        NSString *t = [wv currentTitle];
+        if (!t || [t length] == 0) t = @"Yeni Sekme";
+        NSString *prefix = @"";
+        if ([wv isPrivate]) prefix = @"[P] ";
+        if ([wv isMuted])   prefix = [prefix stringByAppendingString: @"[M] "];
+        NSString *fullT = [prefix stringByAppendingString: t];
+        if ([fullT length] > 18) {
+            fullT = [[fullT substringToIndex: 16] stringByAppendingString: @".."];
+        }
+        NSDictionary *attrs = (i == activeIndex) ? activeAttrs : idleAttrs;
+        [fullT drawAtPoint: NSMakePoint(x + 8.0, 6.0) withAttributes: attrs];
+
+        /* Kapatma 'x' simgesi */
+        [@"x" drawAtPoint: NSMakePoint(x + tw - 14.0, 6.0) withAttributes: idleAttrs];
+    }
+
+    /* Yeni Sekme '+' Butonu */
+    CGFloat plusX = 4.0 + (count * (tw + 2.0)) + 2.0;
+    NSRect plusRect = NSMakeRect(plusX, 3.0, 22.0, b.size.height - 6.0);
+    [[NSColor colorWithCalibratedRed: 0.93 green: 0.93 blue: 0.96 alpha: 1.0] set];
+    NSRectFill(plusRect);
+    [[NSColor colorWithCalibratedRed: 0.55 green: 0.55 blue: 0.60 alpha: 1.0] set];
+    NSFrameRect(plusRect);
+    [@"+" drawAtPoint: NSMakePoint(plusX + 7.0, 5.0) withAttributes: activeAttrs];
+
+    /* İnce Mavi Sayfa Yükleme İlerleme Çubuğu */
+    if (progress > 0.01 && progress < 0.99) {
+        [[NSColor colorWithCalibratedRed: 0.22 green: 0.46 blue: 0.82 alpha: 1.0] set];
+        NSRectFill(NSMakeRect(0.0, 0.0, b.size.width * (CGFloat)progress, 2.5));
+    }
+}
+
+- (void) mouseDown: (NSEvent *)ev
+{
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    CGFloat tw = [self _tabWidth];
+    NSUInteger i, count = [tabs count];
+
+    /* '+' Butonu kontrolü */
+    CGFloat plusX = 4.0 + (count * (tw + 2.0)) + 2.0;
+    if (pt.x >= plusX && pt.x <= plusX + 24.0) {
+        if (delegate) [delegate tabBarDidRequestNewTab];
+        return;
+    }
+
+    for (i = 0; i < count; i++) {
+        CGFloat x = 4.0 + (i * (tw + 2.0));
+        if (pt.x >= x && pt.x <= x + tw) {
+            if (pt.x >= x + tw - 18.0 && count > 1) {
+                if (delegate) [delegate tabBarDidCloseIndex: i];
+            } else {
+                if (delegate) [delegate tabBarDidSelectIndex: i];
+            }
+            return;
+        }
+    }
+}
+
+@end
+
+/* ============================================================================
+ * Ana Tarayıcı Denetleyicisi (Sekmeler + Yer İmleri + Geçmiş + İndirmeler + Bul + Gizlilik)
+ * ============================================================================ */
+@interface OS7WebController : NSObject <OS7WebViewDelegate, OS7TabBarDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate>
+{
+    NSWindow       *win;
+    NSTextField    *urlField;
+    NSButton       *secBtn;
+    NSButton       *muteBtn;
+    NSButton       *bookmarkBtn;
+    NSView         *bmBarView;
+    OS7TabBarView  *tabBar;
+    NSView         *findBar;
+    NSTextField    *findField;
+    NSTextField    *findMatchLabel;
+    BOOL            findBarVisible;
+    NSView         *webContainer;
+    NSMutableArray *tabs;
+    NSUInteger      activeTabIndex;
+    NSMutableArray *closedTabURLs;
+
+    NSMutableArray *bookmarks;
+    NSMenu         *bookmarksMenu;
+    NSMutableArray *historyList;
+    NSMenu         *historyMenu;
+    NSMenu         *searchEngineMenu;
+    NSString       *lastRecordedURL;
+
+    /* Açılır URL Önerileri */
+    NSWindow       *suggestWin;
+    NSTableView    *suggestTable;
+    NSMutableArray *suggestItems;
+
+    /* Yardımcı Pencereler: Geçmiş, İndirmeler, Yer İmleri, JS Konsol */
+    NSWindow       *historyWin;
+    NSTableView    *historyTable;
+    NSTextField    *historyFilterField;
+    NSMutableArray *filteredHistory;
+
+    NSWindow       *downloadsWin;
+    NSTableView    *downloadsTable;
+
+    NSWindow       *bmWin;
+    NSTableView    *bmTable;
+
+    NSWindow       *consoleWin;
+    NSTextView     *consoleText;
+    NSTextField    *consoleInput;
+
+    NSWindow       *settingsWin;
+    NSTextField    *setHomeField;
+    NSPopUpButton  *setEnginePopup;
+    NSTextField    *setDlField;
+    NSButton       *setAskDlCheck;
+    NSPopUpButton  *setCookiePopup;
+    NSButton       *setJSCheck;
+    NSButton       *setStorageCheck;
+    NSButton       *setHistCheck;
+    NSTimer        *glibPumpTimer;
+}
+- (void) ensureMainWindow;
+- (void) actionNewWindow: (id)sender;
+@end
+
+@implementation OS7WebController
+
+- (NSString *) bookmarksFilePath
+{
+    return [os7WebDataDir() stringByAppendingPathComponent: @"bookmarks.plist"];
+}
+
+- (NSString *) historyFilePath
+{
+    return [os7WebDataDir() stringByAppendingPathComponent: @"history.plist"];
+}
+
+- (void) loadBookmarks
+{
+    NSArray *saved = [NSArray arrayWithContentsOfFile: [self bookmarksFilePath]];
+    if (saved && [saved count] > 0) {
+        bookmarks = [[NSMutableArray alloc] initWithArray: saved];
+    } else {
+        bookmarks = [[NSMutableArray alloc] initWithObjects:
+            [NSDictionary dictionaryWithObjectsAndKeys: @"DuckDuckGo", @"title", @"https://duckduckgo.com", @"url", nil],
+            [NSDictionary dictionaryWithObjectsAndKeys: @"YouTube",    @"title", @"https://www.youtube.com", @"url", nil],
+            [NSDictionary dictionaryWithObjectsAndKeys: @"Wikipedia",  @"title", @"https://tr.wikipedia.org", @"url", nil],
+            [NSDictionary dictionaryWithObjectsAndKeys: @"Google",     @"title", @"https://www.google.com", @"url", nil],
+            nil];
+        [bookmarks writeToFile: [self bookmarksFilePath] atomically: YES];
+    }
+}
+
+- (void) loadHistory
+{
+    NSArray *saved = [NSArray arrayWithContentsOfFile: [self historyFilePath]];
+    historyList = saved ? [[NSMutableArray alloc] initWithArray: saved] : [[NSMutableArray alloc] init];
+    filteredHistory = [[NSMutableArray alloc] initWithArray: historyList];
+}
+
+- (void) recordHistoryURL: (NSString *)url title: (NSString *)title
+{
+    if ([[NSUserDefaults standardUserDefaults] boolForKey: @"OS7WebDisableHistory"]) return;
+    if (!url || [url length] == 0) return;
+    if ([url isEqualToString: @"about:blank"]) return;
+    if (lastRecordedURL && [lastRecordedURL isEqualToString: url]) return;
+    ASSIGN(lastRecordedURL, url);
+
+    NSDateFormatter *df = [[[NSDateFormatter alloc] init] autorelease];
+    [df setDateFormat: @"yyyy-MM-dd HH:mm"];
+    NSString *ts = [df stringFromDate: [NSDate date]];
+    NSDictionary *entry = [NSDictionary dictionaryWithObjectsAndKeys:
+        (title && [title length] > 0 ? title : url), @"title",
+        url, @"url",
+        (ts ? ts : @""), @"date",
+        nil];
+    [historyList insertObject: entry atIndex: 0];
+    if ([historyList count] > 400) [historyList removeLastObject];
+    [historyList writeToFile: [self historyFilePath] atomically: YES];
+    [self rebuildHistoryMenu];
+    if (historyWin && [historyWin isVisible]) [self refreshHistoryFilter];
+}
+
+- (void) rebuildBookmarksBar
+{
+    if (!bmBarView) return;
+    NSArray *subs = [[bmBarView subviews] copy];
+    NSUInteger si;
+    for (si = 0; si < [subs count]; si++) {
+        [[subs objectAtIndex: si] removeFromSuperview];
+    }
+    [subs release];
+
+    CGFloat bx = 8.0;
+    CGFloat maxW = [bmBarView bounds].size.width - 12.0;
+    NSUInteger i;
+    for (i = 0; i < [bookmarks count]; i++) {
+        NSDictionary *bm = [bookmarks objectAtIndex: i];
+        NSString *t = [bm objectForKey: @"title"];
+        if ([t length] > 18) t = [[t substringToIndex: 16] stringByAppendingString: @".."];
+        CGFloat bw = 20.0 + [t sizeWithAttributes: [NSDictionary dictionaryWithObject: [NSFont systemFontOfSize: 10.5] forKey: NSFontAttributeName]].width;
+        if (bw < 52.0) bw = 52.0;
+        if (bx + bw > maxW) break;
+        NSButton *btn = [[[NSButton alloc] initWithFrame: NSMakeRect(bx, 2.0, bw, 20.0)] autorelease];
+        [btn setTitle: t];
+        [btn setFont: [NSFont systemFontOfSize: 10.5]];
+        [btn setTag: (NSInteger)i];
+        [btn setTarget: self];
+        [btn setAction: @selector(actionOpenBookmarkBar:)];
+        [bmBarView addSubview: btn];
+        bx += bw + 4.0;
+    }
+    [bmBarView setNeedsDisplay: YES];
+}
+
+- (void) rebuildBookmarksMenu
+{
+    if (!bookmarksMenu) return;
+    while ([bookmarksMenu numberOfItems] > 3) {
+        [bookmarksMenu removeItemAtIndex: 3];
+    }
+
+    NSUInteger i;
+    for (i = 0; i < [bookmarks count]; i++) {
+        NSDictionary *bm = [bookmarks objectAtIndex: i];
+        NSString *t = [bm objectForKey: @"title"];
+        NSString *u = [bm objectForKey: @"url"];
+        NSMenuItem *it = [bookmarksMenu addItemWithTitle: (t ? t : u)
+                                                  action: @selector(actionOpenBookmark:)
+                                           keyEquivalent: @""];
+        [it setTarget: self];
+        [it setRepresentedObject: u];
+    }
+    [self rebuildBookmarksBar];
+}
+
+- (void) rebuildHistoryMenu
+{
+    if (!historyMenu) return;
+    while ([historyMenu numberOfItems] > 7) {
+        [historyMenu removeItemAtIndex: 7];
+    }
+    NSUInteger maxRecent = MIN((NSUInteger)10, [historyList count]);
+    NSUInteger i;
+    for (i = 0; i < maxRecent; i++) {
+        NSDictionary *h = [historyList objectAtIndex: i];
+        NSString *t = [h objectForKey: @"title"];
+        if ([t length] > 38) t = [[t substringToIndex: 35] stringByAppendingString: @"..."];
+        NSMenuItem *it = [historyMenu addItemWithTitle: t action: @selector(actionOpenBookmark:) keyEquivalent: @""];
+        [it setTarget: self];
+        [it setRepresentedObject: [h objectForKey: @"url"]];
+    }
+}
+
+- (void) rebuildSearchEngineMenu
+{
+    if (!searchEngineMenu) return;
+    NSString *cur = [[NSUserDefaults standardUserDefaults] stringForKey: @"OS7WebSearchEngine"];
+    if (!cur || [cur length] == 0) cur = @"DuckDuckGo";
+    NSInteger i;
+    for (i = 0; i < [searchEngineMenu numberOfItems]; i++) {
+        NSMenuItem *it = [searchEngineMenu itemAtIndex: i];
+        [it setState: ([[it title] isEqualToString: cur] ? NSOnState : NSOffState)];
+    }
+}
+
+- (BOOL) isURIBookmarked: (NSString *)uri
+{
+    if (!uri || [uri length] == 0) return NO;
+    NSUInteger i;
+    for (i = 0; i < [bookmarks count]; i++) {
+        if ([[[bookmarks objectAtIndex: i] objectForKey: @"url"] isEqualToString: uri]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (void) setupMenu
+{
+    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"OS7Web"] autorelease];
+
+    /* OS7Web */
+    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"OS7Web" action: NULL keyEquivalent: @""];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"OS7Web"] autorelease];
+    NSMenuItem *infoItem = [appMenu addItemWithTitle: @"Info" action: NULL keyEquivalent: @""];
+    NSMenu *infoMenu = [[[NSMenu alloc] initWithTitle: @"Info"] autorelease];
+    [infoMenu addItemWithTitle: @"Info Panel..." action: @selector(actionAbout:) keyEquivalent: @""];
+    [appMenu setSubmenu: infoMenu forItem: infoItem];
+
+    NSMenuItem *engItem = [appMenu addItemWithTitle: @"Search Engine" action: NULL keyEquivalent: @""];
+    searchEngineMenu = [[NSMenu alloc] initWithTitle: @"Search Engine"];
+    NSArray *engines = [NSArray arrayWithObjects: @"DuckDuckGo", @"Google", @"Wikipedia", @"Bing", nil];
+    NSUInteger ei;
+    for (ei = 0; ei < [engines count]; ei++) {
+        NSMenuItem *mit = [searchEngineMenu addItemWithTitle: [engines objectAtIndex: ei]
+                                                      action: @selector(actionSetSearchEngine:)
+                                               keyEquivalent: @""];
+        [mit setTarget: self];
+    }
+    [self rebuildSearchEngineMenu];
+    [appMenu setSubmenu: searchEngineMenu forItem: engItem];
+    [appMenu addItemWithTitle: @"Settings..." action: @selector(actionShowSettings:) keyEquivalent: @","];
+    [appMenu addItem: [NSMenuItem separatorItem]];
+    [appMenu addItemWithTitle: @"Quit OS7Web" action: @selector(terminate:) keyEquivalent: @"q"];
+    [mainMenu setSubmenu: appMenu forItem: appItem];
+
+    /* File */
+    NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];
+    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: @"File"] autorelease];
+    [fileMenu addItemWithTitle: @"New Window"       action: @selector(actionNewWindow:)     keyEquivalent: @"n"];
+    [fileMenu addItemWithTitle: @"New Tab"          action: @selector(actionNewTab:)        keyEquivalent: @"t"];
+    [fileMenu addItemWithTitle: @"New Private Tab"  action: @selector(actionNewPrivateTab:) keyEquivalent: @"N"];
+    [fileMenu addItemWithTitle: @"Close Tab"        action: @selector(actionCloseTab:)      keyEquivalent: @"w"];
+    [fileMenu addItem: [NSMenuItem separatorItem]];
+    [fileMenu addItemWithTitle: @"Open Location..." action: @selector(actionFocusURL:)      keyEquivalent: @"l"];
+    [fileMenu addItemWithTitle: @"Save Page As..."  action: @selector(actionSavePage:)      keyEquivalent: @"s"];
+    [fileMenu addItemWithTitle: @"Print..."         action: @selector(actionPrintPage:)     keyEquivalent: @"p"];
+    [mainMenu setSubmenu: fileMenu forItem: fileItem];
+
+    /* Edit */
+    NSMenuItem *editItem = [mainMenu addItemWithTitle: @"Edit" action: NULL keyEquivalent: @""];
+    NSMenu *editMenu = [[[NSMenu alloc] initWithTitle: @"Edit"] autorelease];
+    [editMenu addItemWithTitle: @"Cut"             action: @selector(actionCut:)       keyEquivalent: @"x"];
+    [editMenu addItemWithTitle: @"Copy"            action: @selector(actionCopy:)      keyEquivalent: @"c"];
+    [editMenu addItemWithTitle: @"Paste"           action: @selector(actionPaste:)     keyEquivalent: @"v"];
+    [editMenu addItem: [NSMenuItem separatorItem]];
+    [editMenu addItemWithTitle: @"Select All"      action: @selector(actionSelectAll:) keyEquivalent: @"a"];
+    [editMenu addItem: [NSMenuItem separatorItem]];
+    [editMenu addItemWithTitle: @"Find in Page..." action: @selector(actionShowFind:)  keyEquivalent: @"f"];
+    [mainMenu setSubmenu: editMenu forItem: editItem];
+
+    /* View */
+    NSMenuItem *viewItem = [mainMenu addItemWithTitle: @"View" action: NULL keyEquivalent: @""];
+    NSMenu *viewMenu = [[[NSMenu alloc] initWithTitle: @"View"] autorelease];
+    [viewMenu addItemWithTitle: @"Reload Page"              action: @selector(actionReload:)        keyEquivalent: @"r"];
+    [viewMenu addItemWithTitle: @"Stop Loading"             action: @selector(actionStop:)          keyEquivalent: @"."];
+    [viewMenu addItemWithTitle: @"Mute / Unmute Tab"        action: @selector(actionToggleMute:)    keyEquivalent: @"m"];
+    [viewMenu addItem: [NSMenuItem separatorItem]];
+    [viewMenu addItemWithTitle: @"Zoom In"                  action: @selector(actionZoomIn:)        keyEquivalent: @"+"];
+    [viewMenu addItemWithTitle: @"Zoom Out"                 action: @selector(actionZoomOut:)       keyEquivalent: @"-"];
+    [viewMenu addItemWithTitle: @"Actual Size"              action: @selector(actionZoomReset:)     keyEquivalent: @"0"];
+    [viewMenu addItem: [NSMenuItem separatorItem]];
+    [[viewMenu addItemWithTitle: @"Downloads..."             action: @selector(actionShowDownloads:) keyEquivalent: @"j"] setTarget: self];
+    [[viewMenu addItemWithTitle: @"View Page Source"         action: @selector(actionViewSource:)    keyEquivalent: @"u"] setTarget: self];
+    [[viewMenu addItemWithTitle: @"Developer JS Console..."  action: @selector(actionShowConsole:)   keyEquivalent: @"I"] setTarget: self];
+    [mainMenu setSubmenu: viewMenu forItem: viewItem];
+
+    /* History */
+    NSMenuItem *histItem = [mainMenu addItemWithTitle: @"History" action: NULL keyEquivalent: @""];
+    historyMenu = [[NSMenu alloc] initWithTitle: @"History"];
+    [historyMenu addItemWithTitle: @"Back"                    action: @selector(actionBack:)            keyEquivalent: @"["];
+    [historyMenu addItemWithTitle: @"Forward"                 action: @selector(actionForward:)         keyEquivalent: @"]"];
+    [historyMenu addItemWithTitle: @"Home"                    action: @selector(actionHome:)            keyEquivalent: @"H"];
+    [historyMenu addItemWithTitle: @"Reopen Closed Tab"       action: @selector(actionReopenClosedTab:) keyEquivalent: @"T"];
+    [historyMenu addItem: [NSMenuItem separatorItem]];
+    [[historyMenu addItemWithTitle: @"Show Full History..."    action: @selector(actionShowHistory:)     keyEquivalent: @"h"] setTarget: self];
+    [[historyMenu addItemWithTitle: @"Clear Browsing Data..."  action: @selector(actionClearBrowsingData:) keyEquivalent: @""] setTarget: self];
+    [self rebuildHistoryMenu];
+    [mainMenu setSubmenu: historyMenu forItem: histItem];
+
+    /* Bookmarks */
+    NSMenuItem *bmItem = [mainMenu addItemWithTitle: @"Bookmarks" action: NULL keyEquivalent: @""];
+    bookmarksMenu = [[NSMenu alloc] initWithTitle: @"Bookmarks"];
+    [[bookmarksMenu addItemWithTitle: @"Bookmark This Page" action: @selector(actionToggleBookmark:)  keyEquivalent: @"d"] setTarget: self];
+    [[bookmarksMenu addItemWithTitle: @"Manage Bookmarks..."  action: @selector(actionManageBookmarks:) keyEquivalent: @""] setTarget: self];
+    [bookmarksMenu addItem: [NSMenuItem separatorItem]];
+    [self rebuildBookmarksMenu];
+    [mainMenu setSubmenu: bookmarksMenu forItem: bmItem];
+
+    [NSApp setMainMenu: mainMenu];
+}
+
+- (OS7WebView *) activeWebView
+{
+    if ([tabs count] == 0) return nil;
+    if (activeTabIndex >= [tabs count]) activeTabIndex = [tabs count] - 1;
+    return [tabs objectAtIndex: activeTabIndex];
+}
+
+- (void) syncUIWithActiveTab
+{
+    OS7WebView *wv = [self activeWebView];
+    if (!wv) return;
+
+    NSString *uri = [wv currentURI];
+    NSString *title = [wv currentTitle];
+    if (uri && [uri length] > 0) {
+        [urlField setStringValue: uri];
+    }
+    if (secBtn) {
+        if ([uri hasPrefix: @"https://"]) {
+            [secBtn setTitle: @"HTTPS"];
+            [secBtn setToolTip: @"Secure HTTPS connection"];
+        } else if ([uri hasPrefix: @"http://"]) {
+            [secBtn setTitle: @"HTTP!"];
+            [secBtn setToolTip: @"Not secure (unencrypted HTTP)"];
+        } else {
+            [secBtn setTitle: @"Local"];
+            [secBtn setToolTip: @"Local / internal page"];
+        }
+    }
+    if (muteBtn) {
+        [muteBtn setTitle: ([wv isMuted] ? @"Muted" : @"Sound")];
+    }
+    [win setTitle: [NSString stringWithFormat: @"%@%@ - OS7Web",
+        ([wv isPrivate] ? @"[Private] " : @""),
+        (title ? title : @"OS7Web")]];
+    [bookmarkBtn setTitle: [self isURIBookmarked: uri] ? @"★" : @"☆"];
+    [tabBar setTabs: tabs activeIndex: activeTabIndex progress: [wv loadProgress]];
+}
+
+- (void) selectTabAtIndex: (NSUInteger)idx
+{
+    if (idx >= [tabs count]) return;
+    activeTabIndex = idx;
+
+    NSUInteger i;
+    for (i = 0; i < [tabs count]; i++) {
+        OS7WebView *wv = [tabs objectAtIndex: i];
+        BOOL isAct = (i == activeTabIndex);
+        [wv setHidden: !isAct];
+        [wv setTabActive: isAct];
+        if (isAct) {
+            [wv setFrame: [webContainer bounds]];
+            [win makeFirstResponder: wv];
+        }
+    }
+    [self syncUIWithActiveTab];
+}
+
+- (void) addNewTabWithURL: (NSString *)url ephemeral: (BOOL)priv
+{
+    OS7WebView *wv = [[[OS7WebView alloc] initWithFrame: [webContainer bounds] ephemeral: priv] autorelease];
+    [wv setDelegate: self];
+    [wv setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+    [webContainer addSubview: wv];
+    [tabs addObject: wv];
+
+    [self selectTabAtIndex: [tabs count] - 1];
+    [wv loadURLString: (url ? url : HOME_URL)];
+}
+
+- (void) addNewTabWithURL: (NSString *)url
+{
+    [self addNewTabWithURL: url ephemeral: NO];
+}
+
+- (void) closeTabAtIndex: (NSUInteger)idx
+{
+    if ([tabs count] <= 1 || idx >= [tabs count]) return;
+    OS7WebView *wv = [tabs objectAtIndex: idx];
+    NSString *u = [wv currentURI];
+    if (![wv isPrivate] && u && [u length] > 0) {
+        [closedTabURLs addObject: u];
+        if ([closedTabURLs count] > 20) [closedTabURLs removeObjectAtIndex: 0];
+    }
+    [wv findFinish];
+    [wv removeFromSuperview];
+    [wv shutdown];
+    [tabs removeObjectAtIndex: idx];
+
+    if (activeTabIndex >= [tabs count]) {
+        activeTabIndex = [tabs count] - 1;
+    }
+    [self selectTabAtIndex: activeTabIndex];
+}
+
+- (void) _layoutWebContainer
+{
+    NSRect b = [[win contentView] bounds];
+    CGFloat topY = b.size.height - HEADER_HEIGHT;
+    if (findBarVisible) {
+        [findBar setFrame: NSMakeRect(0.0, topY - FINDBAR_HEIGHT, b.size.width, FINDBAR_HEIGHT)];
+        [findBar setHidden: NO];
+        [webContainer setFrame: NSMakeRect(0.0, 0.0, b.size.width, topY - FINDBAR_HEIGHT)];
+    } else {
+        [findBar setHidden: YES];
+        [webContainer setFrame: NSMakeRect(0.0, 0.0, b.size.width, topY)];
+    }
+    [[self activeWebView] setFrame: [webContainer bounds]];
+}
+
+- (void) _pumpSharedGLib: (NSTimer *)t
+{
+    int limit = 16;
+    while (limit-- > 0 && g_main_context_iteration(NULL, FALSE)) {
+    }
+    OS7WebView *awv = [self activeWebView];
+    if (awv) [awv flushPendingFrame];
+}
+
+- (void) _sleepIdleTabs: (NSTimer *)t
+{
+    if ([tabs count] <= 1) return;
+    unsigned int ramMB = os7SystemRAMMB();
+    BOOL lowRAM = (ramMB <= 1024);
+    NSTimeInterval idleLimit = lowRAM ? 25.0 : 180.0;
+    NSUInteger keepWarm = lowRAM ? 1 : 3;
+    if (!lowRAM && [tabs count] <= keepWarm) return;
+
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    NSUInteger i;
+    for (i = 0; i < [tabs count]; i++) {
+        if (i == activeTabIndex) continue;
+        OS7WebView *wv = [tabs objectAtIndex: i];
+        if (![wv isSleeping] && (now - [wv lastActiveTime]) >= idleLimit) {
+            [wv suspendToSleep];
+        }
+    }
+}
+
+- (void) applicationDidFinishLaunching: (NSNotification *)notif
+{
+    tabs = [[NSMutableArray alloc] init];
+    closedTabURLs = [[NSMutableArray alloc] init];
+    suggestItems = [[NSMutableArray alloc] init];
+    gDownloadDelegate = self;
+
+    glibPumpTimer = [NSTimer scheduledTimerWithTimeInterval: 0.030
+                                                     target: self
+                                                   selector: @selector(_pumpSharedGLib:)
+                                                   userInfo: nil
+                                                    repeats: YES];
+    [[NSRunLoop currentRunLoop] addTimer: glibPumpTimer forMode: NSEventTrackingRunLoopMode];
+
+    [NSTimer scheduledTimerWithTimeInterval: 15.0
+                                     target: self
+                                   selector: @selector(_sleepIdleTabs:)
+                                   userInfo: nil
+                                    repeats: YES];
+
+    [self loadBookmarks];
+    [self loadHistory];
+    [self setupMenu];
+    [self ensureMainWindow];
+}
+
+- (void) ensureMainWindow
+{
+    if (win) {
+        [NSApp activateIgnoringOtherApps: YES];
+        [win makeKeyAndOrderFront: nil];
+        return;
+    }
+
+    NSRect sr = os7LiveScreenFrame();
+    CGFloat w = 920.0, h = 640.0;
+    if (w > sr.size.width - 20.0) w = sr.size.width - 20.0;
+    if (h > sr.size.height - 60.0) h = sr.size.height - 60.0;
+    win = [[NSWindow alloc]
+        initWithContentRect: NSMakeRect(floor(NSMidX(sr) - w * 0.5), floor(NSMidY(sr) - h * 0.5), w, h)
+                  styleMask: NSTitledWindowMask | NSClosableWindowMask |
+                             NSMiniaturizableWindowMask | NSResizableWindowMask
+                    backing: NSBackingStoreBuffered
+                      defer: NO];
+    [win setTitle: @"OS7Web"];
+    [win setMinSize: NSMakeSize(560.0, 360.0)];
+    [win setAcceptsMouseMovedEvents: YES];
+    [win setReleasedWhenClosed: YES];
+    [win setDelegate: (id)self];
+
+    NSView *cv = [win contentView];
+    CGFloat ty = h - TOOLBAR_HEIGHT + 4.0;
+
+    /* Araç Çubuğu Butonları */
+    NSButton *backBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(8.0, ty, 26.0, 26.0)] autorelease];
+    [backBtn setTitle: @"<"]; [backBtn setTarget: self]; [backBtn setAction: @selector(actionBack:)];
+    [backBtn setAutoresizingMask: NSViewMinYMargin];
+
+    NSButton *fwdBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(36.0, ty, 26.0, 26.0)] autorelease];
+    [fwdBtn setTitle: @">"]; [fwdBtn setTarget: self]; [fwdBtn setAction: @selector(actionForward:)];
+    [fwdBtn setAutoresizingMask: NSViewMinYMargin];
+
+    NSButton *relBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(64.0, ty, 28.0, 26.0)] autorelease];
+    [relBtn setTitle: @"R"]; [relBtn setTarget: self]; [relBtn setAction: @selector(actionReload:)];
+    [relBtn setAutoresizingMask: NSViewMinYMargin];
+
+    NSButton *stopBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(94.0, ty, 26.0, 26.0)] autorelease];
+    [stopBtn setTitle: @"X"]; [stopBtn setTarget: self]; [stopBtn setAction: @selector(actionStop:)];
+    [stopBtn setAutoresizingMask: NSViewMinYMargin];
+
+    NSButton *homeBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(122.0, ty, 44.0, 26.0)] autorelease];
+    [homeBtn setTitle: @"Home"]; [homeBtn setTarget: self]; [homeBtn setAction: @selector(actionHome:)];
+    [homeBtn setAutoresizingMask: NSViewMinYMargin];
+
+    /* HTTPS Güvenlik Rozeti */
+    secBtn = [[NSButton alloc] initWithFrame: NSMakeRect(170.0, ty, 52.0, 26.0)];
+    [secBtn setTitle: @"HTTPS"];
+    [secBtn setFont: [NSFont boldSystemFontOfSize: 9.5]];
+    [secBtn setTarget: self]; [secBtn setAction: @selector(actionShowSecurityInfo:)];
+    [secBtn setAutoresizingMask: NSViewMinYMargin];
+
+    /* Adres Çubuğu */
+    urlField = [[NSTextField alloc] initWithFrame: NSMakeRect(226.0, ty + 1.0, w - 412.0, 24.0)];
+    [urlField setStringValue: HOME_URL];
+    [urlField setTarget: self];
+    [urlField setAction: @selector(actionGo:)];
+    [urlField setDelegate: self];
+    [urlField setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+
+    /* Yer İmi, Go, Mute, İndirmeler */
+    bookmarkBtn = [[NSButton alloc] initWithFrame: NSMakeRect(w - 182.0, ty, 28.0, 26.0)];
+    [bookmarkBtn setTitle: @"☆"]; [bookmarkBtn setTarget: self]; [bookmarkBtn setAction: @selector(actionToggleBookmark:)];
+    [bookmarkBtn setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
+
+    NSButton *goBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 150.0, ty, 42.0, 26.0)] autorelease];
+    [goBtn setTitle: @"Go"]; [goBtn setTarget: self]; [goBtn setAction: @selector(actionGo:)];
+    [goBtn setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
+
+    muteBtn = [[NSButton alloc] initWithFrame: NSMakeRect(w - 104.0, ty, 52.0, 26.0)];
+    [muteBtn setTitle: @"Sound"];
+    [muteBtn setFont: [NSFont systemFontOfSize: 10.0]];
+    [muteBtn setTarget: self]; [muteBtn setAction: @selector(actionToggleMute:)];
+    [muteBtn setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
+
+    NSButton *dlBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 48.0, ty, 40.0, 26.0)] autorelease];
+    [dlBtn setTitle: @"DL"]; [dlBtn setToolTip: @"Downloads (Ctrl+J)"];
+    [dlBtn setTarget: self]; [dlBtn setAction: @selector(actionShowDownloads:)];
+    [dlBtn setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
+
+    /* Yer İmi Çubuğu */
+    bmBarView = [[NSView alloc] initWithFrame: NSMakeRect(0.0, h - TOOLBAR_HEIGHT - BMBAR_HEIGHT, w, BMBAR_HEIGHT)];
+    [bmBarView setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+
+    /* Sekme Çubuğu */
+    tabBar = [[OS7TabBarView alloc] initWithFrame: NSMakeRect(0.0, h - HEADER_HEIGHT, w, TABBAR_HEIGHT)];
+    [tabBar setDelegate: self];
+    [tabBar setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+
+    /* Sayfa İçi Arama Çubuğu (Find Bar) */
+    findBar = [[NSView alloc] initWithFrame: NSMakeRect(0.0, h - HEADER_HEIGHT - FINDBAR_HEIGHT, w, FINDBAR_HEIGHT)];
+    [findBar setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+    [findBar setHidden: YES];
+
+    NSTextField *flbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(10.0, 5.0, 38.0, 18.0)] autorelease];
+    [flbl setStringValue: @"Find:"]; [flbl setBezeled: NO]; [flbl setDrawsBackground: NO]; [flbl setEditable: NO];
+    findField = [[NSTextField alloc] initWithFrame: NSMakeRect(50.0, 3.0, 220.0, 22.0)];
+    [findField setTarget: self]; [findField setAction: @selector(actionFindNext:)];
+    [findField setDelegate: self];
+
+    NSButton *fPrev = [[[NSButton alloc] initWithFrame: NSMakeRect(276.0, 3.0, 28.0, 22.0)] autorelease];
+    [fPrev setTitle: @"<"]; [fPrev setTarget: self]; [fPrev setAction: @selector(actionFindPrev:)];
+    NSButton *fNext = [[[NSButton alloc] initWithFrame: NSMakeRect(306.0, 3.0, 28.0, 22.0)] autorelease];
+    [fNext setTitle: @">"]; [fNext setTarget: self]; [fNext setAction: @selector(actionFindNext:)];
+    findMatchLabel = [[NSTextField alloc] initWithFrame: NSMakeRect(342.0, 5.0, 120.0, 18.0)];
+    [findMatchLabel setStringValue: @""]; [findMatchLabel setBezeled: NO]; [findMatchLabel setDrawsBackground: NO]; [findMatchLabel setEditable: NO];
+    NSButton *fClose = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 34.0, 3.0, 26.0, 22.0)] autorelease];
+    [fClose setTitle: @"X"]; [fClose setTarget: self]; [fClose setAction: @selector(actionCloseFind:)];
+    [fClose setAutoresizingMask: NSViewMinXMargin];
+
+    [findBar addSubview: flbl];
+    [findBar addSubview: findField];
+    [findBar addSubview: fPrev];
+    [findBar addSubview: fNext];
+    [findBar addSubview: findMatchLabel];
+    [findBar addSubview: fClose];
+
+    /* Web İçerik Kapsayıcısı */
+    webContainer = [[NSView alloc] initWithFrame: NSMakeRect(0.0, 0.0, w, h - HEADER_HEIGHT)];
+    [webContainer setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+
+    [cv addSubview: backBtn];
+    [cv addSubview: fwdBtn];
+    [cv addSubview: relBtn];
+    [cv addSubview: stopBtn];
+    [cv addSubview: homeBtn];
+    [cv addSubview: secBtn];
+    [cv addSubview: urlField];
+    [cv addSubview: bookmarkBtn];
+    [cv addSubview: goBtn];
+    [cv addSubview: muteBtn];
+    [cv addSubview: dlBtn];
+    [cv addSubview: bmBarView];
+    [cv addSubview: tabBar];
+    [cv addSubview: findBar];
+    [cv addSubview: webContainer];
+
+    [self rebuildBookmarksBar];
+    [win makeKeyAndOrderFront: nil];
+    [self addNewTabWithURL: os7WebHomeURL() ephemeral: NO];
+}
+
+- (void) windowDidResize: (NSNotification *)notif
+{
+    if ([notif object] == win) {
+        [self rebuildBookmarksBar];
+        [self _layoutWebContainer];
+    }
+}
+
+/* Delegate Çağrıları */
+- (void) webViewDidUpdate: (OS7WebView *)wv
+{
+    if (wv == [self activeWebView]) {
+        [self syncUIWithActiveTab];
+    } else {
+        [tabBar setTabs: tabs activeIndex: activeTabIndex progress: [[self activeWebView] loadProgress]];
+    }
+    if (![wv isPrivate] && [wv loadProgress] >= 0.99) {
+        [self recordHistoryURL: [wv currentURI] title: [wv currentTitle]];
+    }
+}
+
+- (void) webView: (OS7WebView *)wv openNewTabWithURL: (NSString *)url
+{
+    [self addNewTabWithURL: url ephemeral: [wv isPrivate]];
+}
+
+- (void) webViewDownloadStatus: (NSString *)statusText
+{
+    [win setTitle: [NSString stringWithFormat: @"%@ - OS7Web", statusText]];
+}
+
+- (void) webViewDownloadStarted
+{
+    [self actionShowDownloads: nil];
+}
+
+- (void) webViewDownloadsUpdated
+{
+    if (downloadsTable) [downloadsTable reloadData];
+}
+
+- (void) webView: (OS7WebView *)wv didUpdateFindMatches: (int)count
+{
+    if (wv == [self activeWebView] && findMatchLabel) {
+        [findMatchLabel setStringValue: [NSString stringWithFormat: @"%d matches", count]];
+    }
+}
+
+- (void) webView: (OS7WebView *)wv didReceiveConsoleLog: (NSString *)msg
+{
+    (void)wv;
+    if (consoleText) {
+        NSString *line = [NSString stringWithFormat: @"< %@\n", (msg ? msg : @"")];
+        NSTextStorage *ts = [consoleText textStorage];
+        [ts appendAttributedString: [[[NSAttributedString alloc] initWithString: line] autorelease]];
+        [consoleText scrollRangeToVisible: NSMakeRange([ts length], 0)];
+    }
+}
+
+- (void) webView: (OS7WebView *)wv didFinishSourceHTML: (NSString *)html action: (NSString *)act
+{
+    if ([act isEqualToString: @"save"]) {
+        NSSavePanel *sp = [NSSavePanel savePanel];
+        [sp setAllowedFileTypes: [NSArray arrayWithObject: @"html"]];
+        if ([sp runModal] == NSOKButton && [sp filename]) {
+            [(html ? html : @"") writeToFile: [sp filename] atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+        }
+    } else if ([act isEqualToString: @"print"]) {
+        NSString *tmpHtml = [os7RuntimeDir() stringByAppendingPathComponent: @"web_print.html"];
+        [(html ? html : @"") writeToFile: tmpHtml atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+        NSAlert *al = [[[NSAlert alloc] init] autorelease];
+        [al setMessageText: @"Print Page"];
+        [al setInformativeText: [NSString stringWithFormat: @"Page exported to %@.\nSend to default CUPS printer?", tmpHtml]];
+        [al addButtonWithTitle: @"Print (CUPS)"];
+        [al addButtonWithTitle: @"Cancel"];
+        if ([al runModal] == NSAlertFirstButtonReturn) {
+            NSString *cmd = [NSString stringWithFormat: @"lp -- %@ >/dev/null 2>&1 &", os7ShellQuote(tmpHtml)];
+            system([cmd UTF8String]);
+        }
+    } else {
+        NSWindow *sw = [[NSWindow alloc]
+            initWithContentRect: NSMakeRect(120, 120, 680, 480)
+                      styleMask: NSTitledWindowMask | NSClosableWindowMask | NSResizableWindowMask
+                        backing: NSBackingStoreBuffered
+                          defer: NO];
+        [sw setTitle: [NSString stringWithFormat: @"Page Source — %@", ([wv currentURI] ?: @"")]];
+        [sw setReleasedWhenClosed: YES];
+        NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: [[sw contentView] bounds]] autorelease];
+        [sv setHasVerticalScroller: YES];
+        [sv setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        NSTextView *tv = [[[NSTextView alloc] initWithFrame: [[sv contentView] bounds]] autorelease];
+        [tv setEditable: NO];
+        [tv setFont: [NSFont userFixedPitchFontOfSize: 11.5]];
+        [tv setString: (html ? html : @"")];
+        [sv setDocumentView: tv];
+        [[sw contentView] addSubview: sv];
+        [sw makeKeyAndOrderFront: nil];
+    }
+}
+
+- (void) webViewShortcutAction: (NSString *)actName arg: (NSInteger)arg
+{
+    if ([actName isEqualToString: @"find"]) [self actionShowFind: nil];
+    else if ([actName isEqualToString: @"history"]) [self actionShowHistory: nil];
+    else if ([actName isEqualToString: @"downloads"]) [self actionShowDownloads: nil];
+    else if ([actName isEqualToString: @"source"]) [self actionViewSource: nil];
+    else if ([actName isEqualToString: @"save"]) [self actionSavePage: nil];
+    else if ([actName isEqualToString: @"print"]) [self actionPrintPage: nil];
+    else if ([actName isEqualToString: @"console"]) [self actionShowConsole: nil];
+    else if ([actName isEqualToString: @"reopenTab"]) [self actionReopenClosedTab: nil];
+    else if ([actName isEqualToString: @"privateTab"]) [self actionNewPrivateTab: nil];
+    else if ([actName isEqualToString: @"reload"]) [self actionReload: nil];
+    else if ([actName isEqualToString: @"nextTab"] && [tabs count] > 1) {
+        [self selectTabAtIndex: (activeTabIndex + 1) % [tabs count]];
+    } else if ([actName isEqualToString: @"prevTab"] && [tabs count] > 1) {
+        [self selectTabAtIndex: (activeTabIndex == 0 ? [tabs count] - 1 : activeTabIndex - 1)];
+    } else if ([actName isEqualToString: @"selectTab"] && arg >= 0 && arg < (NSInteger)[tabs count]) {
+        [self selectTabAtIndex: (NSUInteger)arg];
+    }
+}
+
+/* URL Otomatik Öneri & Find Bar Metin Değişimi */
+- (void) controlTextDidChange: (NSNotification *)notif
+{
+    id obj = [notif object];
+    if (obj == findField) {
+        [[self activeWebView] findText: [findField stringValue]];
+        return;
+    }
+    if (obj == historyFilterField) {
+        [self refreshHistoryFilter];
+        return;
+    }
+    if (obj == urlField) {
+        NSString *q = [[urlField stringValue] lowercaseString];
+        [suggestItems removeAllObjects];
+        if ([q length] >= 1) {
+            NSMutableSet *seen = [NSMutableSet set];
+            NSUInteger i;
+            for (i = 0; i < [bookmarks count] && [suggestItems count] < 8; i++) {
+                NSDictionary *b = [bookmarks objectAtIndex: i];
+                NSString *u = [b objectForKey: @"url"];
+                NSString *t = [b objectForKey: @"title"];
+                if (([[u lowercaseString] rangeOfString: q].location != NSNotFound ||
+                     [[t lowercaseString] rangeOfString: q].location != NSNotFound) &&
+                    ![seen containsObject: u]) {
+                    [seen addObject: u];
+                    [suggestItems addObject: b];
+                }
+            }
+            for (i = 0; i < [historyList count] && [suggestItems count] < 10; i++) {
+                NSDictionary *h = [historyList objectAtIndex: i];
+                NSString *u = [h objectForKey: @"url"];
+                NSString *t = [h objectForKey: @"title"];
+                if (([[u lowercaseString] rangeOfString: q].location != NSNotFound ||
+                     [[t lowercaseString] rangeOfString: q].location != NSNotFound) &&
+                    ![seen containsObject: u]) {
+                    [seen addObject: u];
+                    [suggestItems addObject: h];
+                }
+            }
+        }
+        if ([suggestItems count] > 0) {
+            NSRect ur = [urlField frame];
+            NSPoint pt = [win convertBaseToScreen: ur.origin];
+            CGFloat sh = MIN(180.0, (CGFloat)[suggestItems count] * 22.0 + 4.0);
+            if (!suggestWin) {
+                suggestWin = [[NSWindow alloc]
+                    initWithContentRect: NSMakeRect(pt.x, pt.y - sh, ur.size.width, sh)
+                              styleMask: NSBorderlessWindowMask
+                                backing: NSBackingStoreBuffered
+                                  defer: NO];
+                [suggestWin setLevel: NSFloatingWindowLevel];
+                NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: [[suggestWin contentView] bounds]] autorelease];
+                [sv setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+                suggestTable = [[NSTableView alloc] initWithFrame: [[sv contentView] bounds]];
+                [suggestTable setTag: 101];
+                [suggestTable setHeaderView: nil];
+                NSTableColumn *col = [[[NSTableColumn alloc] initWithIdentifier: @"s"] autorelease];
+                [col setWidth: ur.size.width - 6.0];
+                [suggestTable addTableColumn: col];
+                [suggestTable setDataSource: self];
+                [suggestTable setDelegate: self];
+                [suggestTable setTarget: self];
+                [suggestTable setAction: @selector(onPickSuggestion:)];
+                [sv setDocumentView: suggestTable];
+                [[suggestWin contentView] addSubview: sv];
+            } else {
+                [suggestWin setFrame: NSMakeRect(pt.x, pt.y - sh, ur.size.width, sh) display: YES];
+            }
+            [suggestTable reloadData];
+            [suggestWin orderFront: nil];
+        } else if (suggestWin) {
+            [suggestWin orderOut: nil];
+        }
+    }
+}
+
+- (void) controlTextDidEndEditing: (NSNotification *)notif
+{
+    if ([notif object] == urlField && suggestWin) {
+        [suggestWin performSelector: @selector(orderOut:) withObject: nil afterDelay: 0.15];
+    }
+}
+
+- (void) onPickSuggestion: (id)sender
+{
+    NSInteger r = [suggestTable clickedRow];
+    if (r < 0) r = [suggestTable selectedRow];
+    if (r >= 0 && r < (NSInteger)[suggestItems count]) {
+        NSString *u = [[suggestItems objectAtIndex: (NSUInteger)r] objectForKey: @"url"];
+        [suggestWin orderOut: nil];
+        if (u) [[self activeWebView] loadURLString: u];
+    }
+}
+
+- (void) tabBarDidSelectIndex: (NSUInteger)index { [self selectTabAtIndex: index]; }
+- (void) tabBarDidCloseIndex: (NSUInteger)index  { [self closeTabAtIndex: index]; }
+- (void) tabBarDidRequestNewTab                  { [self addNewTabWithURL: HOME_URL ephemeral: NO]; }
+
+/* Menü & Buton İşlemleri */
+- (void) actionGo: (id)sender
+{
+    if (suggestWin) [suggestWin orderOut: nil];
+    [[self activeWebView] loadURLString: [urlField stringValue]];
+}
+- (void) actionBack: (id)sender       { [[self activeWebView] goBack]; }
+- (void) actionForward: (id)sender    { [[self activeWebView] goForward]; }
+- (void) actionReload: (id)sender     { [[self activeWebView] reload]; }
+- (void) actionStop: (id)sender       { [[self activeWebView] stopLoading]; }
+- (void) actionHome: (id)sender       { [[self activeWebView] loadURLString: os7WebHomeURL()]; }
+- (void) actionToggleMute: (id)sender { [[self activeWebView] toggleMute]; }
+- (void) actionNewWindow: (id)sender
+{
+    if (!win) {
+        [self ensureMainWindow];
+        return;
+    }
+    NSString *webApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"OS7Web"];
+    if (!webApp) webApp = @"OS7Web";
+    NSString *esc = [webApp stringByReplacingOccurrencesOfString: @"'" withString: @"'\"'\"'"];
+    NSString *cmd = [NSString stringWithFormat: @"openapp '%@' >/dev/null 2>&1 &", esc];
+    system([cmd UTF8String]);
+}
+- (void) actionNewTab: (id)sender        { [self addNewTabWithURL: os7WebHomeURL() ephemeral: NO]; }
+- (void) actionNewPrivateTab: (id)sender { [self addNewTabWithURL: os7WebHomeURL() ephemeral: YES]; }
+- (void) actionCloseTab: (id)sender      { [self closeTabAtIndex: activeTabIndex]; }
+- (void) actionReopenClosedTab: (id)sender
+{
+    if ([closedTabURLs count] > 0) {
+        NSString *u = [[[closedTabURLs lastObject] retain] autorelease];
+        [closedTabURLs removeLastObject];
+        [self addNewTabWithURL: u ephemeral: NO];
+    }
+}
+- (void) actionFocusURL: (id)sender   { [win makeFirstResponder: urlField]; }
+- (void) actionZoomIn: (id)sender     { [[self activeWebView] zoomIn]; }
+- (void) actionZoomOut: (id)sender    { [[self activeWebView] zoomOut]; }
+- (void) actionZoomReset: (id)sender  { [[self activeWebView] zoomReset]; }
+
+- (void) actionShowFind: (id)sender
+{
+    findBarVisible = YES;
+    [self _layoutWebContainer];
+    [win makeFirstResponder: findField];
+}
+- (void) actionFindNext: (id)sender  { [[self activeWebView] findNext]; }
+- (void) actionFindPrev: (id)sender  { [[self activeWebView] findPrevious]; }
+- (void) actionCloseFind: (id)sender
+{
+    findBarVisible = NO;
+    [[self activeWebView] findFinish];
+    [self _layoutWebContainer];
+}
+
+- (void) actionShowSecurityInfo: (id)sender
+{
+    NSString *u = [[self activeWebView] currentURI];
+    BOOL isSec = [u hasPrefix: @"https://"];
+    NSAlert *al = [[[NSAlert alloc] init] autorelease];
+    [al setMessageText: (isSec ? @"Connection is Secure (HTTPS)" : @"Connection Not Encrypted")];
+    [al setInformativeText: [NSString stringWithFormat: @"Address: %@", (u ?: @"")]];
+    [al addButtonWithTitle: @"OK"];
+    [al runModal];
+}
+
+- (void) actionSetSearchEngine: (id)sender
+{
+    NSString *t = [sender title];
+    if (t) {
+        [[NSUserDefaults standardUserDefaults] setObject: t forKey: @"OS7WebSearchEngine"];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+        [self rebuildSearchEngineMenu];
+    }
+}
+
+- (void) actionSavePage: (id)sender   { [[self activeWebView] requestPageSourceForAction: @"save"]; }
+- (void) actionPrintPage: (id)sender  { [[self activeWebView] requestPageSourceForAction: @"print"]; }
+- (void) actionViewSource: (id)sender { [[self activeWebView] requestPageSourceForAction: @"source"]; }
+
+- (void) actionShowConsole: (id)sender
+{
+    if (!consoleWin) {
+        consoleWin = [[NSWindow alloc]
+            initWithContentRect: NSMakeRect(160, 100, 600, 340)
+                      styleMask: NSTitledWindowMask | NSClosableWindowMask | NSResizableWindowMask
+                        backing: NSBackingStoreBuffered
+                          defer: NO];
+        [consoleWin setTitle: @"Developer JS Console — OS7Web"];
+        NSView *cv = [consoleWin contentView];
+        NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 34, 600, 306)] autorelease];
+        [sv setHasVerticalScroller: YES];
+        [sv setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        consoleText = [[NSTextView alloc] initWithFrame: [[sv contentView] bounds]];
+        [consoleText setEditable: NO];
+        [consoleText setFont: [NSFont userFixedPitchFontOfSize: 11.5]];
+        [sv setDocumentView: consoleText];
+        consoleInput = [[NSTextField alloc] initWithFrame: NSMakeRect(8, 6, 510, 22)];
+        [consoleInput setTarget: self]; [consoleInput setAction: @selector(actionRunConsoleJS:)];
+        [consoleInput setAutoresizingMask: NSViewWidthSizable | NSViewMaxYMargin];
+        NSButton *runBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(524, 5, 68, 24)] autorelease];
+        [runBtn setTitle: @"Run"]; [runBtn setTarget: self]; [runBtn setAction: @selector(actionRunConsoleJS:)];
+        [runBtn setAutoresizingMask: NSViewMinXMargin | NSViewMaxYMargin];
+        [cv addSubview: sv]; [cv addSubview: consoleInput]; [cv addSubview: runBtn];
+    }
+    [consoleWin makeKeyAndOrderFront: nil];
+    [consoleWin makeFirstResponder: consoleInput];
+}
+
+- (void) actionRunConsoleJS: (id)sender
+{
+    NSString *js = [consoleInput stringValue];
+    if (!js || [js length] == 0) return;
+    NSString *line = [NSString stringWithFormat: @"> %@\n", js];
+    [[consoleText textStorage] appendAttributedString: [[[NSAttributedString alloc] initWithString: line] autorelease]];
+    [consoleInput setStringValue: @""];
+    [[self activeWebView] evalJavaScript: js];
+}
+
+/* Geçmiş Penceresi */
+- (void) refreshHistoryFilter
+{
+    [filteredHistory removeAllObjects];
+    NSString *q = historyFilterField ? [[historyFilterField stringValue] lowercaseString] : @"";
+    NSUInteger i;
+    for (i = 0; i < [historyList count]; i++) {
+        NSDictionary *h = [historyList objectAtIndex: i];
+        if ([q length] == 0 ||
+            [[[h objectForKey: @"title"] lowercaseString] rangeOfString: q].location != NSNotFound ||
+            [[[h objectForKey: @"url"] lowercaseString] rangeOfString: q].location != NSNotFound) {
+            [filteredHistory addObject: h];
+        }
+    }
+    if (historyTable) [historyTable reloadData];
+}
+
+- (void) actionShowHistory: (id)sender
+{
+    if (!historyWin) {
+        historyWin = [[NSWindow alloc]
+            initWithContentRect: NSMakeRect(140, 140, 620, 420)
+                      styleMask: NSTitledWindowMask | NSClosableWindowMask | NSResizableWindowMask
+                        backing: NSBackingStoreBuffered
+                          defer: NO];
+        [historyWin setTitle: @"History — OS7Web"];
+        NSView *cv = [historyWin contentView];
+        historyFilterField = [[NSTextField alloc] initWithFrame: NSMakeRect(10, 386, 480, 22)];
+        [historyFilterField setDelegate: self];
+        [historyFilterField setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+        NSButton *clrBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(500, 384, 110, 26)] autorelease];
+        [clrBtn setTitle: @"Clear History"]; [clrBtn setTarget: self]; [clrBtn setAction: @selector(actionClearHistory:)];
+        [clrBtn setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
+
+        NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(10, 10, 600, 368)] autorelease];
+        [sv setHasVerticalScroller: YES];
+        [sv setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        historyTable = [[NSTableView alloc] initWithFrame: [[sv contentView] bounds]];
+        [historyTable setTag: 102];
+        NSTableColumn *c1 = [[[NSTableColumn alloc] initWithIdentifier: @"date"] autorelease];
+        [c1 setWidth: 118.0]; [[c1 headerCell] setStringValue: @"Date"];
+        NSTableColumn *c2 = [[[NSTableColumn alloc] initWithIdentifier: @"title"] autorelease];
+        [c2 setWidth: 210.0]; [[c2 headerCell] setStringValue: @"Title"];
+        NSTableColumn *c3 = [[[NSTableColumn alloc] initWithIdentifier: @"url"] autorelease];
+        [c3 setWidth: 250.0]; [[c3 headerCell] setStringValue: @"URL"];
+        [historyTable addTableColumn: c1]; [historyTable addTableColumn: c2]; [historyTable addTableColumn: c3];
+        [historyTable setDataSource: self]; [historyTable setDelegate: self];
+        [historyTable setDoubleAction: @selector(actionOpenHistoryRow:)];
+        [historyTable setTarget: self];
+        [sv setDocumentView: historyTable];
+        [cv addSubview: historyFilterField]; [cv addSubview: clrBtn]; [cv addSubview: sv];
+    }
+    [self refreshHistoryFilter];
+    [historyWin makeKeyAndOrderFront: nil];
+}
+
+- (void) actionOpenHistoryRow: (id)sender
+{
+    NSInteger r = [historyTable clickedRow];
+    if (r >= 0 && r < (NSInteger)[filteredHistory count]) {
+        NSString *u = [[filteredHistory objectAtIndex: (NSUInteger)r] objectForKey: @"url"];
+        if (u) [self addNewTabWithURL: u ephemeral: NO];
+    }
+}
+
+- (void) actionClearHistory: (id)sender
+{
+    [historyList removeAllObjects];
+    [historyList writeToFile: [self historyFilePath] atomically: YES];
+    [self rebuildHistoryMenu];
+    [self refreshHistoryFilter];
+}
+
+- (void) actionClearBrowsingData: (id)sender
+{
+    NSAlert *al = [[[NSAlert alloc] init] autorelease];
+    [al setMessageText: @"Clear Browsing Data"];
+    [al setInformativeText: @"This will clear cookies, cache, local storage and browsing history."];
+    [al addButtonWithTitle: @"Clear All"];
+    [al addButtonWithTitle: @"Cancel"];
+    if ([al runModal] == NSAlertFirstButtonReturn) {
+        [self actionClearHistory: nil];
+        WebKitWebsiteDataManager *dm = webkit_network_session_get_website_data_manager(getSharedNetworkSession());
+        if (dm) {
+            webkit_website_data_manager_clear(dm, WEBKIT_WEBSITE_DATA_ALL, 0, NULL, NULL, NULL);
+        }
+    }
+}
+
+/* Tarayıcı Ayarları Penceresi (General / Privacy & Security / History & Data) */
+- (void) _syncSettingsWindow
+{
+    if (!settingsWin) return;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [setHomeField setStringValue: os7WebHomeURL()];
+    NSString *eng = [ud stringForKey: @"OS7WebSearchEngine"];
+    if (!eng || ![setEnginePopup itemWithTitle: eng]) eng = @"DuckDuckGo";
+    [setEnginePopup selectItemWithTitle: eng];
+    [setDlField setStringValue: os7WebDownloadDir()];
+    [setAskDlCheck setState: ([ud boolForKey: @"OS7WebAskDownload"] ? NSOnState : NSOffState)];
+
+    NSInteger cpol = [ud integerForKey: @"OS7WebCookiePolicy"];
+    if (cpol < 0 || cpol > 2) cpol = 0;
+    [setCookiePopup selectItemAtIndex: cpol];
+    [setJSCheck setState: (![ud boolForKey: @"OS7WebDisableJS"] ? NSOnState : NSOffState)];
+    [setStorageCheck setState: (![ud boolForKey: @"OS7WebDisableStorage"] ? NSOnState : NSOffState)];
+    [setHistCheck setState: (![ud boolForKey: @"OS7WebDisableHistory"] ? NSOnState : NSOffState)];
+}
+
+- (void) actionShowSettings: (id)sender
+{
+    if (!settingsWin) {
+        CGFloat sw = 500.0, sh = 340.0;
+        settingsWin = [[NSWindow alloc]
+            initWithContentRect: NSMakeRect(160, 140, sw, sh)
+                      styleMask: NSTitledWindowMask | NSClosableWindowMask
+                        backing: NSBackingStoreBuffered
+                          defer: NO];
+        [settingsWin setTitle: @"Settings — OS7Web"];
+        NSView *cv = [settingsWin contentView];
+
+        NSTabView *tv = [[[NSTabView alloc] initWithFrame: NSMakeRect(12, 46, sw - 24, sh - 58)] autorelease];
+        [cv addSubview: tv];
+
+        /* TAB 1: General */
+        NSTabViewItem *t1 = [[[NSTabViewItem alloc] initWithIdentifier: @"gen"] autorelease];
+        [t1 setLabel: @"General"];
+        NSView *v1 = [t1 view];
+
+        NSTextField *hl = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, 206, 120, 18)] autorelease];
+        [hl setStringValue: @"Home Page:"]; [hl setBezeled: NO]; [hl setDrawsBackground: NO]; [hl setEditable: NO];
+        setHomeField = [[NSTextField alloc] initWithFrame: NSMakeRect(140, 204, 224, 22)];
+        NSButton *curBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(370, 202, 86, 26)] autorelease];
+        [curBtn setTitle: @"Use Current"]; [curBtn setTarget: self]; [curBtn setAction: @selector(actionSettingsUseCurrentHome:)];
+
+        NSTextField *el = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, 168, 120, 18)] autorelease];
+        [el setStringValue: @"Search Engine:"]; [el setBezeled: NO]; [el setDrawsBackground: NO]; [el setEditable: NO];
+        setEnginePopup = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(140, 165, 180, 24) pullsDown: NO];
+        [setEnginePopup addItemsWithTitles: [NSArray arrayWithObjects: @"DuckDuckGo", @"Google", @"Wikipedia", @"Bing", nil]];
+
+        NSTextField *dl = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, 126, 120, 18)] autorelease];
+        [dl setStringValue: @"Downloads Folder:"]; [dl setBezeled: NO]; [dl setDrawsBackground: NO]; [dl setEditable: NO];
+        setDlField = [[NSTextField alloc] initWithFrame: NSMakeRect(140, 124, 224, 22)];
+        NSButton *chBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(370, 122, 86, 26)] autorelease];
+        [chBtn setTitle: @"Choose..."]; [chBtn setTarget: self]; [chBtn setAction: @selector(actionSettingsChooseDlDir:)];
+
+        setAskDlCheck = [[NSButton alloc] initWithFrame: NSMakeRect(140, 88, 300, 22)];
+        [setAskDlCheck setButtonType: NSSwitchButton];
+        [setAskDlCheck setTitle: @"Always ask where to save each file"];
+
+        [v1 addSubview: hl]; [v1 addSubview: setHomeField]; [v1 addSubview: curBtn];
+        [v1 addSubview: el]; [v1 addSubview: setEnginePopup];
+        [v1 addSubview: dl]; [v1 addSubview: setDlField]; [v1 addSubview: chBtn];
+        [v1 addSubview: setAskDlCheck];
+        [tv addTabViewItem: t1];
+
+        /* TAB 2: Privacy & Security */
+        NSTabViewItem *t2 = [[[NSTabViewItem alloc] initWithIdentifier: @"priv"] autorelease];
+        [t2 setLabel: @"Privacy & Security"];
+        NSView *v2 = [t2 view];
+
+        NSTextField *cl = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, 206, 120, 18)] autorelease];
+        [cl setStringValue: @"Cookies Policy:"]; [cl setBezeled: NO]; [cl setDrawsBackground: NO]; [cl setEditable: NO];
+        setCookiePopup = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(140, 203, 240, 24) pullsDown: NO];
+        [setCookiePopup addItemsWithTitles: [NSArray arrayWithObjects:
+            @"Accept All Cookies", @"Block Third-Party Cookies", @"Block All Cookies", nil]];
+
+        setJSCheck = [[NSButton alloc] initWithFrame: NSMakeRect(14, 164, 340, 22)];
+        [setJSCheck setButtonType: NSSwitchButton];
+        [setJSCheck setTitle: @"Enable JavaScript (recommended for modern sites)"];
+
+        setStorageCheck = [[NSButton alloc] initWithFrame: NSMakeRect(14, 134, 340, 22)];
+        [setStorageCheck setButtonType: NSSwitchButton];
+        [setStorageCheck setTitle: @"Enable HTML5 Local Storage & Web Databases"];
+
+        NSButton *clrCacheBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(14, 80, 170, 26)] autorelease];
+        [clrCacheBtn setTitle: @"Clear Cookies & Cache"]; [clrCacheBtn setTarget: self]; [clrCacheBtn setAction: @selector(actionSettingsClearCookiesCache:)];
+        NSButton *clrAllBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(194, 80, 170, 26)] autorelease];
+        [clrAllBtn setTitle: @"Clear All Data..."]; [clrAllBtn setTarget: self]; [clrAllBtn setAction: @selector(actionClearBrowsingData:)];
+
+        [v2 addSubview: cl]; [v2 addSubview: setCookiePopup];
+        [v2 addSubview: setJSCheck]; [v2 addSubview: setStorageCheck];
+        [v2 addSubview: clrCacheBtn]; [v2 addSubview: clrAllBtn];
+        [tv addTabViewItem: t2];
+
+        /* TAB 3: History & Bookmarks */
+        NSTabViewItem *t3 = [[[NSTabViewItem alloc] initWithIdentifier: @"hist"] autorelease];
+        [t3 setLabel: @"History & Bookmarks"];
+        NSView *v3 = [t3 view];
+
+        setHistCheck = [[NSButton alloc] initWithFrame: NSMakeRect(14, 198, 340, 22)];
+        [setHistCheck setButtonType: NSSwitchButton];
+        [setHistCheck setTitle: @"Record browsing history"];
+
+        NSButton *ohBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(14, 146, 170, 26)] autorelease];
+        [ohBtn setTitle: @"History Manager..."]; [ohBtn setTarget: self]; [ohBtn setAction: @selector(actionShowHistory:)];
+        NSButton *obBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(194, 146, 170, 26)] autorelease];
+        [obBtn setTitle: @"Bookmarks Manager..."]; [obBtn setTarget: self]; [obBtn setAction: @selector(actionManageBookmarks:)];
+        NSButton *odBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(14, 108, 170, 26)] autorelease];
+        [odBtn setTitle: @"Downloads..."]; [odBtn setTarget: self]; [odBtn setAction: @selector(actionShowDownloads:)];
+        NSButton *chistBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(194, 108, 170, 26)] autorelease];
+        [chistBtn setTitle: @"Clear History"]; [chistBtn setTarget: self]; [chistBtn setAction: @selector(actionClearHistory:)];
+
+        [v3 addSubview: setHistCheck];
+        [v3 addSubview: ohBtn]; [v3 addSubview: obBtn];
+        [v3 addSubview: odBtn]; [v3 addSubview: chistBtn];
+        [tv addTabViewItem: t3];
+
+        NSButton *applyBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(sw - 124, 10, 112, 28)] autorelease];
+        [applyBtn setTitle: @"Save & Apply"]; [applyBtn setTarget: self]; [applyBtn setAction: @selector(actionSaveBrowserSettings:)];
+        [cv addSubview: applyBtn];
+    }
+    [self _syncSettingsWindow];
+    [settingsWin makeKeyAndOrderFront: nil];
+}
+
+- (void) actionSettingsUseCurrentHome: (id)sender
+{
+    NSString *u = [[self activeWebView] currentURI];
+    if (u && [u length] > 0) [setHomeField setStringValue: u];
+}
+
+- (void) actionSettingsChooseDlDir: (id)sender
+{
+    NSOpenPanel *op = [NSOpenPanel openPanel];
+    [op setCanChooseFiles: NO];
+    [op setCanChooseDirectories: YES];
+    if ([op runModal] == NSOKButton && [[op filenames] count] > 0) {
+        [setDlField setStringValue: [[op filenames] objectAtIndex: 0]];
+    }
+}
+
+- (void) actionSettingsClearCookiesCache: (id)sender
+{
+    WebKitWebsiteDataManager *dm = webkit_network_session_get_website_data_manager(getSharedNetworkSession());
+    if (dm) {
+        webkit_website_data_manager_clear(dm, WEBKIT_WEBSITE_DATA_ALL, 0, NULL, NULL, NULL);
+    }
+    NSAlert *al = [[[NSAlert alloc] init] autorelease];
+    [al setMessageText: @"Cookies & Cache Cleared"];
+    [al setInformativeText: @"All stored cookies, cache and site data have been cleared."];
+    [al addButtonWithTitle: @"OK"];
+    [al runModal];
+}
+
+- (void) actionSaveBrowserSettings: (id)sender
+{
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSString *hp = [[setHomeField stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if ([hp length] > 0) [ud setObject: hp forKey: @"OS7WebHomePage"];
+    NSString *eng = [setEnginePopup titleOfSelectedItem];
+    if (eng) [ud setObject: eng forKey: @"OS7WebSearchEngine"];
+    NSString *dl = [[setDlField stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if ([dl length] > 0) [ud setObject: dl forKey: @"OS7WebDownloadDir"];
+    [ud setBool: ([setAskDlCheck state] == NSOnState) forKey: @"OS7WebAskDownload"];
+    [ud setInteger: [setCookiePopup indexOfSelectedItem] forKey: @"OS7WebCookiePolicy"];
+    [ud setBool: ([setJSCheck state] != NSOnState) forKey: @"OS7WebDisableJS"];
+    [ud setBool: ([setStorageCheck state] != NSOnState) forKey: @"OS7WebDisableStorage"];
+    [ud setBool: ([setHistCheck state] != NSOnState) forKey: @"OS7WebDisableHistory"];
+    [ud synchronize];
+
+    [self rebuildSearchEngineMenu];
+    NSUInteger i;
+    for (i = 0; i < [tabs count]; i++) {
+        [[tabs objectAtIndex: i] applySettingsToWebView];
+    }
+    [settingsWin orderOut: nil];
+}
+
+/* İndirmeler Penceresi */
+- (void) actionShowDownloads: (id)sender
+{
+    if (downloadsWin && ![downloadsWin isVisible]) {
+        [downloadsWin setDelegate: nil];
+        [downloadsWin close];
+        downloadsWin = nil;
+        downloadsTable = nil;
+    }
+    if (!downloadsWin) {
+        NSRect sr = os7LiveScreenFrame();
+        CGFloat dw = 560.0, dh = 320.0;
+        downloadsWin = [[NSWindow alloc]
+            initWithContentRect: NSMakeRect(floor(NSMidX(sr) - dw * 0.5), floor(NSMidY(sr) - dh * 0.5), dw, dh)
+                      styleMask: NSTitledWindowMask | NSClosableWindowMask | NSResizableWindowMask
+                        backing: NSBackingStoreBuffered
+                          defer: NO];
+        [downloadsWin setTitle: @"Downloads — OS7Web"];
+        [downloadsWin setReleasedWhenClosed: YES];
+        [downloadsWin setDelegate: self];
+        NSView *cv = [downloadsWin contentView];
+        NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(10, 44, 540, 266)] autorelease];
+        [sv setHasVerticalScroller: YES];
+        [sv setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        downloadsTable = [[NSTableView alloc] initWithFrame: [[sv contentView] bounds]];
+        [downloadsTable setTag: 103];
+        NSTableColumn *c1 = [[[NSTableColumn alloc] initWithIdentifier: @"file"] autorelease];
+        [c1 setWidth: 230.0]; [[c1 headerCell] setStringValue: @"File"];
+        NSTableColumn *c2 = [[[NSTableColumn alloc] initWithIdentifier: @"status"] autorelease];
+        [c2 setWidth: 180.0]; [[c2 headerCell] setStringValue: @"Status"];
+        NSTableColumn *c3 = [[[NSTableColumn alloc] initWithIdentifier: @"prog"] autorelease];
+        [c3 setWidth: 90.0]; [[c3 headerCell] setStringValue: @"Progress"];
+        [downloadsTable addTableColumn: c1]; [downloadsTable addTableColumn: c2]; [downloadsTable addTableColumn: c3];
+        [downloadsTable setDataSource: self]; [downloadsTable setDelegate: self];
+        [sv setDocumentView: downloadsTable];
+
+        NSButton *openBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(10, 10, 120, 26)] autorelease];
+        [openBtn setTitle: @"Open Folder"]; [openBtn setTarget: self]; [openBtn setAction: @selector(actionRevealDownloadsDir:)];
+        NSButton *canBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(138, 10, 120, 26)] autorelease];
+        [canBtn setTitle: @"Cancel Selected"]; [canBtn setTarget: self]; [canBtn setAction: @selector(actionCancelDownload:)];
+        [cv addSubview: sv]; [cv addSubview: openBtn]; [cv addSubview: canBtn];
+    }
+    if (downloadsTable) [downloadsTable reloadData];
+    [NSApp activateIgnoringOtherApps: YES];
+    [downloadsWin makeKeyAndOrderFront: nil];
+    [downloadsWin orderFrontRegardless];
+}
+
+- (void) actionRevealDownloadsDir: (id)sender
+{
+    @try {
+        NSString *dlDir = os7WebDownloadDir();
+        [[NSFileManager defaultManager] createDirectoryAtPath: dlDir
+                                  withIntermediateDirectories: YES
+                                                   attributes: nil
+                                                        error: NULL];
+        [[NSDistributedNotificationCenter defaultCenter]
+            postNotificationName: @"OS7OpenPath"
+                          object: dlDir];
+    } @catch (NSException *ex) {
+        NSLog(@"OS7Web actionRevealDownloadsDir exception: %@ - %@", [ex name], [ex reason]);
+    }
+}
+
+- (void) actionCancelDownload: (id)sender
+{
+    NSInteger r = downloadsTable ? [downloadsTable selectedRow] : -1;
+    if (gDownloads && r >= 0 && r < (NSInteger)[gDownloads count]) {
+        NSMutableDictionary *d = [gDownloads objectAtIndex: (NSUInteger)r];
+        WebKitDownload *dl = (WebKitDownload *)[[d objectForKey: @"ptr"] pointerValue];
+        if (dl) webkit_download_cancel(dl);
+        [d setObject: @"Cancelled" forKey: @"status"];
+        [downloadsTable reloadData];
+    }
+}
+
+/* Yer İmleri Yöneticisi */
+- (void) actionManageBookmarks: (id)sender
+{
+    if (!bmWin) {
+        bmWin = [[NSWindow alloc]
+            initWithContentRect: NSMakeRect(180, 160, 560, 340)
+                      styleMask: NSTitledWindowMask | NSClosableWindowMask | NSResizableWindowMask
+                        backing: NSBackingStoreBuffered
+                          defer: NO];
+        [bmWin setTitle: @"Bookmarks Manager — OS7Web"];
+        [bmWin setReleasedWhenClosed: YES];
+        [bmWin setDelegate: self];
+        NSView *cv = [bmWin contentView];
+        NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(10, 44, 540, 286)] autorelease];
+        [sv setHasVerticalScroller: YES];
+        [sv setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        bmTable = [[NSTableView alloc] initWithFrame: [[sv contentView] bounds]];
+        [bmTable setTag: 104];
+        NSTableColumn *c1 = [[[NSTableColumn alloc] initWithIdentifier: @"title"] autorelease];
+        [c1 setWidth: 200.0]; [[c1 headerCell] setStringValue: @"Title"];
+        NSTableColumn *c2 = [[[NSTableColumn alloc] initWithIdentifier: @"url"] autorelease];
+        [c2 setWidth: 310.0]; [[c2 headerCell] setStringValue: @"URL"];
+        [bmTable addTableColumn: c1]; [bmTable addTableColumn: c2];
+        [bmTable setDataSource: self]; [bmTable setDelegate: self];
+        [bmTable setDoubleAction: @selector(actionOpenBookmarkRow:)];
+        [bmTable setTarget: self];
+        [sv setDocumentView: bmTable];
+
+        NSButton *delBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(10, 10, 120, 26)] autorelease];
+        [delBtn setTitle: @"Delete Selected"]; [delBtn setTarget: self]; [delBtn setAction: @selector(actionDeleteBookmarkRow:)];
+        [cv addSubview: sv]; [cv addSubview: delBtn];
+    }
+    [bmTable reloadData];
+    [bmWin makeKeyAndOrderFront: nil];
+}
+
+- (void) actionOpenBookmarkRow: (id)sender
+{
+    NSInteger r = [bmTable clickedRow];
+    if (r >= 0 && r < (NSInteger)[bookmarks count]) {
+        NSString *u = [[bookmarks objectAtIndex: (NSUInteger)r] objectForKey: @"url"];
+        if (u) [[self activeWebView] loadURLString: u];
+    }
+}
+
+- (void) actionDeleteBookmarkRow: (id)sender
+{
+    NSInteger r = [bmTable selectedRow];
+    if (r >= 0 && r < (NSInteger)[bookmarks count]) {
+        [bookmarks removeObjectAtIndex: (NSUInteger)r];
+        [bookmarks writeToFile: [self bookmarksFilePath] atomically: YES];
+        [self rebuildBookmarksMenu];
+        [bmTable reloadData];
+        [self syncUIWithActiveTab];
+    }
+}
+
+/* NSTableView DataSource */
+- (NSInteger) numberOfRowsInTableView: (NSTableView *)tv
+{
+    if (tv == suggestTable) return (NSInteger)[suggestItems count];
+    if (tv == historyTable) return (NSInteger)[filteredHistory count];
+    if (tv == downloadsTable) return gDownloads ? (NSInteger)[gDownloads count] : 0;
+    if (tv == bmTable) return (NSInteger)[bookmarks count];
+    return 0;
+}
+
+- (id) tableView: (NSTableView *)tv objectValueForTableColumn: (NSTableColumn *)col row: (NSInteger)row
+{
+    NSString *cid = [col identifier];
+    if (tv == suggestTable && row >= 0 && row < (NSInteger)[suggestItems count]) {
+        NSDictionary *d = [suggestItems objectAtIndex: (NSUInteger)row];
+        return [NSString stringWithFormat: @"%@ — %@", ([d objectForKey: @"title"] ?: @""), ([d objectForKey: @"url"] ?: @"")];
+    }
+    if (tv == historyTable && row >= 0 && row < (NSInteger)[filteredHistory count]) {
+        return ([[filteredHistory objectAtIndex: (NSUInteger)row] objectForKey: cid] ?: @"");
+    }
+    if (tv == downloadsTable && gDownloads && row >= 0 && row < (NSInteger)[gDownloads count]) {
+        NSDictionary *d = [gDownloads objectAtIndex: (NSUInteger)row];
+        if ([cid isEqualToString: @"file"]) return ([d objectForKey: @"filename"] ?: @"");
+        if ([cid isEqualToString: @"status"]) return ([d objectForKey: @"status"] ?: @"");
+        if ([cid isEqualToString: @"prog"]) {
+            int pct = (int)([[d objectForKey: @"progress"] doubleValue] * 100.0);
+            return [NSString stringWithFormat: @"%d%%", pct];
+        }
+    }
+    if (tv == bmTable && row >= 0 && row < (NSInteger)[bookmarks count]) {
+        return ([[bookmarks objectAtIndex: (NSUInteger)row] objectForKey: cid] ?: @"");
+    }
+    return @"";
+}
+
+- (void) actionCut: (id)sender
+{
+    id fr = [win firstResponder];
+    if ([fr isKindOfClass: [NSText class]]) [fr cut: sender];
+    else [[self activeWebView] cutToPasteboard];
+}
+- (void) actionCopy: (id)sender
+{
+    id fr = [win firstResponder];
+    if ([fr isKindOfClass: [NSText class]]) [fr copy: sender];
+    else [[self activeWebView] copyToPasteboard];
+}
+- (void) actionPaste: (id)sender
+{
+    id fr = [win firstResponder];
+    if ([fr isKindOfClass: [NSText class]]) [fr paste: sender];
+    else [[self activeWebView] pasteFromPasteboard];
+}
+- (void) actionSelectAll: (id)sender
+{
+    id fr = [win firstResponder];
+    if ([fr isKindOfClass: [NSText class]]) [fr selectAll: sender];
+    else [[self activeWebView] execEditCommand: "SelectAll"];
+}
+
+- (void) actionOpenBookmark: (id)sender
+{
+    NSString *url = [sender representedObject];
+    if (url) [[self activeWebView] loadURLString: url];
+}
+
+- (void) actionOpenBookmarkBar: (id)sender
+{
+    NSInteger idx = [sender tag];
+    if (idx >= 0 && idx < (NSInteger)[bookmarks count]) {
+        NSString *u = [[bookmarks objectAtIndex: (NSUInteger)idx] objectForKey: @"url"];
+        if (u) [[self activeWebView] loadURLString: u];
+    }
+}
+
+- (void) actionToggleBookmark: (id)sender
+{
+    OS7WebView *wv = [self activeWebView];
+    if (!wv) return;
+    NSString *uri = [wv currentURI];
+    NSString *title = [wv currentTitle];
+    if (!uri || [uri length] == 0) return;
+
+    NSUInteger i;
+    for (i = 0; i < [bookmarks count]; i++) {
+        if ([[[bookmarks objectAtIndex: i] objectForKey: @"url"] isEqualToString: uri]) {
+            [bookmarks removeObjectAtIndex: i];
+            [bookmarks writeToFile: [self bookmarksFilePath] atomically: YES];
+            [self rebuildBookmarksMenu];
+            if (bmTable) [bmTable reloadData];
+            [self syncUIWithActiveTab];
+            return;
+        }
+    }
+
+    [bookmarks addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                           (title && [title length] > 0 ? title : uri), @"title",
+                           uri, @"url", nil]];
+    [bookmarks writeToFile: [self bookmarksFilePath] atomically: YES];
+    [self rebuildBookmarksMenu];
+    if (bmTable) [bmTable reloadData];
+    [self syncUIWithActiveTab];
+}
+
+- (BOOL) application: (NSApplication *)app openFile: (NSString *)filename
+{
+    if (!filename || [filename length] == 0) return NO;
+    [self addNewTabWithURL: [NSString stringWithFormat: @"file://%@", filename] ephemeral: NO];
+    return YES;
+}
+
+- (void) windowWillClose: (NSNotification *)notif
+{
+    id closed = [notif object];
+    if (closed == downloadsWin) {
+        downloadsWin = nil;
+        downloadsTable = nil;
+    } else if (closed == bmWin) {
+        bmWin = nil;
+        bmTable = nil;
+    } else if (closed == historyWin) {
+        historyWin = nil;
+        historyTable = nil;
+        historyFilterField = nil;
+    } else if (closed == win) {
+        NSUInteger ti;
+        for (ti = 0; ti < [tabs count]; ti++) {
+            [[tabs objectAtIndex: ti] shutdown];
+        }
+        [tabs removeAllObjects];
+        activeTabIndex = -1;
+        win = nil;
+        webContainer = nil;
+        tabBar = nil;
+        bmBarView = nil;
+        findBar = nil;
+    }
+}
+
+- (BOOL) applicationShouldTerminateAfterLastWindowClosed: (NSApplication *)app
+{
+    return NO;
+}
+
+- (void) actionAbout: (id)sender
+{
+    [NSApp orderFrontStandardAboutPanel: sender];
+}
+
+@end
+
+static void os7WebUncaughtException(NSException *ex)
+{
+    NSLog(@"OS7Web Uncaught Exception: %@ — %@ (%@)", [ex name], [ex reason], [ex callStackSymbols]);
+}
+
+int main(int argc, const char **argv)
+{
+    setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 1);
+    setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+    setenv("MALLOC_ARENA_MAX", "2", 1);
+    if (os7SystemRAMMB() <= 768) {
+        /* 512-768 MB RAM: ağır DFG/FTL JIT derleyicilerini kapat (sekme başı 40-80 MB kazanç) */
+        setenv("JSC_useDFGJIT", "0", 1);
+        setenv("JSC_useFTLJIT", "0", 1);
+    }
+
+    wpe_loader_init("libWPEBackend-fdo-1.0.so.1");
+    wpe_fdo_initialize_shm();
+
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    os7InstallCrashLogger(@"OS7Web");
+    NSSetUncaughtExceptionHandler(os7WebUncaughtException);
+    [NSApplication sharedApplication];
+
+    OS7WebController *ctrl = [[OS7WebController alloc] init];
+    [NSApp setDelegate: ctrl];
+    [NSApp run];
+
+    RELEASE(ctrl);
+    RELEASE(pool);
+    return 0;
+}

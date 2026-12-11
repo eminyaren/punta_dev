@@ -1,0 +1,6 @@
+{
+    CFBundleIdentifier = "org.os7.prefpane.sound";
+    NSPrincipalClass = OS7SoundPane;
+    NSPrefPaneIconLabel = "OS7 Sound";
+    NSPrefPaneIconFile = "icon.tiff";
+}

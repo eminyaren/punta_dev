@@ -1,0 +1,6 @@
+{
+    CFBundleIdentifier = "org.os7.prefpane.system";
+    NSPrincipalClass = OS7SystemPane;
+    NSPrefPaneIconLabel = "OS7 System";
+    NSPrefPaneIconFile = "icon.tiff";
+}

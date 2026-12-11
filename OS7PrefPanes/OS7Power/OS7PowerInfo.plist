@@ -1,0 +1,6 @@
+{
+    CFBundleIdentifier = "org.os7.prefpane.power";
+    NSPrincipalClass = OS7PowerPane;
+    NSPrefPaneIconLabel = "OS7 Power";
+    NSPrefPaneIconFile = "icon.tiff";
+}

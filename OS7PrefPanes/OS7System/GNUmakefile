@@ -1,0 +1,13 @@
+include $(GNUSTEP_MAKEFILES)/common.make
+
+BUNDLE_NAME = OS7System
+BUNDLE_EXTENSION = .prefPane
+OS7System_OBJC_FILES = OS7SystemPane.m
+OS7System_RESOURCE_FILES = icon.tiff
+OS7System_PRINCIPAL_CLASS = OS7SystemPane
+OS7System_BUNDLE_LIBS += -lPreferencePanes
+
+GNUSTEP_INSTALLATION_DOMAIN = USER
+BUNDLE_INSTALL_DIR = $(GNUSTEP_USER_LIBRARY)/PreferencePanes
+
+include $(GNUSTEP_MAKEFILES)/bundle.make

@@ -1,0 +1,6 @@
+{
+    ApplicationName = "OS7Dock";
+    ApplicationDescription = "OS7 Gemini Native GNUstep Dock";
+    NSPrincipalClass = "NSApplication";
+    GSSuppressAppIcon = YES;
+}

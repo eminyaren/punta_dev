@@ -1,0 +1,13 @@
+{
+    ApplicationName = "OS7Archive";
+    ApplicationDescription = "OS7 Gemini Archive Manager (ZIP, TAR, RAR, 7Z)";
+    NSExecutable = "OS7Archive";
+    NSIcon = "OS7Archive.tiff";
+    CFBundleIdentifier = "org.os7.archive";
+    NSTypes = (
+        {
+            NSUnixExtensions = ("zip", "tar", "gz", "tgz", "bz2", "xz", "rar", "7z");
+            NSRole = "Editor";
+        }
+    );
+}

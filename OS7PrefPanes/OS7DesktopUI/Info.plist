@@ -1,0 +1,4 @@
+{
+    NSPrincipalClass = OS7DesktopUIPane;
+    NSPrefPaneIconLabel = "OS7 Bar & Dock";
+}

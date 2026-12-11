@@ -1,0 +1,321 @@
+#import <AppKit/AppKit.h>
+#import "../OS7Kit/OS7Kit.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <signal.h>
+#include <unistd.h>
+
+static NSColor *os7ActivityAccentColor(void)
+{
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud synchronize];
+    NSString *hex = [ud stringForKey: @"OS7DesktopColor"];
+    if (!hex || ![hex hasPrefix: @"#"] || [hex length] != 7) {
+        return [NSColor colorWithCalibratedRed: 0.22 green: 0.44 blue: 0.74 alpha: 1.0];
+    }
+    unsigned int ri = 0, gi = 0, bi = 0;
+    sscanf([hex UTF8String] + 1, "%02x%02x%02x", &ri, &gi, &bi);
+    CGFloat r = ri / 255.0, g = gi / 255.0, b = bi / 255.0;
+    CGFloat lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    if (lum > 0.62) {
+        CGFloat k = 0.58 / lum;
+        r *= k; g *= k; b *= k;
+    } else if (lum < 0.15) {
+        r += 0.12; g += 0.12; b += 0.15;
+    }
+    return [NSColor colorWithCalibratedRed: r green: g blue: b alpha: 1.0];
+}
+
+@interface OS7CleanTableView : NSTableView
+@end
+
+@implementation OS7CleanTableView
+
+- (void) drawGridInClipRect: (NSRect)clipRect
+{
+    /* Satır/sütun çizgileri çizilmez */
+}
+
+- (void) drawBackgroundInClipRect: (NSRect)clipRect
+{
+    [[NSColor whiteColor] setFill];
+    NSRectFill(clipRect);
+
+    CGFloat rh = [self rowHeight] + [self intercellSpacing].height;
+    if (rh <= 0) rh = 18.0;
+    NSInteger first = (NSInteger)floor(NSMinY(clipRect) / rh);
+    NSInteger last  = (NSInteger)ceil(NSMaxY(clipRect) / rh);
+    if (first < 0) first = 0;
+    [[NSColor colorWithCalibratedRed: 0.95 green: 0.96 blue: 0.98 alpha: 1.0] setFill];
+    NSInteger r;
+    for (r = first; r <= last; r++) {
+        if (r % 2 == 1) {
+            NSRectFill(NSMakeRect(NSMinX(clipRect), r * rh, NSWidth(clipRect), rh));
+        }
+    }
+}
+
+- (void) highlightSelectionInClipRect: (NSRect)clipRect
+{
+    NSIndexSet *idxs = [self selectedRowIndexes];
+    if (!idxs || [idxs count] == 0) return;
+    [os7ActivityAccentColor() setFill];
+    NSUInteger row = [idxs firstIndex];
+    while (row != NSNotFound) {
+        NSRect rr = [self rectOfRow: (NSInteger)row];
+        if (NSIntersectsRect(rr, clipRect)) {
+            NSRectFill(rr);
+        }
+        row = [idxs indexGreaterThanIndex: row];
+    }
+}
+
+@end
+
+static NSString *capAct(NSString *cmd)
+{
+    FILE *fp = popen([cmd UTF8String], "r");
+    if (!fp) return @"";
+    NSMutableData *d = [NSMutableData data];
+    char buf[1024];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), fp)) > 0) [d appendBytes: buf length: n];
+    pclose(fp);
+    NSString *s = [[[NSString alloc] initWithData: d encoding: NSUTF8StringEncoding] autorelease];
+    if (!s) {
+        s = [[[NSString alloc] initWithData: d encoding: NSISOLatin1StringEncoding] autorelease];
+    }
+    return s ? s : @"";
+}
+
+@interface OS7ActivityApp : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+{
+    NSWindow       *win;
+    NSTextField    *summaryLbl;
+    NSTableView    *tableView;
+    NSMutableArray *procs;
+    NSTimer        *timer;
+}
+@end
+
+@implementation OS7ActivityApp
+
+- (id) init
+{
+    self = [super init];
+    if (self) procs = [[NSMutableArray alloc] init];
+    return self;
+}
+
+- (void) dealloc
+{
+    [timer invalidate];
+    RELEASE(procs);
+    RELEASE(win);
+    [super dealloc];
+}
+
+- (void) reloadData
+{
+    NSString *mem = [capAct(@"free -m | awk '/Mem:/ {printf \"RAM: %s / %s MB\", $3, $2}'")
+        stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *load = [capAct(@"cut -d' ' -f1-3 /proc/loadavg 2>/dev/null")
+        stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    [summaryLbl setStringValue: [NSString stringWithFormat: @"%@    |    Load Avg: %@", mem, load]];
+
+    NSInteger prevRow = [tableView selectedRow];
+    NSString *prevPid = (prevRow >= 0 && prevRow < (NSInteger)[procs count])
+        ? [[[[procs objectAtIndex: (NSUInteger)prevRow] objectForKey: @"pid"] copy] autorelease] : nil;
+
+    [procs removeAllObjects];
+    NSString *psOut = capAct(@"ps -eo pid=,user=,pcpu=,rss=,comm= --sort=-pcpu 2>/dev/null | head -n 80");
+    NSArray *lines = [psOut componentsSeparatedByString: @"\n"];
+    NSUInteger i;
+    for (i = 0; i < [lines count]; i++) {
+        NSString *ln = [[lines objectAtIndex: i] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if ([ln length] == 0) continue;
+        NSScanner *sc = [NSScanner scannerWithString: ln];
+        NSString *pid = nil, *usr = nil, *cpu = nil, *rss = nil, *cmd = nil;
+        NSCharacterSet *ws = [NSCharacterSet whitespaceCharacterSet];
+        if ([sc scanUpToCharactersFromSet: ws intoString: &pid] &&
+            [sc scanUpToCharactersFromSet: ws intoString: &usr] &&
+            [sc scanUpToCharactersFromSet: ws intoString: &cpu] &&
+            [sc scanUpToCharactersFromSet: ws intoString: &rss]) {
+            NSUInteger loc = [sc scanLocation];
+            cmd = (loc < [ln length]) ? [[ln substringFromIndex: loc] stringByTrimmingCharactersInSet: ws] : @"";
+            double mb = [rss doubleValue] / 1024.0;
+            [procs addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                pid, @"pid",
+                usr, @"user",
+                cpu, @"cpu",
+                [NSString stringWithFormat: @"%.1f MB", mb], @"mem",
+                cmd, @"cmd", nil]];
+        }
+    }
+    [tableView reloadData];
+
+    if (prevPid) {
+        for (i = 0; i < [procs count]; i++) {
+            if ([[[procs objectAtIndex: i] objectForKey: @"pid"] isEqualToString: prevPid]) {
+                [tableView selectRowIndexes: [NSIndexSet indexSetWithIndex: i] byExtendingSelection: NO];
+                break;
+            }
+        }
+    }
+}
+
+- (void) setupMenu
+{
+    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"OS7Activity"] autorelease];
+
+    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"OS7Activity" action: NULL keyEquivalent: @""];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"OS7Activity"] autorelease];
+    [appMenu addItemWithTitle: @"Info Panel..." action: @selector(orderFrontStandardAboutPanel:) keyEquivalent: @""];
+    [appMenu addItem: [NSMenuItem separatorItem]];
+    [appMenu addItemWithTitle: @"Quit OS7Activity" action: @selector(terminate:) keyEquivalent: @"q"];
+    [appItem setSubmenu: appMenu];
+
+    NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];
+    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: @"File"] autorelease];
+    [fileMenu addItemWithTitle: @"Refresh Now" action: @selector(onRefresh:) keyEquivalent: @"r"];
+    [fileMenu addItemWithTitle: @"Force Quit Selected" action: @selector(onForceQuit:) keyEquivalent: @""];
+    [fileItem setSubmenu: fileMenu];
+
+    [NSApp setMainMenu: mainMenu];
+}
+
+- (void) applicationDidFinishLaunching: (NSNotification *)n
+{
+    [self setupMenu];
+
+    NSRect sr = [[NSScreen mainScreen] frame];
+    CGFloat w = 540.0, h = 400.0;
+    win = [[NSWindow alloc]
+        initWithContentRect: NSMakeRect((sr.size.width - w) / 2.0, (sr.size.height - h) / 2.0, w, h)
+                  styleMask: NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask
+                    backing: NSBackingStoreBuffered
+                      defer: NO];
+    [win setTitle: @"OS7 Activity Monitor & Force Quit"];
+    [win setReleasedWhenClosed: NO];
+
+    NSView *cv = [win contentView];
+
+    summaryLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, h - 34, w - 28, 22)] autorelease];
+    [summaryLbl setFont: [NSFont boldSystemFontOfSize: 12.0]];
+    [summaryLbl setBezeled: NO]; [summaryLbl setDrawsBackground: NO];
+    [summaryLbl setBackgroundColor: [NSColor clearColor]];
+    [summaryLbl setEditable: NO]; [summaryLbl setSelectable: NO];
+    [summaryLbl setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+    [cv addSubview: summaryLbl];
+
+    NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(14, 52, w - 28, h - 94)] autorelease];
+    [sv setHasVerticalScroller: YES];
+    [sv setHasHorizontalScroller: NO];
+    [sv setAutohidesScrollers: YES];
+    [sv setBorderType: NSBezelBorder];
+    [sv setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+
+    tableView = [[[OS7CleanTableView alloc] initWithFrame: [[sv contentView] bounds]] autorelease];
+    [tableView setDataSource: self];
+    [tableView setDelegate: self];
+    [tableView setDrawsGrid: NO];
+    [tableView setGridStyleMask: NSTableViewGridNone];
+    [tableView setRowHeight: 22.0];
+    [tableView setIntercellSpacing: NSMakeSize(6, 2)];
+
+    NSArray *cols = [NSArray arrayWithObjects:
+        [NSArray arrayWithObjects: @"pid",  @"PID",      [NSNumber numberWithDouble: 58.0],  nil],
+        [NSArray arrayWithObjects: @"user", @"User",     [NSNumber numberWithDouble: 72.0],  nil],
+        [NSArray arrayWithObjects: @"cpu",  @"CPU %",    [NSNumber numberWithDouble: 56.0],  nil],
+        [NSArray arrayWithObjects: @"mem",  @"Memory",   [NSNumber numberWithDouble: 76.0],  nil],
+        [NSArray arrayWithObjects: @"cmd",  @"Process",  [NSNumber numberWithDouble: 210.0], nil],
+        nil];
+    NSUInteger i;
+    for (i = 0; i < [cols count]; i++) {
+        NSArray *c = [cols objectAtIndex: i];
+        NSTableColumn *tc = [[[NSTableColumn alloc] initWithIdentifier: [c objectAtIndex: 0]] autorelease];
+        [[tc headerCell] setStringValue: [c objectAtIndex: 1]];
+        [tc setWidth: [[c objectAtIndex: 2] doubleValue]];
+        [tableView addTableColumn: tc];
+    }
+    [sv setDocumentView: tableView];
+    [cv addSubview: sv];
+
+    NSButton *refBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(14, 14, 100, 26)] autorelease];
+    [refBtn setTitle: @"Refresh"];
+    [refBtn setTarget: self]; [refBtn setAction: @selector(onRefresh:)];
+    [refBtn setAutoresizingMask: NSViewMaxXMargin | NSViewMaxYMargin];
+    [cv addSubview: refBtn];
+
+    NSButton *fqBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 134, 14, 120, 26)] autorelease];
+    [fqBtn setTitle: @"Force Quit"];
+    [fqBtn setTarget: self]; [fqBtn setAction: @selector(onForceQuit:)];
+    [fqBtn setAutoresizingMask: NSViewMinXMargin | NSViewMaxYMargin];
+    [cv addSubview: fqBtn];
+
+    [self reloadData];
+    timer = [NSTimer scheduledTimerWithTimeInterval: 3.0 target: self selector: @selector(onTimer:) userInfo: nil repeats: YES];
+
+    [win makeKeyAndOrderFront: nil];
+}
+
+- (void) onTimer: (NSTimer *)t { [self reloadData]; }
+- (void) onRefresh: (id)sender { [self reloadData]; }
+
+- (void) onForceQuit: (id)sender
+{
+    NSInteger r = [tableView selectedRow];
+    if (r < 0 || r >= (NSInteger)[procs count]) return;
+    pid_t pid = (pid_t)[[[procs objectAtIndex: (NSUInteger)r] objectForKey: @"pid"] intValue];
+    if (pid <= 1 || pid == getpid()) return;
+    if (kill(pid, SIGKILL) != 0) {
+        NSString *cmd = [NSString stringWithFormat: @"SUDO_ASKPASS=/usr/local/bin/os7-askpass sudo -A kill -9 %d >/dev/null 2>&1", (int)pid];
+        system([cmd UTF8String]);
+    }
+    [self reloadData];
+}
+
+- (NSInteger) numberOfRowsInTableView: (NSTableView *)tv { return (NSInteger)[procs count]; }
+
+- (id) tableView: (NSTableView *)tv objectValueForTableColumn: (NSTableColumn *)tc row: (NSInteger)r
+{
+    if (r < 0 || r >= (NSInteger)[procs count]) return @"";
+    return [[procs objectAtIndex: (NSUInteger)r] objectForKey: [tc identifier]];
+}
+
+- (void) tableView: (NSTableView *)tv willDisplayCell: (id)cell forTableColumn: (NSTableColumn *)tc row: (NSInteger)r
+{
+    if (![cell isKindOfClass: [NSTextFieldCell class]]) return;
+    BOOL sel = [[tv selectedRowIndexes] containsIndex: (NSUInteger)r];
+    if (sel) {
+        NSColor *accRGB = [os7ActivityAccentColor() colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+        CGFloat lum = accRGB ? (0.299 * [accRGB redComponent] + 0.587 * [accRGB greenComponent] + 0.114 * [accRGB blueComponent]) : 0.4;
+        [(NSTextFieldCell *)cell setTextColor: (lum < 0.55) ? [NSColor whiteColor] : [NSColor blackColor]];
+    } else {
+        [(NSTextFieldCell *)cell setTextColor: [NSColor colorWithCalibratedWhite: 0.12 alpha: 1.0]];
+    }
+}
+
+- (void) actionNewWindow: (id)sender
+{
+    if (win) {
+        [NSApp activateIgnoringOtherApps: YES];
+        [win makeKeyAndOrderFront: nil];
+    }
+}
+
+- (BOOL) applicationShouldTerminateAfterLastWindowClosed: (NSApplication *)app { return NO; }
+
+@end
+
+int main(int argc, const char *argv[])
+{
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    os7InstallCrashLogger(@"OS7Activity");
+    [NSApplication sharedApplication];
+    OS7ActivityApp *app = [[OS7ActivityApp alloc] init];
+    [NSApp setDelegate: app];
+    [NSApp run];
+    [pool release];
+    return 0;
+}

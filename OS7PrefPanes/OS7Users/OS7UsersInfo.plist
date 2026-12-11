@@ -1,0 +1,6 @@
+{
+    CFBundleIdentifier = "org.os7.prefpane.users";
+    NSPrincipalClass = OS7UsersPane;
+    NSPrefPaneIconLabel = "OS7 Users";
+    NSPrefPaneIconFile = "icon.tiff";
+}

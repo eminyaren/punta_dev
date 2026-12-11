@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=OS7 Gemini
+Description=Modernized System 7 Platinum Boot Splash for OS7 Gemini
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/os7-gemini
+ScriptFile=/usr/share/plymouth/themes/os7-gemini/os7-gemini.script

@@ -1,0 +1,17 @@
+#!/bin/bash
+# OS7 Gemini - Hafif USB / Harici Disk Otomatik Bağlama İzleyicisi
+# Takılan çıkarılabilir disk bölümlerini udisksctl ile otomatik bağlar.
+
+command -v lsblk >/dev/null 2>&1 || exit 0
+command -v udisksctl >/dev/null 2>&1 || exit 0
+
+while true; do
+    while IFS='|' read -r dev typ rm hp mp lbl; do
+        [ "$typ" = "part" ] || continue
+        [ -n "$mp" ] && continue
+        if [ "$rm" = "1" ] || [ "$hp" = "1" ]; then
+            udisksctl mount -b "$dev" --no-user-interaction >/dev/null 2>&1 || true
+        fi
+    done < <(lsblk -rnpo NAME,TYPE,RM,HOTPLUG,MOUNTPOINT,LABEL 2>/dev/null | awk '{print $1"|"$2"|"$3"|"$4"|"$5"|"$6}')
+    sleep 2
+done

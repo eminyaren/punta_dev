@@ -1,0 +1,7 @@
+{
+    ApplicationName = "OS7Activity";
+    ApplicationDescription = "OS7 Gemini System Monitor & Force Quit";
+    NSExecutable = "OS7Activity";
+    NSIcon = "OS7Activity.tiff";
+    CFBundleIdentifier = "org.os7.activity";
+}

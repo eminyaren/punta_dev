@@ -1,0 +1,7 @@
+{
+    CFBundleName = "OS7DateTime";
+    CFBundleIdentifier = "org.os7.prefpane.datetime";
+    NSPrefPaneIconLabel = "OS7 Date & Time";
+    NSPrefPaneIconFile = "icon.tiff";
+    NSPrincipalClass = "OS7DateTimePane";
+}

@@ -1,0 +1,13 @@
+{
+    ApplicationName = "OS7Software";
+    ApplicationDescription = "OS7 Gemini Software & Package Manager";
+    NSExecutable = "OS7Software";
+    NSIcon = "OS7Software.tiff";
+    CFBundleIdentifier = "org.os7.software";
+    NSTypes = (
+        {
+            NSUnixExtensions = ("deb");
+            NSRole = "Editor";
+        }
+    );
+}

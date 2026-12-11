@@ -1,0 +1,20 @@
+{
+    ApplicationName = "OS7Web";
+    ApplicationDescription = "OS7 Gemini Native GNUstep Web Browser (WPE WebKit)";
+    NSPrincipalClass = "NSApplication";
+    NSExecutable = "OS7Web";
+    NSIcon = "OS7Web.tiff";
+    CFBundleIdentifier = "org.os7.web";
+    CFBundleURLTypes = (
+        {
+            CFBundleURLName = "Web URL";
+            CFBundleURLSchemes = ("http", "https");
+        }
+    );
+    NSTypes = (
+        {
+            NSUnixExtensions = ("html", "htm");
+            NSRole = "Viewer";
+        }
+    );
+}

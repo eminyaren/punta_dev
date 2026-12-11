@@ -1,0 +1,22 @@
+# Build artifacts
+obj/
+*.o
+*.d
+*.app/
+*.prefPane/
+*.theme/
+os7wm/os7wm
+OS7Auth/os7-askpass
+OS7Auth/punta-polkit-agent
+
+# VM & Live ISO images
+vm/*.qcow2
+vm/*.raw
+vm/.resized
+iso/work/
+iso/out/
+
+# Editor / OS clutter
+.DS_Store
+*~
+*.swp

@@ -1,0 +1,4223 @@
+#import <AppKit/AppKit.h>
+
+static NSColor *os7MenuAccentColor(void)
+{
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud synchronize];
+    NSString *hex = [ud stringForKey: @"OS7DesktopColor"];
+    if (!hex || ![hex hasPrefix: @"#"] || [hex length] != 7) {
+        return [NSColor colorWithCalibratedRed: 0.22 green: 0.44 blue: 0.74 alpha: 1.0];
+    }
+    unsigned int ri = 0, gi = 0, bi = 0;
+    sscanf([hex UTF8String] + 1, "%02x%02x%02x", &ri, &gi, &bi);
+    CGFloat r = ri / 255.0, g = gi / 255.0, b = bi / 255.0;
+    CGFloat lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    if (lum > 0.62) {
+        CGFloat k = 0.58 / lum;
+        r *= k; g *= k; b *= k;
+    } else if (lum < 0.15) {
+        r += 0.12; g += 0.12; b += 0.15;
+    }
+    return [NSColor colorWithCalibratedRed: r green: g blue: b alpha: 1.0];
+}
+
+#define OS7_HIGHLIGHT_COLOR os7MenuAccentColor()
+#import "OS7MenuProtocol.h"
+#import "../OS7Icons/OS7IconLoader.h"
+#import "../OS7Kit/OS7Kit.h"
+#include <unistd.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <shadow.h>
+#include <crypt.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/Xatom.h>
+#include <X11/cursorfont.h>
+#include <X11/keysym.h>
+
+#define BAR_HEIGHT    24.0
+#define SYS_WIDTH     34.0
+#define CLOCK_WIDTH   68.0
+#define ROW_HEIGHT    22.0
+#define SEP_HEIGHT     9.0
+
+@class OS7MenuServerController;
+
+/* ============================================================================
+ * Pencere Alt Sınıfları
+ * ============================================================================ */
+@interface OS7MenuBarWindow : NSWindow
+@end
+
+@implementation OS7MenuBarWindow
+- (BOOL) canBecomeKeyWindow  { return YES; }
+- (BOOL) canBecomeMainWindow { return NO; }
+@end
+
+@interface OS7DropdownWindow : NSWindow
+@end
+
+@implementation OS7DropdownWindow
+- (BOOL) canBecomeKeyWindow  { return YES; }
+- (BOOL) canBecomeMainWindow { return NO; }
+@end
+
+/* ============================================================================
+ * Özel Açılır Menü Görünümü (Tıkla-Aç, Açık Kalsın, Sıfır Kırpma, Alt Menü)
+ * ============================================================================ */
+@protocol OS7DropdownDelegate
+- (void) dropdownDidSelectItem: (NSDictionary *)item;
+- (void) dropdownDidHoverSubmenu: (NSArray *)subNodes
+                        basePath: (NSArray *)basePath
+                      atScreenPt: (NSPoint)pt
+                       fromLevel: (int)level;
+- (void) dropdownRequestCloseAll;
+- (void) dropdownRequestCloseSubmenuFromLevel: (int)level;
+- (void) dropdownRequestSwitchTopMenu: (int)delta;
+@end
+
+@interface OS7DropdownView : NSView
+{
+    NSArray    *items;
+    NSArray    *basePath;
+    int         level;
+    NSInteger   hoveredIndex;
+    NSInteger   openSubIndex;
+    NSInteger   deferredHoverIndex;
+    NSPoint     lastMousePt;
+    NSTimeInterval subSafeUntil;
+    id          delegate;
+}
+- (id) initWithFrame: (NSRect)frame
+               items: (NSArray *)list
+            basePath: (NSArray *)path
+               level: (int)lvl
+            delegate: (id)del;
+- (void) selectFirstItem;
+@end
+
+@implementation OS7DropdownView
+
+- (id) initWithFrame: (NSRect)frame
+               items: (NSArray *)list
+            basePath: (NSArray *)path
+               level: (int)lvl
+            delegate: (id)del
+{
+    self = [super initWithFrame: frame];
+    if (self) {
+        ASSIGN(items, list);
+        ASSIGN(basePath, path);
+        level = lvl;
+        delegate = del;
+        hoveredIndex = -1;
+        openSubIndex = -1;
+        deferredHoverIndex = -1;
+        lastMousePt = NSZeroPoint;
+        subSafeUntil = 0.0;
+    }
+    return self;
+}
+
+- (void) dealloc
+{
+    [NSObject cancelPreviousPerformRequestsWithTarget: self];
+    RELEASE(items);
+    RELEASE(basePath);
+    [super dealloc];
+}
+
+- (BOOL) acceptsFirstMouse: (NSEvent *)ev { return YES; }
+- (BOOL) acceptsFirstResponder           { return YES; }
+
+- (CGFloat) _heightForItem: (NSDictionary *)node
+{
+    return [[node objectForKey: @"separator"] boolValue] ? SEP_HEIGHT : ROW_HEIGHT;
+}
+
+- (NSInteger) _indexAtPoint: (NSPoint)pt
+{
+    CGFloat y = [self bounds].size.height - 4.0;
+    NSUInteger i, count = [items count];
+    for (i = 0; i < count; i++) {
+        CGFloat rh = [self _heightForItem: [items objectAtIndex: i]];
+        if (pt.y <= y && pt.y >= y - rh) {
+            return (NSInteger)i;
+        }
+        y -= rh;
+    }
+    return -1;
+}
+
+- (CGFloat) _topYForIndex: (NSUInteger)idx
+{
+    CGFloat y = [self bounds].size.height - 4.0;
+    NSUInteger i;
+    for (i = 0; i < idx && i < [items count]; i++) {
+        y -= [self _heightForItem: [items objectAtIndex: i]];
+    }
+    return y;
+}
+
+- (void) drawRect: (NSRect)dirtyRect
+{
+    NSRect b = [self bounds];
+
+    /* 3D Platinum zemin + parlak üst/sol kenar + ince gölge çerçeve */
+    [[NSColor colorWithCalibratedRed: 0.96 green: 0.96 blue: 0.98 alpha: 1.0] set];
+    NSRectFill(b);
+    [[NSColor whiteColor] set];
+    NSRectFill(NSMakeRect(1.0, b.size.height - 2.0, b.size.width - 2.0, 1.0));
+    NSRectFill(NSMakeRect(1.0, 1.0, 1.0, b.size.height - 2.0));
+    [[NSColor colorWithCalibratedRed: 0.72 green: 0.74 blue: 0.78 alpha: 1.0] set];
+    NSRectFill(NSMakeRect(1.0, 1.0, b.size.width - 2.0, 1.0));
+    [[NSColor colorWithCalibratedRed: 0.36 green: 0.38 blue: 0.44 alpha: 1.0] set];
+    NSFrameRect(b);
+
+    NSFont *font = [NSFont systemFontOfSize: 12.0];
+    NSDictionary *normalAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        font, NSFontAttributeName,
+        [NSColor colorWithCalibratedRed: 0.10 green: 0.10 blue: 0.14 alpha: 1.0],
+            NSForegroundColorAttributeName,
+        nil];
+    NSDictionary *hiAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        font, NSFontAttributeName,
+        [NSColor whiteColor], NSForegroundColorAttributeName,
+        nil];
+    NSDictionary *dimAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        font, NSFontAttributeName,
+        [NSColor colorWithCalibratedRed: 0.55 green: 0.55 blue: 0.60 alpha: 1.0],
+            NSForegroundColorAttributeName,
+        nil];
+
+    CGFloat y = b.size.height - 4.0;
+    NSUInteger i, count = [items count];
+
+    for (i = 0; i < count; i++) {
+        NSDictionary *node = [items objectAtIndex: i];
+        BOOL isSep = [[node objectForKey: @"separator"] boolValue];
+        CGFloat rh = isSep ? SEP_HEIGHT : ROW_HEIGHT;
+        NSRect rowRect = NSMakeRect(1.0, y - rh, b.size.width - 2.0, rh);
+
+        if (isSep) {
+            [[NSColor colorWithCalibratedRed: 0.80 green: 0.80 blue: 0.85 alpha: 1.0] set];
+            NSRectFill(NSMakeRect(8.0, y - (rh / 2.0), b.size.width - 16.0, 1.0));
+            y -= rh;
+            continue;
+        }
+
+        BOOL enabled = YES;
+        NSNumber *enObj = [node objectForKey: @"enabled"];
+        if (enObj != nil) enabled = [enObj boolValue];
+
+        BOOL hi = ((NSInteger)i == hoveredIndex) && enabled;
+        if (hi) {
+            [os7MenuAccentColor() set];
+            NSRectFill(rowRect);
+        }
+
+        NSDictionary *attrs = !enabled ? dimAttrs : (hi ? hiAttrs : normalAttrs);
+        NSString *rawTitle = [node objectForKey: @"title"];
+        NSString *title = rawTitle ? OS7L(rawTitle, rawTitle) : @"";
+
+        NSSize tsz = [title sizeWithAttributes: attrs];
+        CGFloat ty = rowRect.origin.y + (rh - tsz.height) / 2.0 + 0.5;
+        [title drawAtPoint: NSMakePoint(12.0, ty) withAttributes: attrs];
+
+        /* Sağ tarafta alt menü oku veya klavye kısayolu */
+        NSArray *sub = [node objectForKey: @"submenu"];
+        NSString *key = [node objectForKey: @"key"];
+        NSString *sc  = [node objectForKey: @"shortcut"];
+        if (sub && [sub count] > 0) {
+            NSColor *ac = [attrs objectForKey: NSForegroundColorAttributeName];
+            if (!ac) ac = [NSColor blackColor];
+            [ac setFill];
+            CGFloat ax = b.size.width - 14.0;
+            CGFloat ay = rowRect.origin.y + rh * 0.5;
+            NSBezierPath *tri = [NSBezierPath bezierPath];
+            [tri moveToPoint: NSMakePoint(ax, ay + 4.0)];
+            [tri lineToPoint: NSMakePoint(ax + 5.0, ay)];
+            [tri lineToPoint: NSMakePoint(ax, ay - 4.0)];
+            [tri closePath];
+            [tri fill];
+        } else if (sc && [sc length] > 0) {
+            NSDictionary *kAttrs = hi ? hiAttrs : dimAttrs;
+            NSSize ksz = [sc sizeWithAttributes: kAttrs];
+            [sc drawAtPoint: NSMakePoint(b.size.width - ksz.width - 12.0, ty) withAttributes: kAttrs];
+        } else if (key && [key length] > 0) {
+            NSString *kstr = [NSString stringWithFormat: @"Ctrl+%@", [key uppercaseString]];
+            NSDictionary *kAttrs = hi ? hiAttrs : dimAttrs;
+            NSSize ksz = [kstr sizeWithAttributes: kAttrs];
+            [kstr drawAtPoint: NSMakePoint(b.size.width - ksz.width - 12.0, ty) withAttributes: kAttrs];
+        }
+
+        y -= rh;
+    }
+}
+
+- (void) _applyHoverIndex: (NSInteger)idx
+{
+    deferredHoverIndex = -1;
+    if (idx == hoveredIndex) return;
+    hoveredIndex = idx;
+    [self setNeedsDisplay: YES];
+
+    if (idx >= 0 && idx < (NSInteger)[items count]) {
+        NSDictionary *node = [items objectAtIndex: (NSUInteger)idx];
+        NSArray *sub = [node objectForKey: @"submenu"];
+        if (sub && [sub count] > 0) {
+            openSubIndex = idx;
+            subSafeUntil = [NSDate timeIntervalSinceReferenceDate] + 0.22;
+            NSArray *nextPath = [basePath arrayByAddingObject: [NSNumber numberWithInteger: idx]];
+            NSRect wf = [[self window] frame];
+            CGFloat topLocal = [self _topYForIndex: (NSUInteger)idx];
+            NSPoint screenPt = NSMakePoint(wf.origin.x + wf.size.width - 2.0,
+                                           wf.origin.y + topLocal + 4.0);
+            [delegate dropdownDidHoverSubmenu: sub
+                                     basePath: nextPath
+                                   atScreenPt: screenPt
+                                    fromLevel: level];
+        } else {
+            openSubIndex = -1;
+            subSafeUntil = 0.0;
+            [delegate dropdownDidHoverSubmenu: nil
+                                     basePath: nil
+                                   atScreenPt: NSZeroPoint
+                                    fromLevel: level];
+        }
+    }
+}
+
+- (void) _commitDeferredHover
+{
+    if (deferredHoverIndex >= 0) {
+        NSInteger targetIdx = deferredHoverIndex;
+        deferredHoverIndex = -1;
+        [self _applyHoverIndex: targetIdx];
+    }
+}
+
+- (void) mouseMoved: (NSEvent *)ev
+{
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    NSInteger idx = [self _indexAtPoint: pt];
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+
+    /* Safe Triangle: alt menü açıkken imleç sağdaki alt menüye doğru çapraz geçiyorsa hemen kapatma */
+    if (openSubIndex >= 0 && idx != openSubIndex &&
+        (pt.x > lastMousePt.x + 1.5 || now < subSafeUntil)) {
+        if (pt.x > lastMousePt.x + 1.5) {
+            subSafeUntil = now + 0.22;
+        }
+        lastMousePt = pt;
+        deferredHoverIndex = idx;
+        [NSObject cancelPreviousPerformRequestsWithTarget: self
+                                                 selector: @selector(_commitDeferredHover)
+                                                   object: nil];
+        [self performSelector: @selector(_commitDeferredHover)
+                   withObject: nil
+                   afterDelay: 0.22];
+        return;
+    }
+    lastMousePt = pt;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self
+                                             selector: @selector(_commitDeferredHover)
+                                               object: nil];
+    [self _applyHoverIndex: idx];
+}
+
+- (BOOL) _isSelectableIndex: (NSInteger)idx
+{
+    if (idx < 0 || idx >= (NSInteger)[items count]) return NO;
+    NSDictionary *node = [items objectAtIndex: (NSUInteger)idx];
+    if ([[node objectForKey: @"separator"] boolValue]) return NO;
+    NSNumber *enObj = [node objectForKey: @"enabled"];
+    if (enObj != nil && ![enObj boolValue]) return NO;
+    return YES;
+}
+
+- (void) selectFirstItem
+{
+    NSInteger i, cnt = (NSInteger)[items count];
+    for (i = 0; i < cnt; i++) {
+        if ([self _isSelectableIndex: i]) {
+            hoveredIndex = i;
+            [self setNeedsDisplay: YES];
+            return;
+        }
+    }
+}
+
+- (void) _moveSelectionBy: (NSInteger)step
+{
+    NSInteger cnt = (NSInteger)[items count];
+    if (cnt <= 0) return;
+    NSInteger cur = hoveredIndex;
+    if (cur < 0 || cur >= cnt) {
+        cur = (step > 0) ? -1 : cnt;
+    }
+    NSInteger tried;
+    for (tried = 0; tried < cnt; tried++) {
+        cur = (cur + step + cnt) % cnt;
+        if ([self _isSelectableIndex: cur]) {
+            hoveredIndex = cur;
+            [self setNeedsDisplay: YES];
+            [delegate dropdownDidHoverSubmenu: nil
+                                     basePath: nil
+                                   atScreenPt: NSZeroPoint
+                                    fromLevel: level];
+            return;
+        }
+    }
+}
+
+- (BOOL) _openSubmenuAtIndex: (NSInteger)idx
+{
+    if (idx < 0 || idx >= (NSInteger)[items count]) return NO;
+    NSDictionary *node = [items objectAtIndex: (NSUInteger)idx];
+    NSArray *sub = [node objectForKey: @"submenu"];
+    if (!sub || [sub count] == 0) return NO;
+    NSArray *nextPath = [basePath arrayByAddingObject: [NSNumber numberWithInteger: idx]];
+    NSRect wf = [[self window] frame];
+    CGFloat topLocal = [self _topYForIndex: (NSUInteger)idx];
+    NSPoint screenPt = NSMakePoint(wf.origin.x + wf.size.width - 2.0,
+                                   wf.origin.y + topLocal + 4.0);
+    [delegate dropdownDidHoverSubmenu: sub
+                             basePath: nextPath
+                           atScreenPt: screenPt
+                            fromLevel: level];
+    return YES;
+}
+
+- (void) _activateIndex: (NSInteger)idx
+{
+    if (![self _isSelectableIndex: idx]) return;
+    NSDictionary *node = [items objectAtIndex: (NSUInteger)idx];
+    NSArray *sub = [node objectForKey: @"submenu"];
+    if (sub && [sub count] > 0) {
+        [self _openSubmenuAtIndex: idx];
+        return;
+    }
+    NSMutableDictionary *execInfo = [NSMutableDictionary dictionaryWithDictionary: node];
+    if (basePath) {
+        [execInfo setObject: [basePath arrayByAddingObject: [NSNumber numberWithInteger: idx]]
+                     forKey: @"indexPath"];
+    }
+    [delegate dropdownDidSelectItem: execInfo];
+}
+
+- (void) mouseDown: (NSEvent *)ev
+{
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    NSInteger idx = [self _indexAtPoint: pt];
+    if (idx < 0 || idx >= (NSInteger)[items count]) return;
+    NSDictionary *node = [items objectAtIndex: (NSUInteger)idx];
+    NSArray *sub = [node objectForKey: @"submenu"];
+    if (sub && [sub count] > 0) return;
+    [self _activateIndex: idx];
+}
+
+- (void) keyDown: (NSEvent *)ev
+{
+    NSString *ch = [ev charactersIgnoringModifiers];
+    if (!ch || [ch length] == 0) ch = [ev characters];
+    if (!ch || [ch length] == 0) return;
+    unichar c = [ch characterAtIndex: 0];
+
+    if (c == 0x1b) {
+        [delegate dropdownRequestCloseAll];
+    } else if (c == NSDownArrowFunctionKey) {
+        [self _moveSelectionBy: 1];
+    } else if (c == NSUpArrowFunctionKey) {
+        [self _moveSelectionBy: -1];
+    } else if (c == NSHomeFunctionKey) {
+        hoveredIndex = -1;
+        [self _moveSelectionBy: 1];
+    } else if (c == NSEndFunctionKey) {
+        hoveredIndex = (NSInteger)[items count];
+        [self _moveSelectionBy: -1];
+    } else if (c == NSRightArrowFunctionKey) {
+        if (![self _openSubmenuAtIndex: hoveredIndex] && level == 0) {
+            [delegate dropdownRequestSwitchTopMenu: 1];
+        }
+    } else if (c == NSLeftArrowFunctionKey) {
+        if (level > 0) {
+            [delegate dropdownRequestCloseSubmenuFromLevel: level];
+        } else {
+            [delegate dropdownRequestSwitchTopMenu: -1];
+        }
+    } else if (c == '\r' || c == '\n' || c == ' ') {
+        if (hoveredIndex >= 0) {
+            [self _activateIndex: hoveredIndex];
+        }
+    }
+}
+
+@end
+
+/* ============================================================================
+ * Tek Parça Üst Bar Görünümü (Sol ✦ + Aktif Uygulama Menüleri + Sağ Saat)
+ * ============================================================================ */
+@protocol OS7MenuBarViewDelegate
+- (void) menuBarDidClickIndex: (NSInteger)idx atX: (CGFloat)x;
+- (void) menuBarDidHoverIndex: (NSInteger)idx atX: (CGFloat)x;
+- (void) menuBarDidClickClockAtX: (CGFloat)x;
+- (void) menuBarDidClickVolumeAtX: (CGFloat)x;
+- (void) menuBarDidClickNetworkAtX: (CGFloat)x;
+- (void) menuBarDidClickKeyboardAtX: (CGFloat)x;
+- (void) menuBarDidClickBatteryAtX: (CGFloat)x;
+- (void) menuBarDidClickStatusItem: (NSString *)itemId atX: (CGFloat)x;
+- (void) menuBarDidClickBarSettingsAtX: (CGFloat)x;
+@end
+
+static int os7ReadBatteryPct(BOOL *hasBat, BOOL *charging)
+{
+    if (hasBat) *hasBat = NO;
+    if (charging) *charging = NO;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *list = [fm directoryContentsAtPath: @"/sys/class/power_supply"];
+    NSUInteger i;
+    for (i = 0; i < [list count]; i++) {
+        NSString *name = [list objectAtIndex: i];
+        if ([name hasPrefix: @"BAT"]) {
+            NSString *base = [@"/sys/class/power_supply" stringByAppendingPathComponent: name];
+            NSString *cap = [NSString stringWithContentsOfFile: [base stringByAppendingPathComponent: @"capacity"]
+                                                      encoding: NSUTF8StringEncoding error: nil];
+            if (cap) {
+                if (hasBat) *hasBat = YES;
+                NSString *st = [NSString stringWithContentsOfFile: [base stringByAppendingPathComponent: @"status"]
+                                                         encoding: NSUTF8StringEncoding error: nil];
+                if (charging && st && [st rangeOfString: @"Charging" options: NSCaseInsensitiveSearch].location != NSNotFound) {
+                    *charging = YES;
+                }
+                return [cap intValue];
+            }
+        }
+    }
+    return 100;
+}
+
+static NSString *os7DisplayAppName(NSString *raw)
+{
+    if (!raw) return @"Punta";
+    if ([raw isEqualToString: @"OS7Finder"])     return OS7L(@"Lighthouse", @"Lighthouse");
+    if ([raw isEqualToString: @"OS7Settings"])   return OS7L(@"Settings", @"Settings");
+    if ([raw isEqualToString: @"OS7Terminal"])   return @"Terminal";
+    if ([raw isEqualToString: @"OS7Web"])        return @"Web";
+    if ([raw isEqualToString: @"OS7Notes"])      return OS7L(@"Notes", @"Notes");
+    if ([raw isEqualToString: @"OS7Calendar"])   return OS7L(@"Calendar", @"Calendar");
+    if ([raw isEqualToString: @"OS7Preview"])    return OS7L(@"Preview", @"Preview");
+    if ([raw isEqualToString: @"OS7Archive"])    return OS7L(@"Archive", @"Archive");
+    if ([raw isEqualToString: @"OS7Player"])     return OS7L(@"Player", @"Player");
+    if ([raw isEqualToString: @"OS7Activity"])   return OS7L(@"Activity", @"Activity");
+    if ([raw isEqualToString: @"OS7Software"])   return OS7L(@"Software", @"Software");
+    if ([raw isEqualToString: @"OS7Screenshot"]) return OS7L(@"Screenshot", @"Screenshot");
+    return raw;
+}
+
+static int os7GetBacklightPct(BOOL *hasBL)
+{
+    if (hasBL) *hasBL = NO;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *list = [fm directoryContentsAtPath: @"/sys/class/backlight"];
+    if ([list count] > 0) {
+        NSString *base = [@"/sys/class/backlight" stringByAppendingPathComponent: [list objectAtIndex: 0]];
+        NSString *cur = [NSString stringWithContentsOfFile: [base stringByAppendingPathComponent: @"brightness"] encoding: NSUTF8StringEncoding error: nil];
+        NSString *mx  = [NSString stringWithContentsOfFile: [base stringByAppendingPathComponent: @"max_brightness"] encoding: NSUTF8StringEncoding error: nil];
+        int c = [cur intValue], m = [mx intValue];
+        if (m > 0) {
+            if (hasBL) *hasBL = YES;
+            return (c * 100) / m;
+        }
+    }
+    NSInteger saved = [[NSUserDefaults standardUserDefaults] integerForKey: @"OS7ScreenBrightness"];
+    if (saved >= 20 && saved <= 100) return (int)saved;
+    return 100;
+}
+
+static void os7SetBacklightPct(int pct)
+{
+    if (pct < 20) pct = 20;
+    if (pct > 100) pct = 100;
+    [[NSUserDefaults standardUserDefaults] setInteger: pct forKey: @"OS7ScreenBrightness"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+
+    NSArray *list = [[NSFileManager defaultManager] directoryContentsAtPath: @"/sys/class/backlight"];
+    if ([list count] > 0) {
+        NSString *cmd = [NSString stringWithFormat:
+            @"for d in /sys/class/backlight/*; do "
+             "[ -f \"$d/max_brightness\" ] || continue; "
+             "M=$(cat \"$d/max_brightness\"); V=$((M * %d / 100)); "
+             "echo \"$V\" > \"$d/brightness\" 2>/dev/null || "
+             "printf '%%s\\n' \"$V\" | SUDO_ASKPASS=/usr/local/bin/os7-askpass sudo -A tee \"$d/brightness\" >/dev/null 2>&1; "
+             "break; done", pct];
+        system([cmd UTF8String]);
+    } else {
+        double br = (double)pct / 100.0;
+        NSString *cmd = [NSString stringWithFormat:
+            @"for out in $(xrandr --query 2>/dev/null | awk '/ connected/{print $1}'); do "
+             "xrandr --output \"$out\" --brightness %.2f 2>/dev/null; done", br];
+        system([cmd UTF8String]);
+    }
+}
+
+@interface OS7MenuBarView : NSView
+{
+    NSArray   *topTitles;
+    NSArray   *topRects;
+    NSInteger  openIndex;
+    NSString  *timeStr;
+    CGFloat    clockRectX;
+    BOOL       clockHighlighted;
+    BOOL       isMuted;
+    NSArray   *statusItems;
+    id         delegate;
+}
+- (void) setDelegate: (id)del;
+- (void) setTopTitles: (NSArray *)titles;
+- (void) setStatusItems: (NSArray *)items;
+- (void) setOpenIndex: (NSInteger)idx;
+- (void) setClockHighlighted: (BOOL)flag;
+- (void) setMuted: (BOOL)flag;
+- (BOOL) isMuted;
+- (void) updateClock;
+- (NSInteger) topMenuCount;
+- (CGFloat) originXForTopIndex: (NSInteger)idx;
+@end
+
+@implementation OS7MenuBarView
+
+- (id) initWithFrame: (NSRect)frame
+{
+    self = [super initWithFrame: frame];
+    if (self) {
+        openIndex = -1;
+        [self updateClock];
+    }
+    return self;
+}
+
+- (void) dealloc
+{
+    RELEASE(topTitles);
+    RELEASE(statusItems);
+    RELEASE(topRects);
+    RELEASE(timeStr);
+    [super dealloc];
+}
+
+- (BOOL) acceptsFirstMouse: (NSEvent *)ev { return YES; }
+- (void) setDelegate: (id)del            { delegate = del; }
+
+- (void) setOpenIndex: (NSInteger)idx
+{
+    openIndex = idx;
+    [self setNeedsDisplay: YES];
+}
+
+- (NSInteger) topMenuCount
+{
+    return (NSInteger)[topRects count];
+}
+
+- (CGFloat) originXForTopIndex: (NSInteger)idx
+{
+    if (topRects && idx >= 0 && idx < (NSInteger)[topRects count]) {
+        return [[topRects objectAtIndex: (NSUInteger)idx] rectValue].origin.x;
+    }
+    return 0.0;
+}
+
+- (void) setTopTitles: (NSArray *)titles
+{
+    ASSIGN(topTitles, titles);
+
+    NSMutableArray *rects = [NSMutableArray array];
+    /* 0. öğe: Sol Sistem Menüsü (✦) */
+    [rects addObject: [NSValue valueWithRect: NSMakeRect(0.0, 1.0, SYS_WIDTH, BAR_HEIGHT - 1.0)]];
+
+    CGFloat curX = SYS_WIDTH + 2.0;
+    CGFloat maxX = [self bounds].size.width - CLOCK_WIDTH - 8.0;
+    NSUInteger i, count = [titles count];
+
+    for (i = 0; i < count; i++) {
+        NSString *rawT = [titles objectAtIndex: i];
+        NSString *t = (i == 0) ? os7DisplayAppName(rawT) : OS7L(rawT, rawT);
+        NSFont *f = (i == 0)
+            ? [NSFont boldSystemFontOfSize: 12.0]
+            : [NSFont systemFontOfSize: 12.0];
+        NSDictionary *attrs = [NSDictionary dictionaryWithObject: f forKey: NSFontAttributeName];
+        NSSize sz = [t sizeWithAttributes: attrs];
+        CGFloat w = (CGFloat)((int)sz.width + 20);
+        if (curX + w > maxX) break;
+        [rects addObject: [NSValue valueWithRect: NSMakeRect(curX, 1.0, w, BAR_HEIGHT - 1.0)]];
+        curX += w;
+    }
+
+    ASSIGN(topRects, rects);
+    [self setNeedsDisplay: YES];
+}
+
+- (void) setClockHighlighted: (BOOL)flag
+{
+    clockHighlighted = flag;
+    [self setNeedsDisplay: YES];
+}
+
+- (void) updateClock
+{
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    BOOL showSec  = [ud boolForKey: @"ShowSeconds"];
+    BOOL showDate = [ud boolForKey: @"ShowDate"];
+    BOOL use12h   = [ud boolForKey: @"Use12Hour"];
+
+    NSMutableString *fmt = [NSMutableString string];
+    if (showDate) [fmt appendString: @"%d %b  "];
+    if (use12h) {
+        [fmt appendString: showSec ? @"%I:%M:%S %p" : @"%I:%M %p"];
+    } else {
+        [fmt appendString: showSec ? @"%H:%M:%S" : @"%H:%M"];
+    }
+
+    NSCalendarDate *cal = [[NSDate date] dateWithCalendarFormat: fmt timeZone: nil];
+    ASSIGN(timeStr, [cal description]);
+    [self setNeedsDisplay: YES];
+}
+
+- (void) drawRect: (NSRect)dirtyRect
+{
+    NSRect b = [self bounds];
+
+    /* 1. Modernize System 7 Üst Bar Gradyanı */
+    NSColor *topColor = [NSColor colorWithCalibratedRed: 0.97 green: 0.97 blue: 0.99 alpha: 1.0];
+    NSColor *botColor = [NSColor colorWithCalibratedRed: 0.85 green: 0.85 blue: 0.89 alpha: 1.0];
+    NSGradient *grad = [[[NSGradient alloc] initWithStartingColor: botColor
+                                                      endingColor: topColor] autorelease];
+    [grad drawInRect: b angle: 90.0];
+
+    /* Alt ince ayırıcı çizgi */
+    [[NSColor colorWithCalibratedRed: 0.48 green: 0.48 blue: 0.54 alpha: 1.0] set];
+    NSRectFill(NSMakeRect(0.0, 0.0, b.size.width, 1.0));
+
+    /* 2. Sol Punta Sistem Menüsü Logosu */
+    BOOL sysHi = (openIndex == 0);
+    if (sysHi) {
+        [os7MenuAccentColor() set];
+        NSRectFill(NSMakeRect(0.0, 1.0, SYS_WIDTH, BAR_HEIGHT - 1.0));
+    }
+    {
+        NSImage *puntaLogo = os7LoadNamedIcon(@"punta-menu", YES);
+        if (!puntaLogo) puntaLogo = os7LoadIconForSize(@"punta_emblem", 48.0);
+        if (puntaLogo) {
+            CGFloat lsz = 16.0;
+            [puntaLogo drawInRect: NSMakeRect((SYS_WIDTH - lsz) / 2.0, (b.size.height - lsz) / 2.0, lsz, lsz)
+                         fromRect: NSZeroRect
+                        operation: NSCompositeSourceOver
+                         fraction: 1.0];
+        } else {
+            CGFloat cx = SYS_WIDTH / 2.0;
+            CGFloat cy = (b.size.height / 2.0) + 0.5;
+            NSBezierPath *tri = [NSBezierPath bezierPath];
+            [tri moveToPoint: NSMakePoint(cx, cy + 6.5)];
+            [tri lineToPoint: NSMakePoint(cx + 6.5, cy - 5.5)];
+            [tri lineToPoint: NSMakePoint(cx - 6.5, cy - 5.5)];
+            [tri closePath];
+            if (sysHi) [[NSColor whiteColor] set];
+            else       [[NSColor colorWithCalibratedRed: 0.11 green: 0.16 blue: 0.27 alpha: 1.0] set];
+            [tri fill];
+        }
+    }
+
+    /* 3. Uygulama Menü Başlıkları */
+    NSUInteger i, count = [topRects count];
+    for (i = 1; i < count && (i - 1) < [topTitles count]; i++) {
+        NSRect r = [[topRects objectAtIndex: i] rectValue];
+        NSString *rawT = [topTitles objectAtIndex: i - 1];
+        NSString *t = (i == 1) ? os7DisplayAppName(rawT) : OS7L(rawT, rawT);
+        BOOL hi = ((NSInteger)i == openIndex);
+
+        if (hi) {
+            [os7MenuAccentColor() set];
+            NSRectFill(r);
+        }
+
+        NSFont *f = (i == 1)
+            ? [NSFont boldSystemFontOfSize: 12.0]
+            : [NSFont systemFontOfSize: 12.0];
+        NSColor *fg = hi
+            ? [NSColor whiteColor]
+            : [NSColor colorWithCalibratedRed: 0.10 green: 0.10 blue: 0.14 alpha: 1.0];
+        NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
+            f, NSFontAttributeName, fg, NSForegroundColorAttributeName, nil];
+
+        NSSize sz = [t sizeWithAttributes: attrs];
+        [t drawAtPoint: NSMakePoint(r.origin.x + (r.size.width - sz.width) / 2.0,
+                                    r.origin.y + (r.size.height - sz.height) / 2.0 + 0.5)
+        withAttributes: attrs];
+    }
+
+    /* 4. Sağ Canlı Dijital Saat (Sağ/Sol tıklanabilir) */
+    if (timeStr) {
+        NSColor *clkFg = clockHighlighted
+            ? [NSColor whiteColor]
+            : [NSColor colorWithCalibratedRed: 0.10 green: 0.10 blue: 0.14 alpha: 1.0];
+        NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSFont boldSystemFontOfSize: 12.0], NSFontAttributeName,
+            clkFg, NSForegroundColorAttributeName,
+            nil];
+        NSSize sz = [timeStr sizeWithAttributes: attrs];
+        CGFloat clkW = sz.width + 20.0;
+        clockRectX = b.size.width - clkW;
+
+        if (clockHighlighted) {
+            [os7MenuAccentColor() set];
+            NSRectFill(NSMakeRect(clockRectX, 1.0, clkW, BAR_HEIGHT - 1.0));
+        }
+
+        [timeStr drawAtPoint: NSMakePoint(b.size.width - sz.width - 10.0,
+                                          (b.size.height - sz.height) / 2.0 + 0.5)
+              withAttributes: attrs];
+
+        /* Ses / Menu Extra ikonu (Saatin hemen solunda) */
+        CGFloat vx = clockRectX - 24.0;
+        CGFloat vy = (b.size.height - 16.0) / 2.0;
+        NSImage *volSym = os7LoadNamedIcon((isMuted ? @"volume-x" : @"volume-2"), YES);
+        if (volSym) {
+            [volSym drawInRect: NSMakeRect(vx, vy, 16.0, 16.0)
+                      fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
+        } else {
+            vy = (b.size.height - 12.0) / 2.0;
+            [[NSColor colorWithCalibratedRed: 0.22 green: 0.22 blue: 0.26 alpha: 1.0] set];
+            NSRectFill(NSMakeRect(vx, vy + 3.0, 4.0, 6.0));
+            NSBezierPath *cone = [NSBezierPath bezierPath];
+            [cone moveToPoint: NSMakePoint(vx + 4.0, vy + 3.0)];
+            [cone lineToPoint: NSMakePoint(vx + 9.0, vy)];
+            [cone lineToPoint: NSMakePoint(vx + 9.0, vy + 12.0)];
+            [cone lineToPoint: NSMakePoint(vx + 4.0, vy + 9.0)];
+            [cone closePath];
+            [cone fill];
+            NSBezierPath *wave = [NSBezierPath bezierPath];
+            [wave moveToPoint: NSMakePoint(vx + 11.5, vy + 3.0)];
+            [wave curveToPoint: NSMakePoint(vx + 11.5, vy + 9.0)
+                 controlPoint1: NSMakePoint(vx + 13.5, vy + 4.5)
+                 controlPoint2: NSMakePoint(vx + 13.5, vy + 7.5)];
+            [wave setLineWidth: 1.2];
+            [wave stroke];
+            if (isMuted) {
+                [[NSColor colorWithCalibratedRed: 0.85 green: 0.15 blue: 0.15 alpha: 1.0] set];
+                NSBezierPath *slash = [NSBezierPath bezierPath];
+                [slash moveToPoint: NSMakePoint(vx - 1.0, vy)];
+                [slash lineToPoint: NSMakePoint(vx + 14.0, vy + 12.0)];
+                [slash setLineWidth: 1.6];
+                [slash stroke];
+            }
+        }
+
+        /* Ağ / Network Menu Extra ikonu (Ses ikonunun solunda) */
+        CGFloat nx = clockRectX - 48.0;
+        CGFloat ny = (b.size.height - 16.0) / 2.0;
+        NSImage *wifiSym = os7LoadNamedIcon(@"wifi", YES);
+        if (wifiSym) {
+            [wifiSym drawInRect: NSMakeRect(nx, ny, 16.0, 16.0)
+                       fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
+        } else {
+            ny = (b.size.height - 12.0) / 2.0;
+            [[NSColor colorWithCalibratedRed: 0.22 green: 0.22 blue: 0.26 alpha: 1.0] set];
+            NSRectFill(NSMakeRect(nx, ny + 1.0, 3.0, 4.0));
+            NSRectFill(NSMakeRect(nx + 4.0, ny + 1.0, 3.0, 7.0));
+            NSRectFill(NSMakeRect(nx + 8.0, ny + 1.0, 3.0, 10.0));
+            NSRectFill(NSMakeRect(nx + 12.0, ny + 1.0, 3.0, 12.0));
+        }
+
+        /* Klavye Düzeni Rozeti (TR / US — Ağ ikonunun solunda) */
+        CGFloat kx = clockRectX - 78.0;
+        NSString *kb = [[NSUserDefaults standardUserDefaults] stringForKey: @"OS7KeyboardLayout"];
+        NSString *kbLbl = (kb && [kb length] > 0) ? [[kb uppercaseString] substringToIndex: MIN(2, [kb length])] : @"TR";
+        NSRect kbR = NSMakeRect(kx, 4.0, 24.0, BAR_HEIGHT - 8.0);
+        [[NSColor colorWithCalibratedRed: 0.78 green: 0.79 blue: 0.84 alpha: 1.0] set];
+        NSFrameRect(kbR);
+        NSDictionary *kbAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSFont boldSystemFontOfSize: 10.0], NSFontAttributeName,
+            [NSColor colorWithCalibratedRed: 0.16 green: 0.16 blue: 0.22 alpha: 1.0], NSForegroundColorAttributeName, nil];
+        NSSize ksz = [kbLbl sizeWithAttributes: kbAttrs];
+        [kbLbl drawAtPoint: NSMakePoint(kx + (24.0 - ksz.width) / 2.0, 4.0 + (kbR.size.height - ksz.height) / 2.0)
+            withAttributes: kbAttrs];
+
+        /* Güç / Pil Rozeti (Klavye rozetinin solunda — donanım pil yoksa Güç ikonu gösterilir) */
+        BOOL hasBat = NO, charging = NO;
+        int batPct = os7ReadBatteryPct(&hasBat, &charging);
+        if (hasBat) {
+            CGFloat bx = clockRectX - 122.0;
+            CGFloat by = (b.size.height - 10.0) / 2.0;
+            [[NSColor colorWithCalibratedRed: 0.22 green: 0.22 blue: 0.26 alpha: 1.0] set];
+            NSFrameRect(NSMakeRect(bx, by, 18.0, 10.0));
+            NSRectFill(NSMakeRect(bx + 18.0, by + 3.0, 2.0, 4.0));
+            CGFloat fw = (14.0 * batPct) / 100.0;
+            if (charging) [[NSColor colorWithCalibratedRed: 0.18 green: 0.70 blue: 0.28 alpha: 1.0] set];
+            else if (batPct <= 20) [[NSColor colorWithCalibratedRed: 0.85 green: 0.20 blue: 0.18 alpha: 1.0] set];
+            else [[NSColor colorWithCalibratedRed: 0.22 green: 0.22 blue: 0.26 alpha: 1.0] set];
+            if (fw > 0) NSRectFill(NSMakeRect(bx + 2.0, by + 2.0, fw, 6.0));
+            NSString *bStr = [NSString stringWithFormat: @"%d%%", batPct];
+            [bStr drawAtPoint: NSMakePoint(bx + 22.0, 5.0) withAttributes: kbAttrs];
+        } else {
+            /* AC Güç Sembolü (pil yoksa her zaman görünür) */
+            NSImage *pwrSym = os7LoadNamedIcon(@"power", YES);
+            if (pwrSym) {
+                [pwrSym drawInRect: NSMakeRect(clockRectX - 104.0, (b.size.height - 16.0) / 2.0, 16.0, 16.0)
+                          fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
+            } else {
+                CGFloat px = clockRectX - 108.0;
+                CGFloat py = (b.size.height - 14.0) / 2.0;
+                [[NSColor colorWithCalibratedRed: 0.78 green: 0.79 blue: 0.84 alpha: 1.0] set];
+                NSFrameRect(NSMakeRect(px, py - 1.0, 22.0, 16.0));
+                [[NSColor colorWithCalibratedRed: 0.20 green: 0.20 blue: 0.26 alpha: 1.0] set];
+                NSRectFill(NSMakeRect(px + 7.0,  py + 9.0, 2.0, 4.0));
+                NSRectFill(NSMakeRect(px + 13.0, py + 9.0, 2.0, 4.0));
+                NSRectFill(NSMakeRect(px + 5.0,  py + 4.0, 12.0, 5.0));
+                NSRectFill(NSMakeRect(px + 10.0, py + 0.0, 2.0, 4.0));
+            }
+        }
+
+        /* Kayıtlı OS7 Uygulama Durum Simgeleri (Status Items — Güç ikonunun solunda) */
+        if (statusItems && [statusItems count] > 0) {
+            CGFloat sx = clockRectX - 134.0;
+            NSUInteger si;
+            for (si = 0; si < [statusItems count]; si++) {
+                NSDictionary *st = [statusItems objectAtIndex: si];
+                NSImage *img = [st objectForKey: @"image"];
+                NSString *stTitle = [st objectForKey: @"title"];
+                if (img) {
+                    [img drawInRect: NSMakeRect(sx + 3.0, (b.size.height - 16.0) / 2.0, 16.0, 16.0)
+                           fromRect: NSZeroRect
+                          operation: NSCompositeSourceOver
+                           fraction: 1.0];
+                } else if (stTitle && [stTitle length] > 0) {
+                    NSString *shortT = ([stTitle length] > 2) ? [stTitle substringToIndex: 2] : stTitle;
+                    NSRect stR = NSMakeRect(sx, 4.0, 22.0, BAR_HEIGHT - 8.0);
+                    [[NSColor colorWithCalibratedRed: 0.78 green: 0.79 blue: 0.84 alpha: 1.0] set];
+                    NSFrameRect(stR);
+                    NSSize ssz = [shortT sizeWithAttributes: kbAttrs];
+                    [shortT drawAtPoint: NSMakePoint(sx + (22.0 - ssz.width) / 2.0, 4.0 + (stR.size.height - ssz.height) / 2.0)
+                         withAttributes: kbAttrs];
+                }
+                sx -= 26.0;
+                if (sx < 220.0) break;
+            }
+        }
+    }
+}
+
+- (NSInteger) _indexAtPoint: (NSPoint)pt outX: (CGFloat *)outX
+{
+    NSUInteger i, count = [topRects count];
+    for (i = 0; i < count; i++) {
+        NSRect r = [[topRects objectAtIndex: i] rectValue];
+        if (pt.x >= r.origin.x && pt.x <= r.origin.x + r.size.width) {
+            if (outX) *outX = r.origin.x;
+            return (NSInteger)i;
+        }
+    }
+    return -1;
+}
+
+- (void) setStatusItems: (NSArray *)items
+{
+    ASSIGN(statusItems, items);
+    [self setNeedsDisplay: YES];
+}
+
+- (void) setMuted: (BOOL)flag { isMuted = flag; [self setNeedsDisplay: YES]; }
+- (BOOL) isMuted { return isMuted; }
+
+- (void) mouseDown: (NSEvent *)ev
+{
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    if (clockRectX > 0 && pt.x >= clockRectX) {
+        if (delegate) [delegate menuBarDidClickClockAtX: clockRectX];
+        return;
+    }
+    if (clockRectX > 30 && pt.x >= clockRectX - 28.0 && pt.x < clockRectX) {
+        if (delegate) [delegate menuBarDidClickVolumeAtX: clockRectX - 110.0];
+        return;
+    }
+    if (clockRectX > 56 && pt.x >= clockRectX - 54.0 && pt.x < clockRectX - 28.0) {
+        if (delegate) [delegate menuBarDidClickNetworkAtX: clockRectX - 160.0];
+        return;
+    }
+    if (clockRectX > 82 && pt.x >= clockRectX - 82.0 && pt.x < clockRectX - 54.0) {
+        if (delegate) [delegate menuBarDidClickKeyboardAtX: clockRectX - 82.0];
+        return;
+    }
+    if (clockRectX > 126 && pt.x >= clockRectX - 126.0 && pt.x < clockRectX - 82.0) {
+        if (delegate) {
+            [delegate menuBarDidClickBatteryAtX: clockRectX - 126.0];
+            return;
+        }
+    }
+    if (statusItems && [statusItems count] > 0) {
+        CGFloat sx = clockRectX - 134.0;
+        NSUInteger si;
+        for (si = 0; si < [statusItems count]; si++) {
+            if (pt.x >= sx && pt.x <= sx + 24.0) {
+                NSString *itemId = [[statusItems objectAtIndex: si] objectForKey: @"itemId"];
+                if (delegate && itemId) {
+                    [delegate menuBarDidClickStatusItem: itemId atX: sx];
+                    return;
+                }
+            }
+            sx -= 26.0;
+            if (sx < 220.0) break;
+        }
+    }
+    CGFloat rx = 0.0;
+    NSInteger idx = [self _indexAtPoint: pt outX: &rx];
+    if (delegate) {
+        [delegate menuBarDidClickIndex: idx atX: rx];
+    }
+}
+
+- (void) rightMouseDown: (NSEvent *)ev
+{
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    if (clockRectX > 0 && pt.x >= clockRectX) {
+        if (delegate) [delegate menuBarDidClickClockAtX: clockRectX];
+        return;
+    }
+    /* Üst barın herhangi bir boş yerine sağ tıklayınca Bar Ayarları menüsünü aç */
+    if (delegate) {
+        [delegate menuBarDidClickBarSettingsAtX: pt.x];
+    }
+}
+
+- (void) mouseMoved: (NSEvent *)ev
+{
+    if (openIndex < 0) return;
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    CGFloat rx = 0.0;
+    NSInteger idx = [self _indexAtPoint: pt outX: &rx];
+    if (idx >= 0 && idx != openIndex && delegate) {
+        [delegate menuBarDidHoverIndex: idx atX: rx];
+    }
+}
+
+@end
+
+/* ============================================================================
+ * Ana Global Menü Sunucusu Denetleyicisi
+ * ============================================================================ */
+@interface OS7RegionSelectView : NSView
+{
+    NSBitmapImageRep *snapRep;
+    NSImage          *snapImg;
+    NSPoint           startPt;
+    NSPoint           curPt;
+    BOOL              dragging;
+    id                owner;
+    SEL               doneSel;
+}
+- (id) initWithFrame: (NSRect)f rep: (NSBitmapImageRep *)rep owner: (id)o action: (SEL)s;
+@end
+
+@implementation OS7RegionSelectView
+
+- (id) initWithFrame: (NSRect)f rep: (NSBitmapImageRep *)rep owner: (id)o action: (SEL)s
+{
+    self = [super initWithFrame: f];
+    if (self) {
+        snapRep = [rep retain];
+        snapImg = [[NSImage alloc] initWithSize: f.size];
+        [snapImg addRepresentation: snapRep];
+        owner = o;
+        doneSel = s;
+    }
+    return self;
+}
+
+- (void) dealloc
+{
+    RELEASE(snapImg);
+    RELEASE(snapRep);
+    [super dealloc];
+}
+
+- (BOOL) isFlipped { return NO; }
+- (BOOL) acceptsFirstResponder { return YES; }
+
+- (NSRect) currentSelRect
+{
+    CGFloat x = startPt.x < curPt.x ? startPt.x : curPt.x;
+    CGFloat y = startPt.y < curPt.y ? startPt.y : curPt.y;
+    CGFloat w = fabs(curPt.x - startPt.x);
+    CGFloat h = fabs(curPt.y - startPt.y);
+    return NSMakeRect(x, y, w, h);
+}
+
+- (void) drawRect: (NSRect)dirtyRect
+{
+    NSRect b = [self bounds];
+    [snapImg drawInRect: b fromRect: NSZeroRect operation: NSCompositeCopy fraction: 1.0];
+    [[NSColor colorWithCalibratedWhite: 0.0 alpha: 0.30] set];
+    NSRectFillUsingOperation(b, NSCompositeSourceOver);
+
+    if (dragging) {
+        NSRect r = [self currentSelRect];
+        if (r.size.width > 2 && r.size.height > 2) {
+            [snapImg drawInRect: r fromRect: r operation: NSCompositeCopy fraction: 1.0];
+            [[NSColor whiteColor] set];
+            NSFrameRectWithWidth(r, 1.5);
+            NSString *sz = [NSString stringWithFormat: @"%dx%d", (int)r.size.width, (int)r.size.height];
+            [sz drawAtPoint: NSMakePoint(r.origin.x + 6, r.origin.y + 6)
+             withAttributes: [NSDictionary dictionaryWithObjectsAndKeys:
+                 [NSFont boldSystemFontOfSize: 11.0], NSFontAttributeName,
+                 [NSColor whiteColor], NSForegroundColorAttributeName, nil]];
+        }
+    }
+}
+
+- (void) mouseDown: (NSEvent *)ev
+{
+    startPt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    curPt = startPt;
+    dragging = YES;
+    [self setNeedsDisplay: YES];
+}
+
+- (void) mouseDragged: (NSEvent *)ev
+{
+    if (!dragging) return;
+    curPt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    [self setNeedsDisplay: YES];
+}
+
+- (void) mouseUp: (NSEvent *)ev
+{
+    if (!dragging) return;
+    curPt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    dragging = NO;
+    NSRect r = [self currentSelRect];
+    NSRect b = [self bounds];
+    NSWindow *w = [self window];
+    [w orderOut: nil];
+    [w close];
+    if (r.size.width >= 8 && r.size.height >= 8) {
+        /* Top-left X11/bitmap koordinatına çevir */
+        NSRect topRect = NSMakeRect(r.origin.x, b.size.height - r.origin.y - r.size.height,
+                                    r.size.width, r.size.height);
+        NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
+            snapRep, @"rep",
+            [NSValue valueWithRect: topRect], @"rect", nil];
+        [owner performSelector: doneSel withObject: info];
+    }
+}
+
+- (void) rightMouseDown: (NSEvent *)ev
+{
+    NSWindow *w = [self window];
+    [w orderOut: nil];
+    [w close];
+}
+
+- (void) keyDown: (NSEvent *)ev
+{
+    if ([ev keyCode] == 53 || [[ev characters] isEqualToString: @"\033"]) {
+        NSWindow *w = [self window];
+        [w orderOut: nil];
+        [w close];
+    }
+}
+
+@end
+
+@interface OS7ToastView : NSView
+@end
+@implementation OS7ToastView
+- (void) drawRect: (NSRect)dirtyRect
+{
+    NSRect b = [self bounds];
+    [[NSColor colorWithCalibratedRed: 0.96 green: 0.96 blue: 0.98 alpha: 1.0] set];
+    NSRectFill(b);
+    [os7MenuAccentColor() set];
+    NSRectFill(NSMakeRect(0, 0, 5.0, b.size.height));
+    [[NSColor colorWithCalibratedRed: 0.45 green: 0.46 blue: 0.52 alpha: 1.0] set];
+    NSFrameRect(b);
+}
+@end
+
+@interface OS7SpotlightPanel : NSPanel
+@end
+
+@implementation OS7SpotlightPanel
+- (BOOL) canBecomeKeyWindow { return YES; }
+- (BOOL) canBecomeMainWindow { return NO; }
+@end
+
+@interface OS7SpotlightListView : NSView
+{
+    NSArray  *items;
+    NSInteger selectedIndex;
+    NSInteger scrollOffset;
+    id        target;
+    SEL       action;
+}
+- (void) setItems: (NSArray *)arr;
+- (void) setSelectedIndex: (NSInteger)idx;
+- (NSInteger) selectedIndex;
+- (void) setTarget: (id)t action: (SEL)s;
+@end
+
+@implementation OS7SpotlightListView
+
+- (BOOL) isFlipped { return YES; }
+
+- (id) initWithFrame: (NSRect)f
+{
+    self = [super initWithFrame: f];
+    if (self) {
+        selectedIndex = 0;
+        scrollOffset = 0;
+    }
+    return self;
+}
+
+- (void) dealloc
+{
+    RELEASE(items);
+    [super dealloc];
+}
+
+- (void) setItems: (NSArray *)arr
+{
+    ASSIGN(items, arr);
+    scrollOffset = 0;
+    [self setNeedsDisplay: YES];
+}
+
+- (void) setSelectedIndex: (NSInteger)idx
+{
+    selectedIndex = idx;
+    NSInteger vis = (NSInteger)([self bounds].size.height / 30.0);
+    if (vis < 1) vis = 1;
+    if (selectedIndex < scrollOffset) {
+        scrollOffset = selectedIndex;
+    } else if (selectedIndex >= scrollOffset + vis) {
+        scrollOffset = selectedIndex - vis + 1;
+    }
+    if (scrollOffset < 0) scrollOffset = 0;
+    [self setNeedsDisplay: YES];
+}
+
+- (NSInteger) selectedIndex { return selectedIndex; }
+
+- (void) setTarget: (id)t action: (SEL)s { target = t; action = s; }
+
+- (void) drawRect: (NSRect)dirty
+{
+    NSRect b = [self bounds];
+    [[NSColor whiteColor] setFill];
+    NSRectFill(b);
+
+    CGFloat rh = 30.0;
+    NSColor *accent = os7MenuAccentColor();
+    NSColor *accRGB = [accent colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+    CGFloat lum = accRGB ? (0.299 * [accRGB redComponent] + 0.587 * [accRGB greenComponent] + 0.114 * [accRGB blueComponent]) : 0.4;
+    NSColor *selTextCol = (lum < 0.55) ? [NSColor whiteColor] : [NSColor blackColor];
+    NSColor *selSubCol  = (lum < 0.55) ? [NSColor colorWithCalibratedWhite: 0.90 alpha: 1.0]
+                                       : [NSColor colorWithCalibratedWhite: 0.25 alpha: 1.0];
+
+    NSUInteger cnt = [items count];
+    NSInteger vis = (NSInteger)(b.size.height / rh) + 1;
+    NSInteger row;
+    for (row = 0; row < vis; row++) {
+        NSInteger i = scrollOffset + row;
+        if (i < 0 || i >= (NSInteger)cnt) break;
+        NSRect rr = NSMakeRect(0, row * rh, b.size.width, rh);
+        if (!NSIntersectsRect(dirty, rr)) continue;
+
+        BOOL sel = (i == selectedIndex);
+        if (sel) {
+            [accent setFill];
+            NSRectFill(rr);
+        } else if (i % 2 == 1) {
+            [[NSColor colorWithCalibratedRed: 0.95 green: 0.96 blue: 0.98 alpha: 1.0] setFill];
+            NSRectFill(rr);
+        }
+
+        NSDictionary *d = [items objectAtIndex: (NSUInteger)i];
+        NSImage *ico = [d objectForKey: @"icon"];
+        if (ico && [[ico representations] count] > 0) {
+            [ico drawInRect: NSMakeRect(12, rr.origin.y + 5, 20, 20)
+                   fromRect: NSZeroRect
+                  operation: NSCompositeSourceOver
+                   fraction: 1.0];
+        }
+
+        NSString *title = [d objectForKey: @"title"];
+        NSDictionary *tAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSFont systemFontOfSize: 12.5], NSFontAttributeName,
+            (sel ? selTextCol : [NSColor colorWithCalibratedWhite: 0.12 alpha: 1.0]), NSForegroundColorAttributeName,
+            nil];
+        [title drawInRect: NSMakeRect(42, rr.origin.y + 7, b.size.width - 170, 18) withAttributes: tAttrs];
+
+        NSString *kind = [d objectForKey: @"kind"];
+        NSMutableParagraphStyle *ps = [[[NSMutableParagraphStyle alloc] init] autorelease];
+        [ps setAlignment: NSRightTextAlignment];
+        NSDictionary *kAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSFont systemFontOfSize: 11.0], NSFontAttributeName,
+            (sel ? selSubCol : [NSColor colorWithCalibratedWhite: 0.48 alpha: 1.0]), NSForegroundColorAttributeName,
+            ps, NSParagraphStyleAttributeName,
+            nil];
+        [kind drawInRect: NSMakeRect(b.size.width - 126, rr.origin.y + 8, 114, 16) withAttributes: kAttrs];
+    }
+}
+
+- (void) scrollWheel: (NSEvent *)ev
+{
+    CGFloat dy = [ev deltaY];
+    NSInteger vis = (NSInteger)([self bounds].size.height / 30.0);
+    NSInteger maxOff = MAX(0, (NSInteger)[items count] - vis);
+    if (dy < 0 && scrollOffset < maxOff) scrollOffset++;
+    else if (dy > 0 && scrollOffset > 0) scrollOffset--;
+    [self setNeedsDisplay: YES];
+}
+
+- (void) mouseMoved: (NSEvent *)ev
+{
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    NSInteger idx = scrollOffset + (NSInteger)(pt.y / 30.0);
+    if (idx >= 0 && idx < (NSInteger)[items count] && idx != selectedIndex) {
+        selectedIndex = idx;
+        [self setNeedsDisplay: YES];
+    }
+}
+
+- (void) mouseDown: (NSEvent *)ev
+{
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    NSInteger idx = scrollOffset + (NSInteger)(pt.y / 30.0);
+    if (idx >= 0 && idx < (NSInteger)[items count]) {
+        selectedIndex = idx;
+        [self setNeedsDisplay: YES];
+        if (target && action && [target respondsToSelector: action]) {
+            [target performSelector: action withObject: self];
+        }
+    }
+}
+
+@end
+
+@interface OS7MenuServerController : NSObject <OS7MenuServerProtocol, OS7MenuBarViewDelegate, OS7DropdownDelegate, NSTextFieldDelegate>
+{
+    OS7MenuBarWindow *barWin;
+    OS7MenuBarView   *barView;
+    NSMutableArray   *openDropdowns;
+    NSWindow         *volWin;
+    NSSlider         *volSlider;
+    NSTextField      *volLabel;
+    NSButton         *volMuteBtn;
+    NSPopUpButton    *volOutPopup;
+    NSMutableArray   *volSinks;
+    NSSlider         *brightSlider;
+    NSTextField      *brightLabel;
+    NSWindow         *powerWin;
+    NSTextField      *powerStatusLabel;
+    NSTextField      *powerBrightLabel;
+    NSSlider         *powerBrightSlider;
+    NSMutableArray   *statusItems;
+    NSInteger         openTopIndex;
+    NSConnection     *serverConn;
+    NSConnection     *sockConn;
+    id<OS7MenuClientProtocol> activeClient;
+    NSString         *activeAppName;
+    NSArray          *currentMenuTree;
+    NSString         *pendingAppName;
+    NSArray          *pendingMenuTree;
+    NSTimer          *clockTimer;
+    NSWindow         *lockWin;
+    NSSecureTextField *lockPassField;
+    NSTextField      *lockErrLabel;
+    NSWindow         *confirmWin;
+    NSString         *pendingPowerAction;
+    NSTimer          *powerWaitTimer;
+    int               powerWaitTicks;
+    NSMutableArray   *clipHistory;
+    NSInteger         lastPbCount;
+    NSWindow         *clipWin;
+    NSPopUpButton    *clipPopup;
+    OS7SpotlightPanel *spotWin;
+    NSTextField      *spotField;
+    OS7SpotlightListView *spotListView;
+    NSMutableArray   *spotAllItems;
+    NSMutableArray   *spotResults;
+    NSTimeInterval    spotOpenTime;
+    NSMutableArray   *notifHistory;
+}
+@end
+
+@implementation OS7MenuServerController
+
+- (id) init
+{
+    self = [super init];
+    if (self) {
+        openDropdowns = [[NSMutableArray alloc] init];
+        openTopIndex = -1;
+    }
+    return self;
+}
+
+- (void) dealloc
+{
+    [clockTimer invalidate];
+    RELEASE(openDropdowns);
+    RELEASE(serverConn);
+    RELEASE(sockConn);
+    RELEASE(activeClient);
+    RELEASE(activeAppName);
+    RELEASE(currentMenuTree);
+    RELEASE(pendingAppName);
+    RELEASE(pendingMenuTree);
+    RELEASE(barView);
+    RELEASE(barWin);
+    [super dealloc];
+}
+
+- (BOOL) applicationShouldTerminateAfterLastWindowClosed: (NSApplication *)app
+{
+    return NO;
+}
+
+- (NSArray *) systemMenuItems
+{
+    return [NSArray arrayWithObjects:
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"About Punta...", @"About Punta..."), @"title", @"about", @"sysAction", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Punta Search...", @"Search..."), @"title", @"spotlight", @"sysAction", @"Ctrl+Space", @"shortcut", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"System Settings...", @"System Settings..."), @"title", @"OS7Settings", @"launchApp", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Bar & Clock Settings...", @"Bar & Clock Settings..."), @"title", @"barSettings", @"sysAction", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Software Update...", @"Software Update..."), @"title", @"OS7Software", @"launchApp", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Screenshot & Annotate", @"Screenshot & Annotate"), @"title", @"OS7Screenshot", @"launchApp", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Take Screenshot", @"Take Screenshot"), @"title", @"screenshot", @"sysAction", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Take Region Screenshot...", @"Take Region Screenshot..."), @"title", @"screenshotRegion", @"sysAction", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Take Screenshot (3s Delay)", @"Take Screenshot (3s Delay)"), @"title", @"screenshotDelay", @"sysAction", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Clipboard History...", @"Clipboard History..."), @"title", @"clipHistory", @"sysAction", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Force Quit / Activity...", @"Force Quit / Activity..."), @"title", @"OS7Activity", @"launchApp", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Lock Screen", @"Lock Screen"), @"title", @"lockScreen", @"sysAction", @"Ctrl+Alt+L", @"shortcut", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Log Out...", @"Log Out..."), @"title", @"logoutConfirm", @"sysAction", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Restart...", @"Restart..."), @"title", @"restartConfirm", @"sysAction", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Shut Down...", @"Shut Down..."), @"title", @"shutdownConfirm", @"sysAction", nil],
+        nil];
+}
+
+- (NSArray *) clockMenuItems
+{
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    BOOL sec  = [ud boolForKey: @"ShowSeconds"];
+    BOOL date = [ud boolForKey: @"ShowDate"];
+    BOOL h12  = [ud boolForKey: @"Use12Hour"];
+
+    BOOL dnd = [[NSUserDefaults standardUserDefaults] boolForKey: @"OS7DoNotDisturb"];
+    NSMutableArray *arr = [NSMutableArray arrayWithObjects:
+        [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSString stringWithFormat: @"%@%@", (sec ? @"✓ " : @"   "), OS7L(@"Show Seconds", @"Show Seconds")], @"title", @"toggleSeconds", @"sysAction", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSString stringWithFormat: @"%@%@", (date ? @"✓ " : @"   "), OS7L(@"Show Date", @"Show Date")], @"title", @"toggleDate", @"sysAction", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSString stringWithFormat: @"%@%@", (h12 ? @"✓ " : @"   "), OS7L(@"12-Hour Format", @"12-Hour Format")], @"title", @"toggle12Hour", @"sysAction", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSString stringWithFormat: @"%@%@", (dnd ? @"✓ " : @"   "), OS7L(@"Do Not Disturb", @"Do Not Disturb")], @"title", @"toggleDND", @"sysAction", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Open Calendar...", @"Open Calendar..."), @"title", @"OS7Calendar", @"launchApp", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Date & Time Settings...", @"Date & Time Settings..."), @"title", @"openSettingsDateTime", @"sysAction", nil],
+        nil];
+    if (notifHistory && [notifHistory count] > 0) {
+        [arr addObject: [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil]];
+        NSUInteger maxShow = [notifHistory count] > 6 ? 6 : [notifHistory count];
+        NSUInteger ni;
+        for (ni = 0; ni < maxShow; ni++) {
+            NSDictionary *nd = [notifHistory objectAtIndex: ni];
+            NSString *nt = [NSString stringWithFormat: @"%@ — %@: %@",
+                [nd objectForKey: @"time"], [nd objectForKey: @"title"], [nd objectForKey: @"message"]];
+            if ([nt length] > 58) nt = [[nt substringToIndex: 58] stringByAppendingString: @"..."];
+            [arr addObject: [NSDictionary dictionaryWithObjectsAndKeys: nt, @"title", nil]];
+        }
+        [arr addObject: [NSDictionary dictionaryWithObjectsAndKeys: @"Clear Notifications", @"title", @"clearNotifs", @"sysAction", nil]];
+    }
+    return arr;
+}
+
+- (void) closeDropdownsFromLevel: (int)minLevel
+{
+    if (minLevel == 0 && volWin) {
+        [volWin orderOut: nil];
+    }
+    if (minLevel == 0 && powerWin) {
+        [powerWin orderOut: nil];
+    }
+    while ((int)[openDropdowns count] > minLevel) {
+        NSWindow *w = [openDropdowns lastObject];
+        [w orderOut: nil];
+        [openDropdowns removeLastObject];
+    }
+    if (minLevel == 0) {
+        openTopIndex = -1;
+        [barView setOpenIndex: -1];
+        [barView setClockHighlighted: NO];
+    }
+}
+
+- (void) openDropdownWithItems: (NSArray *)items
+                      basePath: (NSArray *)basePath
+                      atTopLeft: (NSPoint)topLeft
+                         level: (int)lvl
+{
+    [self closeDropdownsFromLevel: lvl];
+    if (!items || [items count] == 0) return;
+
+    /* Genişlik ve yüksekliği sıfır kırpmayla hassas hesapla */
+    NSFont *font = [NSFont systemFontOfSize: 12.0];
+    NSDictionary *attrs = [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName];
+
+    CGFloat maxW = 148.0;
+    CGFloat totalH = 8.0;
+    NSUInteger i, count = [items count];
+
+    for (i = 0; i < count; i++) {
+        NSDictionary *node = [items objectAtIndex: i];
+        if ([[node objectForKey: @"separator"] boolValue]) {
+            totalH += SEP_HEIGHT;
+            continue;
+        }
+        totalH += ROW_HEIGHT;
+
+        NSString *rawT = [node objectForKey: @"title"];
+        NSString *t = rawT ? OS7L(rawT, rawT) : nil;
+        CGFloat rowW = 24.0 + (t ? [t sizeWithAttributes: attrs].width : 0.0);
+
+        NSArray *sub = [node objectForKey: @"submenu"];
+        NSString *key = [node objectForKey: @"key"];
+        if (sub && [sub count] > 0) {
+            rowW += 26.0;
+        } else if (key && [key length] > 0) {
+            NSString *kstr = [NSString stringWithFormat: @"Ctrl+%@", [key uppercaseString]];
+            rowW += 22.0 + [kstr sizeWithAttributes: attrs].width;
+        }
+        if (rowW > maxW) maxW = rowW;
+    }
+
+    NSRect sr = os7LiveScreenFrame();
+    CGFloat x = topLeft.x;
+    CGFloat y = topLeft.y - totalH;
+    if (x + maxW > NSMaxX(sr) - 4.0) x = NSMaxX(sr) - maxW - 4.0;
+    if (x < NSMinX(sr)) x = NSMinX(sr);
+    if (y < NSMinY(sr) + 4.0) y = NSMinY(sr) + 4.0;
+
+    OS7DropdownWindow *dw = [[[OS7DropdownWindow alloc]
+        initWithContentRect: NSMakeRect(x, y, (CGFloat)((int)maxW + 4), totalH)
+                  styleMask: NSBorderlessWindowMask
+                    backing: NSBackingStoreBuffered
+                      defer: NO] autorelease];
+    [dw setLevel: NSMainMenuWindowLevel + 3 + lvl];
+    [dw setAcceptsMouseMovedEvents: YES];
+
+    OS7DropdownView *dv = [[[OS7DropdownView alloc]
+        initWithFrame: NSMakeRect(0.0, 0.0, (CGFloat)((int)maxW + 4), totalH)
+                items: items
+             basePath: basePath
+                level: lvl
+             delegate: self] autorelease];
+    [dw setContentView: dv];
+    [dw makeKeyAndOrderFront: nil];
+    [dw makeFirstResponder: dv];
+
+    [openDropdowns addObject: dw];
+}
+
+- (void) openTopMenuAtIndex: (NSInteger)idx atX: (CGFloat)x
+{
+    NSRect sr = os7LiveScreenFrame();
+    NSPoint topLeft = NSMakePoint(x, NSMaxY(sr) - BAR_HEIGHT);
+
+    if (idx == 0) {
+        [self openDropdownWithItems: [self systemMenuItems]
+                           basePath: nil
+                          atTopLeft: topLeft
+                              level: 0];
+        openTopIndex = 0;
+        [barView setOpenIndex: 0];
+        return;
+    }
+
+    NSUInteger treeIdx = (NSUInteger)(idx - 1);
+    if (currentMenuTree && treeIdx < [currentMenuTree count]) {
+        NSDictionary *topNode = [currentMenuTree objectAtIndex: treeIdx];
+        NSArray *sub = [topNode objectForKey: @"submenu"];
+        [self openDropdownWithItems: sub
+                           basePath: [NSArray arrayWithObject: [NSNumber numberWithUnsignedInteger: treeIdx]]
+                          atTopLeft: topLeft
+                              level: 0];
+        openTopIndex = idx;
+        [barView setOpenIndex: idx];
+    }
+}
+
+/* OS7MenuBarViewDelegate */
+- (void) menuBarDidClickIndex: (NSInteger)idx atX: (CGFloat)x
+{
+    [[NSDistributedNotificationCenter defaultCenter]
+        postNotificationName: @"OS7CloseAllMenus"
+                      object: @"OS7MenuServer"];
+    if (idx < 0 || idx == openTopIndex) {
+        [self closeDropdownsFromLevel: 0];
+    } else {
+        [self openTopMenuAtIndex: idx atX: x];
+    }
+}
+
+- (void) menuBarDidHoverIndex: (NSInteger)idx atX: (CGFloat)x
+{
+    if (openTopIndex >= 0 && idx >= 0 && idx != openTopIndex) {
+        [self openTopMenuAtIndex: idx atX: x];
+    }
+}
+
+- (void) menuBarDidClickClockAtX: (CGFloat)x
+{
+    if (openTopIndex == -99) {
+        [self closeDropdownsFromLevel: 0];
+        return;
+    }
+    NSRect sr = os7LiveScreenFrame();
+    [self openDropdownWithItems: [self clockMenuItems]
+                       basePath: nil
+                      atTopLeft: NSMakePoint(x, NSMaxY(sr) - BAR_HEIGHT)
+                          level: 0];
+    openTopIndex = -99;
+    [barView setClockHighlighted: YES];
+}
+
+- (void) _applySystemVolume: (int)pct
+{
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    NSString *cmd = [NSString stringWithFormat:
+        @"((timeout 1 wpctl set-volume @DEFAULT_AUDIO_SINK@ %d%% && timeout 1 wpctl set-mute @DEFAULT_AUDIO_SINK@ 0) >/dev/null 2>&1 || "
+        @"(timeout 1 pactl set-sink-volume @DEFAULT_SINK@ %d%% && timeout 1 pactl set-sink-mute @DEFAULT_SINK@ 0) >/dev/null 2>&1 || "
+        @"timeout 1 amixer -q sset Master %d%% unmute >/dev/null 2>&1 || timeout 1 amixer -q sset PCM %d%% unmute >/dev/null 2>&1) &",
+        pct, pct, pct, pct];
+    system([cmd UTF8String]);
+}
+
+- (void) _applySystemMute: (BOOL)m
+{
+    system(m ? "(timeout 1 wpctl set-mute @DEFAULT_AUDIO_SINK@ 1 >/dev/null 2>&1 || timeout 1 pactl set-sink-mute @DEFAULT_SINK@ 1 >/dev/null 2>&1 || timeout 1 amixer -q sset Master mute >/dev/null 2>&1 || timeout 1 amixer -q sset PCM mute >/dev/null 2>&1) &"
+             : "(timeout 1 wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 >/dev/null 2>&1 || timeout 1 pactl set-sink-mute @DEFAULT_SINK@ 0 >/dev/null 2>&1 || timeout 1 amixer -q sset Master unmute >/dev/null 2>&1 || timeout 1 amixer -q sset PCM unmute >/dev/null 2>&1) &");
+}
+
+- (void) onVolumeSliderChanged: (id)sender
+{
+    int pct = [volSlider intValue];
+    [volLabel setStringValue: [NSString stringWithFormat: @"Volume: %d%%", pct]];
+    [self _applySystemVolume: pct];
+    [barView setMuted: NO];
+    [volMuteBtn setState: NSOffState];
+}
+
+- (void) onVolumeMuteToggle: (id)sender
+{
+    BOOL m = ([volMuteBtn state] == NSOnState);
+    [barView setMuted: m];
+    [self _applySystemMute: m];
+}
+
+- (void) _postOpenSettingsPane: (NSString *)pane
+{
+    [[NSDistributedNotificationCenter defaultCenter]
+        postNotificationName: @"OS7OpenSettingsPane"
+                      object: pane];
+}
+
+- (void) _openSettingsPane: (NSString *)pane
+{
+    [self closeDropdownsFromLevel: 0];
+    if (system("pgrep -x OS7Settings >/dev/null 2>&1") == 0) {
+        [[NSDistributedNotificationCenter defaultCenter]
+            postNotificationName: @"OS7ActivateApp"
+                          object: @"OS7Settings"];
+        if (pane && [pane length] > 0) {
+            [self _postOpenSettingsPane: pane];
+        }
+    } else {
+        NSArray *launchArgs = (pane && [pane length] > 0)
+            ? [NSArray arrayWithObjects: @"OS7Settings", pane, nil]
+            : [NSArray arrayWithObject: @"OS7Settings"];
+        [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
+                                 arguments: launchArgs];
+        if (pane && [pane length] > 0) {
+            [self performSelector: @selector(_postOpenSettingsPane:)
+                       withObject: pane
+                       afterDelay: 1.0];
+        }
+    }
+}
+
+- (void) onVolumeOpenSettings: (id)sender
+{
+    [self _openSettingsPane: @"Sound"];
+}
+
+- (void) onVolumeOutputChanged: (id)sender
+{
+    NSInteger idx = [volOutPopup indexOfSelectedItem];
+    if (idx >= 0 && idx < (NSInteger)[volSinks count]) {
+        NSString *sinkName = [volSinks objectAtIndex: (NSUInteger)idx];
+        NSString *cmd = [NSString stringWithFormat:
+            @"pactl set-default-sink '%@' >/dev/null 2>&1 || wpctl set-default '%@' >/dev/null 2>&1",
+            sinkName, sinkName];
+        system([cmd UTF8String]);
+    }
+}
+
+- (void) onBrightSliderChanged: (id)sender
+{
+    int b = [brightSlider intValue];
+    [brightLabel setStringValue: [NSString stringWithFormat: @"Brightness: %d%%", b]];
+    os7SetBacklightPct(b);
+}
+
+- (void) menuBarDidClickVolumeAtX: (CGFloat)x
+{
+    if (openTopIndex == -98) {
+        [self closeDropdownsFromLevel: 0];
+        return;
+    }
+    [self closeDropdownsFromLevel: 0];
+    openTopIndex = -98;
+
+    int curVol = 75;
+    FILE *fp = popen("timeout 1 amixer get Master 2>/dev/null | grep -o '[0-9]*%' | head -n1 | tr -d '%'", "r");
+    if (fp) {
+        int v = 0;
+        if (fscanf(fp, "%d", &v) == 1 && v >= 0 && v <= 100) curVol = v;
+        pclose(fp);
+    }
+
+    if (!volSinks) volSinks = [[NSMutableArray alloc] init];
+    [volSinks removeAllObjects];
+    NSMutableArray *sinkLabels = [NSMutableArray array];
+    NSString *defSink = @"";
+    FILE *dfp = popen("timeout 1 pactl get-default-sink 2>/dev/null", "r");
+    if (dfp) {
+        char dbuf[256];
+        if (fgets(dbuf, sizeof(dbuf), dfp)) {
+            defSink = [[NSString stringWithUTF8String: dbuf] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        }
+        pclose(dfp);
+    }
+    FILE *sfp = popen("timeout 1 pactl list short sinks 2>/dev/null | awk '{print $2}'", "r");
+    if (sfp) {
+        char sline[256];
+        while (fgets(sline, sizeof(sline), sfp)) {
+            NSString *sn = [[NSString stringWithUTF8String: sline] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if ([sn length] > 0) {
+                [volSinks addObject: sn];
+                [sinkLabels addObject: ([sn length] > 26 ? [sn substringToIndex: 26] : sn)];
+            }
+        }
+        pclose(sfp);
+    }
+
+    BOOL hasBL = NO;
+    int curBL = os7GetBacklightPct(&hasBL);
+
+    NSRect sr = os7LiveScreenFrame();
+    CGFloat pw = 230.0, ph = hasBL ? 206.0 : 154.0;
+    CGFloat px = x - 70.0;
+    if (px + pw > NSMaxX(sr) - 8.0) px = NSMaxX(sr) - pw - 8.0;
+    if (px < NSMinX(sr) + 8.0) px = NSMinX(sr) + 8.0;
+    CGFloat py = NSMaxY(sr) - BAR_HEIGHT - ph - 2.0;
+
+    if (!volWin) {
+        volWin = [[OS7DropdownWindow alloc]
+            initWithContentRect: NSMakeRect(px, py, pw, ph)
+                      styleMask: NSBorderlessWindowMask
+                        backing: NSBackingStoreBuffered
+                          defer: NO];
+        [volWin setLevel: NSMainMenuWindowLevel + 4];
+        NSView *cv = [volWin contentView];
+
+        volLabel = [[NSTextField alloc] initWithFrame: NSMakeRect(12, ph - 26, pw - 24, 18)];
+        [volLabel setBezeled: NO]; [volLabel setDrawsBackground: NO]; [volLabel setEditable: NO];
+        [volLabel setFont: [NSFont boldSystemFontOfSize: 11.5]];
+
+        volSlider = [[NSSlider alloc] initWithFrame: NSMakeRect(12, ph - 50, pw - 24, 20)];
+        [volSlider setMinValue: 0.0]; [volSlider setMaxValue: 100.0];
+        [volSlider setContinuous: YES];
+        [volSlider setTarget: self]; [volSlider setAction: @selector(onVolumeSliderChanged:)];
+
+        volMuteBtn = [[NSButton alloc] initWithFrame: NSMakeRect(12, ph - 76, 90, 20)];
+        [volMuteBtn setButtonType: NSSwitchButton];
+        [volMuteBtn setTitle: @"Mute"];
+        [volMuteBtn setTarget: self]; [volMuteBtn setAction: @selector(onVolumeMuteToggle:)];
+
+        volOutPopup = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(12, ph - 108, pw - 24, 24) pullsDown: NO];
+        [volOutPopup setTarget: self];
+        [volOutPopup setAction: @selector(onVolumeOutputChanged:)];
+
+        brightLabel = [[NSTextField alloc] initWithFrame: NSMakeRect(12, ph - 134, pw - 24, 18)];
+        [brightLabel setBezeled: NO]; [brightLabel setDrawsBackground: NO]; [brightLabel setEditable: NO];
+        [brightLabel setFont: [NSFont boldSystemFontOfSize: 11.5]];
+
+        brightSlider = [[NSSlider alloc] initWithFrame: NSMakeRect(12, ph - 158, pw - 24, 20)];
+        [brightSlider setMinValue: 5.0]; [brightSlider setMaxValue: 100.0];
+        [brightSlider setContinuous: NO];
+        [brightSlider setTarget: self]; [brightSlider setAction: @selector(onBrightSliderChanged:)];
+
+        NSButton *sndBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(12, 8, pw - 24, 24)] autorelease];
+        [sndBtn setTitle: @"Sound Settings..."];
+        [sndBtn setTarget: self]; [sndBtn setAction: @selector(onVolumeOpenSettings:)];
+
+        [cv addSubview: volLabel];
+        [cv addSubview: volSlider];
+        [cv addSubview: volMuteBtn];
+        [cv addSubview: volOutPopup];
+        [cv addSubview: brightLabel];
+        [cv addSubview: brightSlider];
+        [cv addSubview: sndBtn];
+    } else {
+        [volWin setFrame: NSMakeRect(px, py, pw, ph) display: YES];
+    }
+
+    [volOutPopup removeAllItems];
+    if ([sinkLabels count] == 0) {
+        [volOutPopup addItemWithTitle: @"Default Output"];
+        [volOutPopup setEnabled: NO];
+    } else {
+        [volOutPopup setEnabled: YES];
+        NSUInteger si;
+        NSInteger selIdx = 0;
+        for (si = 0; si < [sinkLabels count]; si++) {
+            [volOutPopup addItemWithTitle: [sinkLabels objectAtIndex: si]];
+            if ([[volSinks objectAtIndex: si] isEqualToString: defSink]) selIdx = (NSInteger)si;
+        }
+        [volOutPopup selectItemAtIndex: selIdx];
+    }
+
+    [brightLabel setHidden: !hasBL];
+    [brightSlider setHidden: !hasBL];
+    if (hasBL) {
+        [brightSlider setIntValue: curBL];
+        [brightLabel setStringValue: [NSString stringWithFormat: @"Brightness: %d%%", curBL]];
+    }
+
+    [volSlider setIntValue: curVol];
+    [volLabel setStringValue: [NSString stringWithFormat: @"Volume: %d%%", curVol]];
+    [volMuteBtn setState: ([barView isMuted] ? NSOnState : NSOffState)];
+    [volWin makeKeyAndOrderFront: nil];
+}
+
+- (oneway void) registerStatusItem: (bycopy NSString *)itemId
+                             title: (bycopy NSString *)title
+                          iconPath: (bycopy NSString *)iconPath
+                         menuItems: (bycopy NSArray *)menuItems
+                            client: (id<OS7StatusItemClientProtocol>)client
+{
+    if (!itemId || [itemId length] == 0) return;
+    if (!statusItems) statusItems = [[NSMutableArray alloc] init];
+    NSImage *img = nil;
+    if (iconPath && [iconPath length] > 0 && [[NSFileManager defaultManager] fileExistsAtPath: iconPath]) {
+        img = [[[NSImage alloc] initWithContentsOfFile: iconPath] autorelease];
+    }
+    NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+        itemId, @"itemId",
+        (title ? title : @""), @"title",
+        (menuItems ? menuItems : [NSArray array]), @"menuItems",
+        nil];
+    if (img) [entry setObject: img forKey: @"image"];
+    if (client) [entry setObject: client forKey: @"client"];
+
+    NSUInteger idx;
+    BOOL replaced = NO;
+    for (idx = 0; idx < [statusItems count]; idx++) {
+        if ([[[statusItems objectAtIndex: idx] objectForKey: @"itemId"] isEqualToString: itemId]) {
+            [statusItems replaceObjectAtIndex: idx withObject: entry];
+            replaced = YES;
+            break;
+        }
+    }
+    if (!replaced) [statusItems addObject: entry];
+    [barView setStatusItems: [[statusItems copy] autorelease]];
+}
+
+- (oneway void) unregisterStatusItem: (bycopy NSString *)itemId
+{
+    if (!statusItems || !itemId) return;
+    NSInteger idx;
+    for (idx = (NSInteger)[statusItems count] - 1; idx >= 0; idx--) {
+        if ([[[statusItems objectAtIndex: (NSUInteger)idx] objectForKey: @"itemId"] isEqualToString: itemId]) {
+            [statusItems removeObjectAtIndex: (NSUInteger)idx];
+        }
+    }
+    [barView setStatusItems: [[statusItems copy] autorelease]];
+}
+
+- (void) menuBarDidClickStatusItem: (NSString *)itemId atX: (CGFloat)x
+{
+    if (!statusItems || !itemId) return;
+    if (openTopIndex == -200) {
+        [self closeDropdownsFromLevel: 0];
+        return;
+    }
+    NSDictionary *found = nil;
+    NSUInteger i;
+    for (i = 0; i < [statusItems count]; i++) {
+        NSDictionary *st = [statusItems objectAtIndex: i];
+        if ([[st objectForKey: @"itemId"] isEqualToString: itemId]) {
+            found = st;
+            break;
+        }
+    }
+    if (!found) return;
+    NSArray *rawItems = [found objectForKey: @"menuItems"];
+    NSMutableArray *wrapped = [NSMutableArray array];
+    for (i = 0; i < [rawItems count]; i++) {
+        NSMutableDictionary *md = [NSMutableDictionary dictionaryWithDictionary: [rawItems objectAtIndex: i]];
+        [md setObject: itemId forKey: @"statusItemId"];
+        if (![md objectForKey: @"enabled"]) [md setObject: [NSNumber numberWithBool: YES] forKey: @"enabled"];
+        [wrapped addObject: md];
+    }
+    if ([wrapped count] == 0) return;
+    NSRect sr = os7LiveScreenFrame();
+    [self openDropdownWithItems: wrapped basePath: nil atTopLeft: NSMakePoint(x, NSMaxY(sr) - BAR_HEIGHT) level: 0];
+    openTopIndex = -200;
+}
+
+- (void) onPowerBrightChanged: (id)sender
+{
+    int b = [powerBrightSlider intValue];
+    [powerBrightLabel setStringValue: [NSString stringWithFormat: @"Screen Brightness: %d%%", b]];
+    os7SetBacklightPct(b);
+}
+
+- (void) onPowerSleepDisplay: (id)sender
+{
+    [self closeDropdownsFromLevel: 0];
+    system("sleep 0.2 && xset dpms force off >/dev/null 2>&1 &");
+}
+
+- (void) onPowerLockScreen: (id)sender
+{
+    [self closeDropdownsFromLevel: 0];
+    [self showLockScreen];
+}
+
+- (void) onPowerOpenSettings: (id)sender
+{
+    [self closeDropdownsFromLevel: 0];
+    [self _openSettingsPane: @"Power"];
+}
+
+- (void) onPopoverRestart: (id)sender
+{
+    [self closeDropdownsFromLevel: 0];
+    [self performSelector: @selector(confirmPowerAction:) withObject: @"restart" afterDelay: 0.05];
+}
+
+- (void) onPopoverShutdown: (id)sender
+{
+    [self closeDropdownsFromLevel: 0];
+    [self performSelector: @selector(confirmPowerAction:) withObject: @"shutdown" afterDelay: 0.05];
+}
+
+- (void) menuBarDidClickBatteryAtX: (CGFloat)x
+{
+    if (openTopIndex == -94) {
+        [self closeDropdownsFromLevel: 0];
+        return;
+    }
+    [self closeDropdownsFromLevel: 0];
+    openTopIndex = -94;
+
+    BOOL hasBat = NO, charging = NO;
+    int pct = os7ReadBatteryPct(&hasBat, &charging);
+    BOOL hasBL = NO;
+    int curBL = os7GetBacklightPct(&hasBL);
+
+    NSRect sr = os7LiveScreenFrame();
+    CGFloat pw = 244.0, ph = 204.0;
+    CGFloat px = x - 60.0;
+    if (px + pw > NSMaxX(sr) - 8.0) px = NSMaxX(sr) - pw - 8.0;
+    if (px < NSMinX(sr) + 8.0) px = NSMinX(sr) + 8.0;
+    CGFloat py = NSMaxY(sr) - BAR_HEIGHT - ph - 2.0;
+
+    if (!powerWin) {
+        powerWin = [[OS7DropdownWindow alloc]
+            initWithContentRect: NSMakeRect(px, py, pw, ph)
+                      styleMask: NSBorderlessWindowMask
+                        backing: NSBackingStoreBuffered
+                          defer: NO];
+        [powerWin setLevel: NSMainMenuWindowLevel + 4];
+        NSView *cv = [powerWin contentView];
+
+        powerStatusLabel = [[NSTextField alloc] initWithFrame: NSMakeRect(12, ph - 26, pw - 24, 18)];
+        [powerStatusLabel setBezeled: NO]; [powerStatusLabel setDrawsBackground: NO]; [powerStatusLabel setEditable: NO];
+        [powerStatusLabel setFont: [NSFont boldSystemFontOfSize: 11.5]];
+
+        powerBrightLabel = [[NSTextField alloc] initWithFrame: NSMakeRect(12, ph - 54, pw - 24, 18)];
+        [powerBrightLabel setBezeled: NO]; [powerBrightLabel setDrawsBackground: NO]; [powerBrightLabel setEditable: NO];
+        [powerBrightLabel setFont: [NSFont systemFontOfSize: 11.0]];
+
+        powerBrightSlider = [[NSSlider alloc] initWithFrame: NSMakeRect(12, ph - 78, pw - 24, 20)];
+        [powerBrightSlider setMinValue: 20.0]; [powerBrightSlider setMaxValue: 100.0];
+        [powerBrightSlider setContinuous: NO];
+        [powerBrightSlider setTarget: self];
+        [powerBrightSlider setAction: @selector(onPowerBrightChanged:)];
+
+        NSBox *sep = [[[NSBox alloc] initWithFrame: NSMakeRect(12, ph - 90, pw - 24, 1)] autorelease];
+        [sep setBoxType: NSBoxSeparator];
+
+        NSButton *sleepBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(12, ph - 122, (pw - 30) / 2.0, 24)] autorelease];
+        [sleepBtn setTitle: @"Sleep Display"];
+        [sleepBtn setTarget: self]; [sleepBtn setAction: @selector(onPowerSleepDisplay:)];
+
+        NSButton *lockBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(18 + (pw - 30) / 2.0, ph - 122, (pw - 30) / 2.0, 24)] autorelease];
+        [lockBtn setTitle: @"Lock Screen"];
+        [lockBtn setTarget: self]; [lockBtn setAction: @selector(onPowerLockScreen:)];
+
+        NSButton *rstBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(12, ph - 152, (pw - 30) / 2.0, 24)] autorelease];
+        [rstBtn setTitle: @"Restart..."];
+        [rstBtn setTarget: self]; [rstBtn setAction: @selector(onPopoverRestart:)];
+
+        NSButton *sdBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(18 + (pw - 30) / 2.0, ph - 152, (pw - 30) / 2.0, 24)] autorelease];
+        [sdBtn setTitle: @"Shut Down..."];
+        [sdBtn setTarget: self]; [sdBtn setAction: @selector(onPopoverShutdown:)];
+
+        NSButton *pwrBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(12, 10, pw - 24, 26)] autorelease];
+        [pwrBtn setTitle: @"Power & Sleep Settings..."];
+        [pwrBtn setTarget: self]; [pwrBtn setAction: @selector(onPowerOpenSettings:)];
+
+        [cv addSubview: powerStatusLabel];
+        [cv addSubview: powerBrightLabel];
+        [cv addSubview: powerBrightSlider];
+        [cv addSubview: sep];
+        [cv addSubview: sleepBtn];
+        [cv addSubview: lockBtn];
+        [cv addSubview: rstBtn];
+        [cv addSubview: sdBtn];
+        [cv addSubview: pwrBtn];
+    } else {
+        [powerWin setFrame: NSMakeRect(px, py, pw, ph) display: YES];
+    }
+
+    NSString *st = hasBat
+        ? [NSString stringWithFormat: @"Battery: %d%% (%@)", pct, (charging ? @"Charging" : @"On Battery")]
+        : @"Power: AC Power (Plugged In)";
+    [powerStatusLabel setStringValue: st];
+    [powerBrightSlider setIntValue: curBL];
+    [powerBrightLabel setStringValue: [NSString stringWithFormat: @"Screen Brightness: %d%%", curBL]];
+    [powerWin makeKeyAndOrderFront: nil];
+}
+
+- (void) menuBarDidClickBarSettingsAtX: (CGFloat)x
+{
+    if (openTopIndex == -95) {
+        [self closeDropdownsFromLevel: 0];
+        return;
+    }
+    NSArray *items = [NSArray arrayWithObjects:
+        [NSDictionary dictionaryWithObjectsAndKeys: @"Bar & Desktop UI Settings...", @"title", [NSNumber numberWithBool: YES], @"enabled", @"barSettings", @"sysAction", nil],
+        nil];
+    NSRect sr = os7LiveScreenFrame();
+    [self openDropdownWithItems: items
+                       basePath: nil
+                      atTopLeft: NSMakePoint(x, NSMaxY(sr) - BAR_HEIGHT)
+                          level: 0];
+    openTopIndex = -95;
+}
+
+- (void) menuBarDidClickKeyboardAtX: (CGFloat)x
+{
+    if (openTopIndex == -96) {
+        [self closeDropdownsFromLevel: 0];
+        return;
+    }
+    NSString *cur = [[NSUserDefaults standardUserDefaults] stringForKey: @"OS7KeyboardLayout"];
+    if (!cur || [cur length] == 0) cur = @"tr";
+    NSArray *layouts = [NSArray arrayWithObjects:
+        [NSArray arrayWithObjects: @"tr", @"Turkish (TR)", nil],
+        [NSArray arrayWithObjects: @"us", @"US English (US)", nil],
+        [NSArray arrayWithObjects: @"de", @"German (DE)", nil],
+        [NSArray arrayWithObjects: @"fr", @"French (FR)", nil],
+        nil];
+    NSMutableArray *items = [NSMutableArray array];
+    NSUInteger i;
+    for (i = 0; i < [layouts count]; i++) {
+        NSArray *pair = [layouts objectAtIndex: i];
+        NSString *code = [pair objectAtIndex: 0];
+        NSString *name = [pair objectAtIndex: 1];
+        BOOL active = [[cur lowercaseString] isEqualToString: code];
+        [items addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSString stringWithFormat: @"%@%@", active ? @"✓ " : @"   ", name], @"title",
+            [NSNumber numberWithBool: YES], @"enabled",
+            [@"kb:" stringByAppendingString: code], @"sysAction", nil]];
+    }
+    [items addObject: [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil]];
+    [items addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+        @"Keyboard Settings...", @"title",
+        [NSNumber numberWithBool: YES], @"enabled",
+        @"openSettingsKeyboard", @"sysAction", nil]];
+
+    NSRect sr = os7LiveScreenFrame();
+    [self openDropdownWithItems: items
+                       basePath: nil
+                      atTopLeft: NSMakePoint(x - 60.0, NSMaxY(sr) - BAR_HEIGHT)
+                          level: 0];
+    openTopIndex = -96;
+}
+
+- (void) menuBarDidClickNetworkAtX: (CGFloat)x
+{
+    if (openTopIndex == -97) {
+        [self closeDropdownsFromLevel: 0];
+        return;
+    }
+    NSMutableArray *items = [NSMutableArray array];
+    FILE *fp = popen("ip -br addr 2>/dev/null | awk '$1 != \"lo\" {print $1\": \"$2\" \"$3}'", "r");
+    BOOL anyIface = NO;
+    if (fp) {
+        char line[256];
+        while (fgets(line, sizeof(line), fp)) {
+            size_t len = strlen(line);
+            if (len > 0 && line[len - 1] == '\n') line[len - 1] = '\0';
+            if (strlen(line) > 0) {
+                anyIface = YES;
+                [items addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                    [NSString stringWithUTF8String: line], @"title",
+                    [NSNumber numberWithBool: NO], @"enabled", nil]];
+            }
+        }
+        pclose(fp);
+    }
+    if (!anyIface) {
+        [items addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+            @"Offline (No active interface)", @"title",
+            [NSNumber numberWithBool: NO], @"enabled", nil]];
+    }
+
+    /* Wi-Fi ağları (nmcli varsa, tarama beklemeden önbellekten ve 1sn zaman aşımıyla) */
+    FILE *wfp = popen("timeout 1 nmcli -t -f IN-USE,SSID,SIGNAL dev wifi list --rescan no 2>/dev/null | head -n 6", "r");
+    if (wfp) {
+        char wline[256];
+        BOOL addedHeader = NO;
+        while (fgets(wline, sizeof(wline), wfp)) {
+            size_t len = strlen(wline);
+            if (len > 0 && wline[len - 1] == '\n') wline[len - 1] = '\0';
+            NSString *ws = [NSString stringWithUTF8String: wline];
+            NSArray *cols = [ws componentsSeparatedByString: @":"];
+            if ([cols count] >= 3 && [[cols objectAtIndex: 1] length] > 0) {
+                if (!addedHeader) {
+                    [items addObject: [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil]];
+                    addedHeader = YES;
+                }
+                BOOL inUse = [[cols objectAtIndex: 0] isEqualToString: @"*"];
+                NSString *ssid = [cols objectAtIndex: 1];
+                NSString *sig  = [cols objectAtIndex: 2];
+                NSString *ttl  = [NSString stringWithFormat: @"%@%@ (%@%%)", inUse ? @"✓ " : @"   ", ssid, sig];
+                [items addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                    ttl, @"title",
+                    [NSNumber numberWithBool: YES], @"enabled",
+                    [@"wifi:" stringByAppendingString: ssid], @"sysAction", nil]];
+            }
+        }
+        pclose(wfp);
+    }
+
+    /* Bluetooth durumu (yalnızca /sys/class/bluetooth altında gerçek adaptör varsa ve 1sn zaman aşımıyla) */
+    NSArray *btDevs = [[NSFileManager defaultManager] directoryContentsAtPath: @"/sys/class/bluetooth"];
+    if (btDevs && [btDevs count] > 0) {
+        FILE *bfp = popen("timeout 1 bluetoothctl --timeout 1 show </dev/null 2>/dev/null | grep -i 'Powered:'", "r");
+        if (bfp) {
+            char bline[128] = {0};
+            if (fgets(bline, sizeof(bline), bfp)) {
+                BOOL btOn = (strstr(bline, "yes") != NULL);
+                [items addObject: [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil]];
+                [items addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                    (btOn ? @"Bluetooth: On (Turn Off)" : @"Bluetooth: Off (Turn On)"), @"title",
+                    [NSNumber numberWithBool: YES], @"enabled",
+                    (btOn ? @"btOff" : @"btOn"), @"sysAction", nil]];
+            }
+            pclose(bfp);
+        }
+    }
+
+    [items addObject: [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil]];
+    [items addObject: [NSDictionary dictionaryWithObjectsAndKeys: @"Network Settings...", @"title", [NSNumber numberWithBool: YES], @"enabled", @"openSettingsNetwork", @"sysAction", nil]];
+    NSRect sr = os7LiveScreenFrame();
+    [self openDropdownWithItems: items
+                       basePath: nil
+                      atTopLeft: NSMakePoint(x, NSMaxY(sr) - BAR_HEIGHT)
+                          level: 0];
+    openTopIndex = -97;
+}
+
+/* OS7DropdownDelegate */
+- (void) dropdownDidHoverSubmenu: (NSArray *)subNodes
+                        basePath: (NSArray *)basePath
+                      atScreenPt: (NSPoint)pt
+                       fromLevel: (int)lvl
+{
+    if (subNodes && [subNodes count] > 0) {
+        [self openDropdownWithItems: subNodes
+                           basePath: basePath
+                          atTopLeft: pt
+                              level: lvl + 1];
+    } else {
+        [self closeDropdownsFromLevel: lvl + 1];
+    }
+}
+
+- (void) dropdownRequestCloseAll
+{
+    [self closeDropdownsFromLevel: 0];
+}
+
+- (void) dropdownRequestCloseSubmenuFromLevel: (int)lvl
+{
+    [self closeDropdownsFromLevel: lvl];
+    if ([openDropdowns count] > 0) {
+        NSWindow *parentWin = [openDropdowns lastObject];
+        [parentWin makeKeyAndOrderFront: nil];
+        [parentWin makeFirstResponder: [parentWin contentView]];
+    }
+}
+
+- (void) dropdownRequestSwitchTopMenu: (int)delta
+{
+    if (openTopIndex < 0) return;
+    NSInteger count = [barView topMenuCount];
+    if (count <= 1) return;
+    NSInteger nextIdx = (openTopIndex + delta + count) % count;
+    [self openTopMenuAtIndex: nextIdx atX: [barView originXForTopIndex: nextIdx]];
+    if ([openDropdowns count] > 0) {
+        NSWindow *dw = [openDropdowns lastObject];
+        NSView *cv = [dw contentView];
+        if ([cv respondsToSelector: @selector(selectFirstItem)]) {
+            [(OS7DropdownView *)cv selectFirstItem];
+        }
+    }
+}
+
+- (void) _execRemotePath: (NSArray *)indexPath
+{
+    if (activeClient != nil && indexPath != nil) {
+        @try {
+            if ([activeClient isProxy]) {
+                NSConnection *c = [(NSDistantObject *)activeClient connectionForProxy];
+                [c setRequestTimeout: 0.4];
+                [c setReplyTimeout: 0.4];
+            }
+            [activeClient executeMenuItemAtPath: indexPath];
+        } @catch (NSException *ex) {
+            os7Log(@"OS7MenuServer", @"Remote menu action failed: %@", ex);
+            DESTROY(activeClient);
+        }
+    }
+}
+
+- (void) dropdownDidSelectItem: (NSDictionary *)item
+{
+    [self closeDropdownsFromLevel: 0];
+
+    NSString *stItemId = [item objectForKey: @"statusItemId"];
+    NSString *stActId  = [item objectForKey: @"actionId"];
+    if (stItemId && stActId && statusItems) {
+        NSUInteger si;
+        for (si = 0; si < [statusItems count]; si++) {
+            NSDictionary *st = [statusItems objectAtIndex: si];
+            if ([[st objectForKey: @"itemId"] isEqualToString: stItemId]) {
+                id<OS7StatusItemClientProtocol> cli = [st objectForKey: @"client"];
+                if (cli) {
+                    @try {
+                        [cli statusItemSelectedAction: stItemId actionId: stActId];
+                    } @catch (NSException *ex) {
+                        [self unregisterStatusItem: stItemId];
+                    }
+                }
+                break;
+            }
+        }
+        return;
+    }
+
+    NSString *sysAct = [item objectForKey: @"sysAction"];
+    if ([sysAct isEqualToString: @"about"]) {
+        [self showAboutWindow];
+        return;
+    } else if ([sysAct isEqualToString: @"barSettings"]) {
+        [self _openSettingsPane: @"DesktopUI"];
+        return;
+    } else if ([sysAct isEqualToString: @"toggleSeconds"]) {
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        [ud setBool: ![ud boolForKey: @"ShowSeconds"] forKey: @"ShowSeconds"];
+        [ud synchronize];
+        [barView updateClock];
+        return;
+    } else if ([sysAct isEqualToString: @"toggleDND"]) {
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        [ud setBool: ![ud boolForKey: @"OS7DoNotDisturb"] forKey: @"OS7DoNotDisturb"];
+        [ud synchronize];
+        return;
+    } else if ([sysAct isEqualToString: @"clearNotifs"]) {
+        [notifHistory removeAllObjects];
+        return;
+    } else if ([sysAct isEqualToString: @"toggleDate"]) {
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        [ud setBool: ![ud boolForKey: @"ShowDate"] forKey: @"ShowDate"];
+        [ud synchronize];
+        [barView updateClock];
+        return;
+    } else if ([sysAct isEqualToString: @"toggle12Hour"]) {
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        [ud setBool: ![ud boolForKey: @"Use12Hour"] forKey: @"Use12Hour"];
+        [ud synchronize];
+        [barView updateClock];
+        return;
+    } else if ([sysAct isEqualToString: @"toggleMute"]) {
+        [barView setMuted: ![barView isMuted]];
+        system("amixer -q sset Master toggle >/dev/null 2>&1 || amixer -q sset PCM toggle >/dev/null 2>&1");
+        return;
+    } else if ([sysAct hasPrefix: @"setVol"]) {
+        int pct = [[sysAct substringFromIndex: 6] intValue];
+        NSString *cmd = [NSString stringWithFormat:
+            @"amixer -q sset Master %d%% unmute >/dev/null 2>&1 || amixer -q sset PCM %d%% unmute >/dev/null 2>&1", pct, pct];
+        system([cmd UTF8String]);
+        [barView setMuted: NO];
+        return;
+    } else if ([sysAct hasPrefix: @"wifi:"]) {
+        NSString *ssid = [sysAct substringFromIndex: 5];
+        NSString *cmd = [NSString stringWithFormat: @"nmcli dev wifi connect %@ >/dev/null 2>&1 &", os7ShellQuote(ssid)];
+        system([cmd UTF8String]);
+        [self showToastTitle: @"Wi-Fi" message: [NSString stringWithFormat: @"Connecting to %@...", ssid]];
+        return;
+    } else if ([sysAct hasPrefix: @"kb:"]) {
+        NSString *code = [sysAct substringFromIndex: 3];
+        NSString *cmd = [NSString stringWithFormat: @"setxkbmap %@ >/dev/null 2>&1", os7ShellQuote(code)];
+        system([cmd UTF8String]);
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        [ud setObject: code forKey: @"OS7KeyboardLayout"];
+        [ud synchronize];
+        [barView setNeedsDisplay: YES];
+        [self showToastTitle: @"Keyboard Layout"
+                     message: [NSString stringWithFormat: @"Switched to %@", [code uppercaseString]]];
+        return;
+    } else if ([sysAct isEqualToString: @"openSettingsKeyboard"]) {
+        [self _openSettingsPane: @"Keyboard"];
+        return;
+    } else if ([sysAct isEqualToString: @"openSettingsDateTime"]) {
+        [self _openSettingsPane: @"DateTime"];
+        return;
+    } else if ([sysAct isEqualToString: @"openSettingsNetwork"]) {
+        [self _openSettingsPane: @"Network"];
+        return;
+    } else if ([sysAct isEqualToString: @"screenshot"]) {
+        [self performSelector: @selector(takeScreenshotToDesktop) withObject: nil afterDelay: 0.15];
+        return;
+    } else if ([sysAct isEqualToString: @"screenshotRegion"]) {
+        [self performSelector: @selector(startRegionScreenshot) withObject: nil afterDelay: 0.15];
+        return;
+    } else if ([sysAct isEqualToString: @"screenshotDelay"]) {
+        [self performSelector: @selector(takeScreenshotToDesktop) withObject: nil afterDelay: 3.0];
+        return;
+    } else if ([sysAct isEqualToString: @"clipHistory"]) {
+        [self showClipboardHistory];
+        return;
+    } else if ([sysAct isEqualToString: @"powerSettings"]) {
+        [self _openSettingsPane: @"Power"];
+        return;
+    } else if ([sysAct isEqualToString: @"btOn"] || [sysAct isEqualToString: @"btOff"]) {
+        BOOL on = [sysAct isEqualToString: @"btOn"];
+        system(on ? "timeout 2 bluetoothctl power on </dev/null >/dev/null 2>&1 &" : "timeout 2 bluetoothctl power off </dev/null >/dev/null 2>&1 &");
+        [self showToastTitle: @"Bluetooth" message: (on ? @"Turned On" : @"Turned Off")];
+        return;
+    } else if ([sysAct isEqualToString: @"spotlight"]) {
+        [self performSelector: @selector(toggleSpotlight) withObject: nil afterDelay: 0.05];
+        return;
+    } else if ([sysAct isEqualToString: @"lockScreen"]) {
+        [self showLockScreen];
+        return;
+    } else if ([sysAct isEqualToString: @"logoutConfirm"]) {
+        [self performSelector: @selector(confirmPowerAction:) withObject: @"logout" afterDelay: 0.05];
+        return;
+    } else if ([sysAct isEqualToString: @"restartConfirm"]) {
+        [self performSelector: @selector(confirmPowerAction:) withObject: @"restart" afterDelay: 0.05];
+        return;
+    } else if ([sysAct isEqualToString: @"shutdownConfirm"]) {
+        [self performSelector: @selector(confirmPowerAction:) withObject: @"shutdown" afterDelay: 0.05];
+        return;
+    } else if ([sysAct isEqualToString: @"logout"]) {
+        [self showPowerDialog];
+        return;
+    }
+
+    NSString *launchApp = [item objectForKey: @"launchApp"];
+    if (launchApp) {
+        NSString *pName = [[launchApp lastPathComponent] stringByDeletingPathExtension];
+        BOOL singleInstance = ([pName isEqualToString: @"OS7Settings"] ||
+                               [pName isEqualToString: @"SystemPreferences"] ||
+                               [pName isEqualToString: @"OS7Finder"]);
+        if (singleInstance) {
+            NSString *chk = [NSString stringWithFormat: @"pgrep -u $(id -u) -x '%@' >/dev/null 2>&1", pName];
+            if (system([chk UTF8String]) == 0) {
+                [[NSDistributedNotificationCenter defaultCenter]
+                    postNotificationName: @"OS7ActivateApp"
+                                  object: pName];
+                return;
+            }
+        }
+        [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
+                                 arguments: [NSArray arrayWithObject: launchApp]];
+        return;
+    }
+
+    NSArray *indexPath = [item objectForKey: @"indexPath"];
+    if (indexPath) {
+        [self performSelector: @selector(_execRemotePath:)
+                   withObject: indexPath
+                   afterDelay: 0.01];
+    }
+}
+
+- (void) onTogglePrefCheckbox: (id)sender
+{
+    NSString *key = [sender alternateTitle];
+    if (!key) return;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setBool: ([sender state] == NSOnState) forKey: key];
+    [ud synchronize];
+    [barView updateClock];
+}
+
+- (void) onPickDesktopColor: (id)sender
+{
+    NSString *hex = [sender alternateTitle];
+    if (hex) {
+        [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xsetroot"
+                                 arguments: [NSArray arrayWithObjects: @"-solid", hex, nil]];
+    }
+}
+
+- (NSBitmapImageRep *) captureFullScreenRep
+{
+    Display *xdpy = XOpenDisplay(NULL);
+    if (!xdpy) return nil;
+    int scr = DefaultScreen(xdpy);
+    Window rootWin = RootWindow(xdpy, scr);
+    int w = DisplayWidth(xdpy, scr);
+    int h = DisplayHeight(xdpy, scr);
+
+    XImage *img = XGetImage(xdpy, rootWin, 0, 0, (unsigned int)w, (unsigned int)h, AllPlanes, ZPixmap);
+    if (!img) {
+        XCloseDisplay(xdpy);
+        return nil;
+    }
+
+    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc]
+        initWithBitmapDataPlanes: NULL
+                      pixelsWide: w
+                      pixelsHigh: h
+                   bitsPerSample: 8
+                 samplesPerPixel: 4
+                        hasAlpha: YES
+                        isPlanar: NO
+                  colorSpaceName: NSCalibratedRGBColorSpace
+                     bytesPerRow: w * 4
+                    bitsPerPixel: 32] autorelease];
+
+    unsigned char *dst = [rep bitmapData];
+    int x, y;
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            unsigned long px = XGetPixel(img, x, y);
+            unsigned char *d = dst + (y * w + x) * 4;
+            d[0] = (unsigned char)((px >> 16) & 0xFF);
+            d[1] = (unsigned char)((px >> 8) & 0xFF);
+            d[2] = (unsigned char)(px & 0xFF);
+            d[3] = 255;
+        }
+    }
+    XDestroyImage(img);
+    XCloseDisplay(xdpy);
+    return rep;
+}
+
+- (void) saveScreenshotRep: (NSBitmapImageRep *)rep
+{
+    if (!rep) return;
+    time_t now = time(NULL);
+    struct tm *tm_info = localtime(&now);
+    char fname[128];
+    strftime(fname, sizeof(fname), "Screenshot_%Y%m%d_%H%M%S.png", tm_info);
+
+    NSString *desk = [NSHomeDirectory() stringByAppendingPathComponent: @"Desktop"];
+    [[NSFileManager defaultManager] createDirectoryAtPath: desk
+                              withIntermediateDirectories: YES
+                                               attributes: nil
+                                                    error: NULL];
+    NSString *outPath = [desk stringByAppendingPathComponent: [NSString stringWithUTF8String: fname]];
+    NSData *png = [rep representationUsingType: NSPNGFileType properties: nil];
+    if (png && [png writeToFile: outPath atomically: YES]) {
+        [[NSDistributedNotificationCenter defaultCenter]
+            postNotificationName: @"OS7DesktopReload" object: nil];
+        [self showToastTitle: @"Screenshot Saved"
+                     message: [NSString stringWithUTF8String: fname]];
+        [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
+                                 arguments: [NSArray arrayWithObjects: @"OS7Screenshot", outPath, nil]];
+    }
+}
+
+- (void) finishRegionScreenshot: (NSDictionary *)info
+{
+    NSBitmapImageRep *srcRep = [info objectForKey: @"rep"];
+    NSRect r = [[info objectForKey: @"rect"] rectValue];
+    if (!srcRep) return;
+    int sw = (int)[srcRep pixelsWide];
+    int sh = (int)[srcRep pixelsHigh];
+    int rx = (int)r.origin.x, ry = (int)r.origin.y;
+    int rw = (int)r.size.width, rh = (int)r.size.height;
+    if (rx < 0) rx = 0;
+    if (ry < 0) ry = 0;
+    if (rx + rw > sw) rw = sw - rx;
+    if (ry + rh > sh) rh = sh - ry;
+    if (rw <= 0 || rh <= 0) return;
+
+    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc]
+        initWithBitmapDataPlanes: NULL
+                      pixelsWide: rw
+                      pixelsHigh: rh
+                   bitsPerSample: 8
+                 samplesPerPixel: 4
+                        hasAlpha: YES
+                        isPlanar: NO
+                  colorSpaceName: NSCalibratedRGBColorSpace
+                     bytesPerRow: rw * 4
+                    bitsPerPixel: 32] autorelease];
+    unsigned char *src = [srcRep bitmapData];
+    unsigned char *dst = [rep bitmapData];
+    int y;
+    for (y = 0; y < rh; y++) {
+        memcpy(dst + y * rw * 4, src + ((ry + y) * sw + rx) * 4, (size_t)(rw * 4));
+    }
+    [self saveScreenshotRep: rep];
+}
+
+- (void) startRegionScreenshot
+{
+    Display *xdpy = XOpenDisplay(NULL);
+    if (!xdpy) return;
+    int scr = DefaultScreen(xdpy);
+    Window root = RootWindow(xdpy, scr);
+
+    Cursor cross = XCreateFontCursor(xdpy, XC_crosshair);
+    if (XGrabPointer(xdpy, root, False,
+                     ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+                     GrabModeAsync, GrabModeAsync, root, cross, CurrentTime) != GrabSuccess) {
+        XFreeCursor(xdpy, cross);
+        XCloseDisplay(xdpy);
+        return;
+    }
+    XGrabKeyboard(xdpy, root, False, GrabModeAsync, GrabModeAsync, CurrentTime);
+
+    XGCValues gcv;
+    gcv.function = GXxor;
+    gcv.foreground = WhitePixel(xdpy, scr) ^ BlackPixel(xdpy, scr);
+    if (gcv.foreground == 0) gcv.foreground = 0xFFFFFF;
+    gcv.line_width = 2;
+    gcv.subwindow_mode = IncludeInferiors;
+    GC gc = XCreateGC(xdpy, root, GCFunction | GCForeground | GCLineWidth | GCSubwindowMode, &gcv);
+
+    BOOL dragging = NO, drawn = NO, cancelled = NO, done = NO;
+    int sx = 0, sy = 0, cx = 0, cy = 0;
+    int lx = 0, ly = 0, lw = 0, lh = 0;
+
+    while (!done && !cancelled) {
+        XEvent ev;
+        XNextEvent(xdpy, &ev);
+        if (ev.type == KeyPress) {
+            KeySym ks = XLookupKeysym(&ev.xkey, 0);
+            if (ks == XK_Escape) cancelled = YES;
+        } else if (ev.type == ButtonPress) {
+            if (ev.xbutton.button == Button3) {
+                cancelled = YES;
+            } else if (ev.xbutton.button == Button1) {
+                dragging = YES;
+                sx = cx = ev.xbutton.x_root;
+                sy = cy = ev.xbutton.y_root;
+            }
+        } else if (ev.type == MotionNotify && dragging) {
+            if (drawn && lw > 0 && lh > 0) {
+                XDrawRectangle(xdpy, root, gc, lx, ly, (unsigned int)lw, (unsigned int)lh);
+                drawn = NO;
+            }
+            cx = ev.xmotion.x_root;
+            cy = ev.xmotion.y_root;
+            lx = sx < cx ? sx : cx;
+            ly = sy < cy ? sy : cy;
+            lw = abs(cx - sx);
+            lh = abs(cy - sy);
+            if (lw > 0 && lh > 0) {
+                XDrawRectangle(xdpy, root, gc, lx, ly, (unsigned int)lw, (unsigned int)lh);
+                drawn = YES;
+            }
+            XFlush(xdpy);
+        } else if (ev.type == ButtonRelease && dragging && ev.xbutton.button == Button1) {
+            cx = ev.xbutton.x_root;
+            cy = ev.xbutton.y_root;
+            done = YES;
+        }
+    }
+
+    if (drawn && lw > 0 && lh > 0) {
+        XDrawRectangle(xdpy, root, gc, lx, ly, (unsigned int)lw, (unsigned int)lh);
+    }
+    XFreeGC(xdpy, gc);
+    XUngrabKeyboard(xdpy, CurrentTime);
+    XUngrabPointer(xdpy, CurrentTime);
+    XFreeCursor(xdpy, cross);
+    XSync(xdpy, False);
+
+    if (!cancelled) {
+        int rx = sx < cx ? sx : cx;
+        int ry = sy < cy ? sy : cy;
+        int rw = abs(cx - sx);
+        int rh = abs(cy - sy);
+        int sw = DisplayWidth(xdpy, scr);
+        int sh = DisplayHeight(xdpy, scr);
+        if (rx < 0) rx = 0;
+        if (ry < 0) ry = 0;
+        if (rx + rw > sw) rw = sw - rx;
+        if (ry + rh > sh) rh = sh - ry;
+        if (rw >= 8 && rh >= 8) {
+            XImage *img = XGetImage(xdpy, root, rx, ry, (unsigned int)rw, (unsigned int)rh, AllPlanes, ZPixmap);
+            if (img) {
+                NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc]
+                    initWithBitmapDataPlanes: NULL
+                                  pixelsWide: rw
+                                  pixelsHigh: rh
+                               bitsPerSample: 8
+                             samplesPerPixel: 4
+                                    hasAlpha: YES
+                                    isPlanar: NO
+                              colorSpaceName: NSCalibratedRGBColorSpace
+                                 bytesPerRow: rw * 4
+                                bitsPerPixel: 32] autorelease];
+                unsigned char *dst = [rep bitmapData];
+                int x, y;
+                for (y = 0; y < rh; y++) {
+                    for (x = 0; x < rw; x++) {
+                        unsigned long px = XGetPixel(img, x, y);
+                        unsigned char *d = dst + (y * rw + x) * 4;
+                        d[0] = (unsigned char)((px >> 16) & 0xFF);
+                        d[1] = (unsigned char)((px >> 8) & 0xFF);
+                        d[2] = (unsigned char)(px & 0xFF);
+                        d[3] = 255;
+                    }
+                }
+                XDestroyImage(img);
+                XCloseDisplay(xdpy);
+                [self saveScreenshotRep: rep];
+                return;
+            }
+        }
+    }
+    XCloseDisplay(xdpy);
+}
+
+- (void) takeScreenshotToDesktop
+{
+    [self saveScreenshotRep: [self captureFullScreenRep]];
+}
+
+- (void) onUnlockAttempt: (id)sender
+{
+    static int lockFailCount = 0;
+    static time_t lockBlockedUntil = 0;
+    time_t now = time(NULL);
+    if (now < lockBlockedUntil) {
+        long rem = (long)(lockBlockedUntil - now);
+        [lockErrLabel setStringValue: [NSString stringWithFormat: @"Too many attempts. Try again in %lds.", rem]];
+        [lockPassField setStringValue: @""];
+        return;
+    }
+
+    NSString *entered = [lockPassField stringValue] ? [lockPassField stringValue] : @"";
+    NSString *userName = NSUserName();
+    const char *cuser = [userName UTF8String];
+    const char *cpass = [entered UTF8String];
+    BOOL ok = NO;
+
+    if (geteuid() == 0) {
+        struct spwd *sp = getspnam(cuser);
+        if (sp && sp->sp_pwdp && sp->sp_pwdp[0] != '\0' &&
+            sp->sp_pwdp[0] != '*' && sp->sp_pwdp[0] != '!') {
+            char *enc = crypt(cpass, sp->sp_pwdp);
+            if (enc && strcmp(enc, sp->sp_pwdp) == 0) {
+                ok = YES;
+            }
+        }
+    } else {
+        const char *chkpwd = (access("/sbin/unix_chkpwd", X_OK) == 0)
+            ? "/sbin/unix_chkpwd" : "/usr/bin/unix_chkpwd";
+        int pfd[2];
+        if (pipe(pfd) == 0) {
+            pid_t pid = fork();
+            if (pid == 0) {
+                close(pfd[1]);
+                dup2(pfd[0], STDIN_FILENO);
+                close(pfd[0]);
+                execl(chkpwd, "unix_chkpwd", cuser, "nonull", (char *)NULL);
+                _exit(127);
+            } else if (pid > 0) {
+                close(pfd[0]);
+                size_t len = strlen(cpass);
+                if (len > 0) write(pfd[1], cpass, len);
+                write(pfd[1], "\0", 1);
+                close(pfd[1]);
+                int st = 0;
+                if (waitpid(pid, &st, 0) > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0) {
+                    ok = YES;
+                }
+            } else {
+                close(pfd[0]);
+                close(pfd[1]);
+            }
+        }
+    }
+
+    if (ok) {
+        lockFailCount = 0;
+        lockBlockedUntil = 0;
+        NSString *lpath = [os7RuntimeDir() stringByAppendingPathComponent: @"screen_locked"];
+        unlink([lpath UTF8String]);
+        [lockWin orderOut: nil];
+        RELEASE(lockWin);
+        lockWin = nil;
+        lockPassField = nil;
+        lockErrLabel = nil;
+    } else {
+        lockFailCount++;
+        if (lockFailCount >= 5) {
+            lockBlockedUntil = time(NULL) + 15;
+            lockFailCount = 0;
+            [lockErrLabel setStringValue: @"Too many failed attempts. Locked for 15s."];
+        } else {
+            [lockErrLabel setStringValue: @"Incorrect password. Try again."];
+        }
+        [lockPassField setStringValue: @""];
+    }
+}
+
+- (void) showLockScreen
+{
+    if (lockWin && [lockWin isVisible]) return;
+    [self closeDropdownsFromLevel: 0];
+    NSString *lpath = [os7RuntimeDir() stringByAppendingPathComponent: @"screen_locked"];
+    [[NSData data] writeToFile: lpath atomically: NO];
+
+    NSRect sr = os7LiveScreenFrame();
+    lockWin = [[NSWindow alloc]
+        initWithContentRect: sr
+                  styleMask: NSBorderlessWindowMask
+                    backing: NSBackingStoreBuffered
+                      defer: NO];
+    [lockWin setLevel: NSMainMenuWindowLevel + 10];
+    [lockWin setBackgroundColor: [NSColor colorWithCalibratedRed: 0.22 green: 0.30 blue: 0.38 alpha: 1.0]];
+
+    NSView *cv = [lockWin contentView];
+    CGFloat bw = 370.0, bh = 196.0;
+    NSBox *card = [[[NSBox alloc] initWithFrame: NSMakeRect((sr.size.width - bw) / 2.0,
+                                                             (sr.size.height - bh) / 2.0,
+                                                             bw, bh)] autorelease];
+    [card setTitle: OS7L(@"Punta — Screen Locked", @"Punta — Screen Locked")];
+    NSView *bv = [card contentView];
+
+    NSTextField *badge = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 128, bw - 48, 24)] autorelease];
+    [badge setStringValue: OS7L(@"Punta Security", @"Punta Security")];
+    [badge setFont: [NSFont boldSystemFontOfSize: 13.5]];
+    [badge setTextColor: [NSColor colorWithCalibratedRed: 0.16 green: 0.34 blue: 0.58 alpha: 1.0]];
+    [badge setBezeled: NO]; [badge setDrawsBackground: NO]; [badge setEditable: NO];
+
+    NSTextField *lbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 98, bw - 48, 20)] autorelease];
+    [lbl setStringValue: [NSString stringWithFormat: @"Account: %@  —  Enter password to unlock:", NSUserName()]];
+    [lbl setFont: [NSFont systemFontOfSize: 11.5]];
+    [lbl setBezeled: NO]; [lbl setDrawsBackground: NO]; [lbl setEditable: NO];
+
+    lockPassField = [[[NSSecureTextField alloc] initWithFrame: NSMakeRect(16, 62, bw - 48, 26)] autorelease];
+    [lockPassField setTarget: self];
+    [lockPassField setAction: @selector(onUnlockAttempt:)];
+
+    lockErrLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 36, bw - 140, 18)] autorelease];
+    [lockErrLabel setTextColor: [NSColor colorWithCalibratedRed: 0.80 green: 0.12 blue: 0.12 alpha: 1.0]];
+    [lockErrLabel setBezeled: NO]; [lockErrLabel setDrawsBackground: NO]; [lockErrLabel setEditable: NO];
+    [lockErrLabel setFont: [NSFont systemFontOfSize: 10.5]];
+
+    NSButton *unlockBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(bw - 122, 16, 90, 28)] autorelease];
+    [unlockBtn setTitle: @"Unlock"];
+    [unlockBtn setKeyEquivalent: @"\r"];
+    [unlockBtn setTarget: self]; [unlockBtn setAction: @selector(onUnlockAttempt:)];
+
+    [bv addSubview: badge];
+    [bv addSubview: lbl];
+    [bv addSubview: lockPassField];
+    [bv addSubview: lockErrLabel];
+    [bv addSubview: unlockBtn];
+    [cv addSubview: card];
+
+    [NSApp activateIgnoringOtherApps: YES];
+    [lockWin makeKeyAndOrderFront: nil];
+    [lockWin makeFirstResponder: lockPassField];
+}
+
+static NSArray *os7OpenUserAppList(void)
+{
+    NSMutableArray *res = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    Display *dpy = XOpenDisplay(NULL);
+    if (!dpy) return res;
+
+    Atom prop = XInternAtom(dpy, "_NET_CLIENT_LIST", False);
+    Atom actualType;
+    int actualFormat;
+    unsigned long nitems = 0, bytesAfter = 0;
+    unsigned char *data = NULL;
+    if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), prop, 0, 1024, False, XA_WINDOW,
+                           &actualType, &actualFormat, &nitems, &bytesAfter, &data) == Success && data) {
+        Window *wins = (Window *)data;
+        unsigned long i;
+        for (i = 0; i < nitems; i++) {
+            XClassHint ch;
+            if (XGetClassHint(dpy, wins[i], &ch)) {
+                NSString *rname = ch.res_name  ? [NSString stringWithUTF8String: ch.res_name]  : nil;
+                NSString *rcls  = ch.res_class ? [NSString stringWithUTF8String: ch.res_class] : nil;
+                NSString *cname = (rname && [rname length] > 0) ? rname : rcls;
+                if (ch.res_name) XFree(ch.res_name);
+                if (ch.res_class) XFree(ch.res_class);
+                if (cname && [cname length] > 0 &&
+                    ![cname isEqualToString: @"OS7MenuServer"] &&
+                    ![cname isEqualToString: @"OS7Dock"] &&
+                    ![cname isEqualToString: @"OS7Finder"] &&
+                    ![cname isEqualToString: @"OS7Settings"] &&
+                    ![cname isEqualToString: @"OS7Activity"] &&
+                    ![cname isEqualToString: @"OS7Software"] &&
+                    ![cname isEqualToString: @"OS7Calendar"] &&
+                    ![cname isEqualToString: @"os7wm"] &&
+                    ![cname isEqualToString: @"GNUstep"] &&
+                    ![seen containsObject: cname]) {
+                    [seen addObject: cname];
+                    [res addObject: cname];
+                }
+            }
+        }
+        XFree(data);
+    }
+    XCloseDisplay(dpy);
+
+    /* Fallback: yalnızca kaydedilmemiş çalışma barındırabilecek kullanıcı uygulamalarını kontrol et */
+    NSArray *knownApps = [NSArray arrayWithObjects:
+        @"OS7Notes", @"OS7Screenshot", @"OS7Web", @"OS7Terminal",
+        @"OS7Preview", @"OS7Archive", nil];
+    NSUInteger k;
+    uid_t uid = getuid();
+    for (k = 0; k < [knownApps count]; k++) {
+        NSString *aname = [knownApps objectAtIndex: k];
+        if ([seen containsObject: aname]) continue;
+        NSString *cmd = [NSString stringWithFormat: @"pgrep -u %u -x %@ >/dev/null 2>&1", (unsigned int)uid, aname];
+        if (system([cmd UTF8String]) == 0) {
+            [seen addObject: aname];
+            [res addObject: aname];
+        }
+    }
+    return res;
+}
+
+static void os7SendGracefulCloseToApps(void)
+{
+    [[NSDistributedNotificationCenter defaultCenter]
+        postNotificationName: @"OS7GracefulTerminate"
+                      object: nil];
+
+    Display *dpy = XOpenDisplay(NULL);
+    if (!dpy) return;
+    Atom prop = XInternAtom(dpy, "_NET_CLIENT_LIST", False);
+    Atom wmProt = XInternAtom(dpy, "WM_PROTOCOLS", False);
+    Atom wmDel = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
+    Atom actualType;
+    int actualFormat;
+    unsigned long nitems = 0, bytesAfter = 0;
+    unsigned char *data = NULL;
+    if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), prop, 0, 1024, False, XA_WINDOW,
+                           &actualType, &actualFormat, &nitems, &bytesAfter, &data) == Success && data) {
+        Window *wins = (Window *)data;
+        unsigned long i;
+        for (i = 0; i < nitems; i++) {
+            XClassHint ch;
+            BOOL isUserApp = NO;
+            if (XGetClassHint(dpy, wins[i], &ch)) {
+                NSString *rname = ch.res_name  ? [NSString stringWithUTF8String: ch.res_name]  : nil;
+                NSString *rcls  = ch.res_class ? [NSString stringWithUTF8String: ch.res_class] : nil;
+                NSString *cname = (rname && [rname length] > 0) ? rname : rcls;
+                if (ch.res_name) XFree(ch.res_name);
+                if (ch.res_class) XFree(ch.res_class);
+                if (cname && ![cname isEqualToString: @"OS7MenuServer"] &&
+                    ![cname isEqualToString: @"OS7Dock"] &&
+                    ![cname isEqualToString: @"OS7Finder"] &&
+                    ![cname isEqualToString: @"OS7Notes"] &&
+                    ![cname isEqualToString: @"OS7Screenshot"] &&
+                    ![cname isEqualToString: @"os7wm"] &&
+                    ![cname isEqualToString: @"GNUstep"]) {
+                    isUserApp = YES;
+                }
+            }
+            if (isUserApp) {
+                XEvent ev;
+                memset(&ev, 0, sizeof(ev));
+                ev.xclient.type = ClientMessage;
+                ev.xclient.window = wins[i];
+                ev.xclient.message_type = wmProt;
+                ev.xclient.format = 32;
+                ev.xclient.data.l[0] = (long)wmDel;
+                ev.xclient.data.l[1] = CurrentTime;
+                XSendEvent(dpy, wins[i], False, NoEventMask, &ev);
+            }
+        }
+        XFree(data);
+    }
+    XFlush(dpy);
+    XCloseDisplay(dpy);
+}
+
+- (void) onPowerLogOut: (id)sender
+{
+    system("pkill -u $(id -u) os7wm >/dev/null 2>&1");
+}
+
+- (void) onPowerRestart: (id)sender
+{
+    int rc = system("systemctl reboot --no-ask-password >/dev/null 2>&1 || sudo -n systemctl reboot >/dev/null 2>&1 || SUDO_ASKPASS=/usr/local/bin/os7-askpass sudo -A systemctl reboot >/dev/null 2>&1");
+    if (rc != 0) {
+        [self showToastTitle: @"Restart Failed"
+                     message: @"Authorization required."];
+    }
+}
+
+- (void) onPowerShutDown: (id)sender
+{
+    int rc = system("systemctl poweroff --no-ask-password >/dev/null 2>&1 || sudo -n systemctl poweroff >/dev/null 2>&1 || SUDO_ASKPASS=/usr/local/bin/os7-askpass sudo -A systemctl poweroff >/dev/null 2>&1");
+    if (rc != 0) {
+        [self showToastTitle: @"Shut Down Failed"
+                     message: @"Authorization required."];
+    }
+}
+
+- (void) onCopyClipItem: (id)sender
+{
+    NSInteger idx = [clipPopup indexOfSelectedItem];
+    if (idx >= 0 && idx < (NSInteger)[clipHistory count]) {
+        NSDictionary *entry = [clipHistory objectAtIndex: (NSUInteger)idx];
+        NSString *tp = [entry objectForKey: @"type"];
+        NSData *raw = [entry objectForKey: @"data"];
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        if (tp && raw) {
+            [pb declareTypes: [NSArray arrayWithObject: tp] owner: nil];
+            [pb setData: raw forType: tp];
+        }
+        [clipWin orderOut: nil];
+    }
+}
+
+- (void) _captureClipboardNow
+{
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    NSInteger cc = [pb changeCount];
+    NSArray *types = [pb types];
+    if (!types || [types count] == 0) return;
+
+    NSString *chosenType = nil;
+    NSData *chosenData = nil;
+    NSString *label = nil;
+
+    NSArray *textTypes = [NSArray arrayWithObjects:
+        NSStringPboardType, @"public.utf8-plain-text", @"UTF8_STRING", @"STRING", @"TEXT", nil];
+    NSUInteger ti;
+    for (ti = 0; ti < [textTypes count]; ti++) {
+        NSString *t = [textTypes objectAtIndex: ti];
+        if ([types containsObject: t]) {
+            NSString *s = [pb stringForType: t];
+            if (s && [s length] > 0) {
+                chosenType = t;
+                chosenData = [pb dataForType: t];
+                if (!chosenData) chosenData = [s dataUsingEncoding: NSUTF8StringEncoding];
+                label = s;
+                break;
+            }
+        }
+    }
+
+    if (!chosenData && [types containsObject: NSFilenamesPboardType]) {
+        NSArray *files = [pb propertyListForType: NSFilenamesPboardType];
+        NSData *d = [pb dataForType: NSFilenamesPboardType];
+        if (files && [files count] > 0 && d) {
+            chosenType = NSFilenamesPboardType;
+            chosenData = d;
+            label = [NSString stringWithFormat: @"[Files %lu] %@",
+                     (unsigned long)[files count], [files componentsJoinedByString: @", "]];
+        }
+    }
+
+    if (!chosenData) {
+        for (ti = 0; ti < [types count]; ti++) {
+            NSString *t = [types objectAtIndex: ti];
+            NSData *d = [pb dataForType: t];
+            if (d && [d length] > 0) {
+                chosenType = t;
+                chosenData = d;
+                if ([t rangeOfString: @"image" options: NSCaseInsensitiveSearch].location != NSNotFound ||
+                    [t isEqualToString: NSTIFFPboardType] || [t isEqualToString: @"public.tiff"] || [t isEqualToString: @"public.png"]) {
+                    label = [NSString stringWithFormat: @"[Image: %@, %lu B]", t, (unsigned long)[d length]];
+                } else {
+                    NSString *asStr = [[[NSString alloc] initWithData: d encoding: NSUTF8StringEncoding] autorelease];
+                    label = (asStr && [asStr length] > 0)
+                        ? asStr
+                        : [NSString stringWithFormat: @"[%@: %lu B]", t, (unsigned long)[d length]];
+                }
+                break;
+            }
+        }
+    }
+
+    if (!chosenType || !chosenData || !label) return;
+    if (!clipHistory) clipHistory = [[NSMutableArray alloc] init];
+
+    BOOL isDupTop = ([clipHistory count] > 0 &&
+                     [[[clipHistory objectAtIndex: 0] objectForKey: @"data"] isEqualToData: chosenData] &&
+                     [[[clipHistory objectAtIndex: 0] objectForKey: @"type"] isEqualToString: chosenType]);
+    if (cc != lastPbCount || !isDupTop) {
+        lastPbCount = cc;
+        NSUInteger k;
+        for (k = [clipHistory count]; k > 0; k--) {
+            NSDictionary *ex = [clipHistory objectAtIndex: k - 1];
+            if ([[ex objectForKey: @"data"] isEqualToData: chosenData] &&
+                [[ex objectForKey: @"type"] isEqualToString: chosenType]) {
+                [clipHistory removeObjectAtIndex: k - 1];
+            }
+        }
+        [clipHistory insertObject: [NSDictionary dictionaryWithObjectsAndKeys:
+            label, @"label", chosenType, @"type", chosenData, @"data", nil] atIndex: 0];
+        if ([clipHistory count] > 15) [clipHistory removeLastObject];
+    }
+}
+
+- (void) showClipboardHistory
+{
+    if (!clipHistory) clipHistory = [[NSMutableArray alloc] init];
+    [self _captureClipboardNow];
+    if (clipWin) {
+        [clipWin orderOut: nil];
+        RELEASE(clipWin);
+        clipWin = nil;
+        clipPopup = nil;
+    }
+    {
+        NSRect sr = os7LiveScreenFrame();
+        CGFloat w = 400.0, h = 130.0;
+        clipWin = [[NSWindow alloc]
+            initWithContentRect: NSMakeRect(NSMidX(sr) - w / 2.0, NSMidY(sr) - h / 2.0, w, h)
+                      styleMask: NSTitledWindowMask | NSClosableWindowMask
+                        backing: NSBackingStoreBuffered
+                          defer: NO];
+        [clipWin setTitle: @"Clipboard History"];
+        [clipWin setReleasedWhenClosed: NO];
+        NSView *cv = [clipWin contentView];
+
+        clipPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(16, 66, w - 32, 26) pullsDown: NO] autorelease];
+        [cv addSubview: clipPopup];
+
+        NSButton *cpBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 136, 16, 120, 26)] autorelease];
+        [cpBtn setTitle: @"Copy Selected"];
+        [cpBtn setTarget: self]; [cpBtn setAction: @selector(onCopyClipItem:)];
+        [cv addSubview: cpBtn];
+    }
+    [clipPopup removeAllItems];
+    if ([clipHistory count] == 0) {
+        [clipPopup addItemWithTitle: @"(Clipboard history is empty)"];
+    } else {
+        NSUInteger i;
+        for (i = 0; i < [clipHistory count]; i++) {
+            NSString *s = [[clipHistory objectAtIndex: i] objectForKey: @"label"];
+            if (!s) s = @"(Item)";
+            NSString *disp = [[s stringByReplacingOccurrencesOfString: @"\n" withString: @" "] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceCharacterSet]];
+            if ([disp length] > 56) disp = [[disp substringToIndex: 56] stringByAppendingString: @"..."];
+            [clipPopup addItemWithTitle: disp];
+        }
+    }
+    [NSApp activateIgnoringOtherApps: YES];
+    [clipWin makeKeyAndOrderFront: nil];
+    [clipWin orderFrontRegardless];
+}
+
+- (void) onConfirmPowerCancel: (id)sender
+{
+    if (confirmWin) [confirmWin orderOut: nil];
+}
+
+- (void) onDlgLogOut: (id)sender   { [self confirmPowerAction: @"logout"]; }
+- (void) onDlgRestart: (id)sender  { [self confirmPowerAction: @"restart"]; }
+- (void) onDlgShutDown: (id)sender { [self confirmPowerAction: @"shutdown"]; }
+
+- (void) _executePendingPowerAction: (NSString *)act
+{
+    if ([act isEqualToString: @"restart"]) {
+        [self onPowerRestart: nil];
+    } else if ([act isEqualToString: @"shutdown"]) {
+        [self onPowerShutDown: nil];
+    } else {
+        [self onPowerLogOut: nil];
+    }
+}
+
+- (void) _onPowerWaitTick: (NSTimer *)t
+{
+    NSArray *openApps = os7OpenUserAppList();
+    if ([openApps count] == 0) {
+        [powerWaitTimer invalidate];
+        powerWaitTimer = nil;
+        NSString *act = [[pendingPowerAction copy] autorelease];
+        [self _executePendingPowerAction: act];
+        return;
+    }
+    powerWaitTicks++;
+    if (powerWaitTicks >= 30) { /* 15 sn sonra hala açık uygulama varsa (Cancel edilmiş) iptal et */
+        [powerWaitTimer invalidate];
+        powerWaitTimer = nil;
+        [self showToastTitle: @"Action Cancelled"
+                     message: [NSString stringWithFormat: @"%@ prevented shutdown/restart (unsaved changes).",
+                               [openApps componentsJoinedByString: @", "]]];
+    }
+}
+
+- (void) onConfirmPowerProceed: (id)sender
+{
+    if (confirmWin) [confirmWin orderOut: nil];
+    NSString *act = [[pendingPowerAction copy] autorelease];
+    NSArray *openApps = os7OpenUserAppList();
+    if ([openApps count] > 0) {
+        os7SendGracefulCloseToApps();
+        powerWaitTicks = 0;
+        if (powerWaitTimer) [powerWaitTimer invalidate];
+        powerWaitTimer = [NSTimer scheduledTimerWithTimeInterval: 0.5
+                                                          target: self
+                                                        selector: @selector(_onPowerWaitTick:)
+                                                        userInfo: nil
+                                                         repeats: YES];
+        return;
+    }
+    [self _executePendingPowerAction: act];
+}
+
+- (void) onConfirmPowerForce: (id)sender
+{
+    if (confirmWin) [confirmWin orderOut: nil];
+    if (powerWaitTimer) {
+        [powerWaitTimer invalidate];
+        powerWaitTimer = nil;
+    }
+    NSArray *openApps = os7OpenUserAppList();
+    uid_t uid = getuid();
+    NSUInteger i;
+    for (i = 0; i < [openApps count]; i++) {
+        NSString *aname = [openApps objectAtIndex: i];
+        NSString *cmd = [NSString stringWithFormat: @"pkill -9 -u %u -x %@ >/dev/null 2>&1",
+            (unsigned int)uid, os7ShellQuote(aname)];
+        system([cmd UTF8String]);
+    }
+    NSString *act = [[pendingPowerAction copy] autorelease];
+    [self _executePendingPowerAction: act];
+}
+
+- (void) confirmPowerAction: (NSString *)kind
+{
+    if (confirmWin) {
+        [confirmWin orderOut: nil];
+        RELEASE(confirmWin);
+        confirmWin = nil;
+    }
+    ASSIGN(pendingPowerAction, kind);
+
+    NSString *title = OS7L(@"Punta Session", @"Punta Session");
+    NSString *msg   = OS7L(@"Are you sure you want to log out?", @"Are you sure you want to log out?");
+    NSString *okBtn = OS7L(@"Log Out", @"Log Out");
+
+    if ([kind isEqualToString: @"restart"]) {
+        title = OS7L(@"Restart Computer", @"Restart Computer");
+        msg   = OS7L(@"Are you sure you want to restart the computer?", @"Are you sure you want to restart the computer?");
+        okBtn = OS7L(@"Restart", @"Restart");
+    } else if ([kind isEqualToString: @"shutdown"]) {
+        title = OS7L(@"Shut Down Computer", @"Shut Down Computer");
+        msg   = OS7L(@"Are you sure you want to shut down the computer?", @"Are you sure you want to shut down the computer?");
+        okBtn = OS7L(@"Shut Down", @"Shut Down");
+    }
+
+    NSArray *openApps = os7OpenUserAppList();
+    if ([openApps count] > 0) {
+        msg = [NSString stringWithFormat:
+            @"%@\n\nOpen apps (%@) may have unsaved work. You will be prompted to save changes.",
+            msg, [openApps componentsJoinedByString: @", "]];
+    }
+
+    NSRect sr = os7LiveScreenFrame();
+    CGFloat w = ([openApps count] > 0) ? 436.0 : 400.0;
+    CGFloat h = ([openApps count] > 0) ? 156.0 : 116.0;
+    confirmWin = [[NSWindow alloc]
+        initWithContentRect: NSMakeRect(NSMidX(sr) - w / 2.0, NSMidY(sr) - h / 2.0, w, h)
+                  styleMask: NSTitledWindowMask | NSClosableWindowMask
+                    backing: NSBackingStoreBuffered
+                      defer: NO];
+    [confirmWin setTitle: title];
+    [confirmWin setReleasedWhenClosed: NO];
+    [confirmWin setLevel: NSFloatingWindowLevel];
+
+    NSView *cv = [confirmWin contentView];
+    NSTextField *lbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 52, w - 40, h - 66)] autorelease];
+    [lbl setStringValue: msg];
+    [lbl setFont: [NSFont boldSystemFontOfSize: 12.0]];
+    [lbl setBezeled: NO]; [lbl setDrawsBackground: NO]; [lbl setEditable: NO];
+    [lbl setBackgroundColor: [NSColor clearColor]];
+    [cv addSubview: lbl];
+
+    if ([openApps count] > 0) {
+        NSButton *bForce = [[[NSButton alloc] initWithFrame: NSMakeRect(20, 16, 128, 26)] autorelease];
+        [bForce setTitle: OS7L(@"Force Close", @"Force Close")];
+        [bForce setTarget: self]; [bForce setAction: @selector(onConfirmPowerForce:)];
+        [cv addSubview: bForce];
+    }
+
+    NSButton *bCancel = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 196, 16, 84, 26)] autorelease];
+    [bCancel setTitle: OS7L(@"Cancel", @"Cancel")];
+    [bCancel setKeyEquivalent: @"\033"];
+    [bCancel setTarget: self]; [bCancel setAction: @selector(onConfirmPowerCancel:)];
+    [cv addSubview: bCancel];
+
+    NSButton *bOk = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 104, 16, 88, 26)] autorelease];
+    [bOk setTitle: okBtn];
+    [bOk setKeyEquivalent: @"\r"];
+    [bOk setTarget: self]; [bOk setAction: @selector(onConfirmPowerProceed:)];
+    [cv addSubview: bOk];
+
+    [NSApp activateIgnoringOtherApps: YES];
+    [confirmWin makeKeyAndOrderFront: nil];
+}
+
+- (void) showPowerDialog
+{
+    NSRect sr = os7LiveScreenFrame();
+    CGFloat w = 380.0, h = 136.0;
+    NSWindow *pw = [[NSWindow alloc]
+        initWithContentRect: NSMakeRect(NSMidX(sr) - w / 2.0, NSMidY(sr) - h / 2.0, w, h)
+                  styleMask: NSTitledWindowMask | NSClosableWindowMask
+                    backing: NSBackingStoreBuffered
+                      defer: NO];
+    [pw setTitle: OS7L(@"Punta Session", @"Punta Session")];
+    [pw setReleasedWhenClosed: YES];
+    NSView *cv = [pw contentView];
+
+    NSTextField *lbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, h - 54, w - 40, 34)] autorelease];
+    [lbl setStringValue: OS7L(@"Are you sure you want to leave Punta?", @"Are you sure you want to leave Punta?")];
+    [lbl setFont: [NSFont boldSystemFontOfSize: 12.0]];
+    [lbl setBezeled: NO]; [lbl setDrawsBackground: NO]; [lbl setEditable: NO];
+    [lbl setBackgroundColor: [NSColor clearColor]];
+    [cv addSubview: lbl];
+
+    NSButton *bCancel = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 16, 78, 26)] autorelease];
+    [bCancel setTitle: @"Cancel"]; [bCancel setTarget: pw]; [bCancel setAction: @selector(performClose:)];
+
+    NSButton *bOut = [[[NSButton alloc] initWithFrame: NSMakeRect(104, 16, 78, 26)] autorelease];
+    [bOut setTitle: @"Log Out"]; [bOut setTarget: self]; [bOut setAction: @selector(onDlgLogOut:)];
+
+    NSButton *bReb = [[[NSButton alloc] initWithFrame: NSMakeRect(192, 16, 78, 26)] autorelease];
+    [bReb setTitle: @"Restart"]; [bReb setTarget: self]; [bReb setAction: @selector(onDlgRestart:)];
+
+    NSButton *bOff = [[[NSButton alloc] initWithFrame: NSMakeRect(280, 16, 84, 26)] autorelease];
+    [bOff setTitle: @"Shut Down"]; [bOff setTarget: self]; [bOff setAction: @selector(onDlgShutDown:)];
+
+    [cv addSubview: bCancel];
+    [cv addSubview: bOut];
+    [cv addSubview: bReb];
+    [cv addSubview: bOff];
+    [pw makeKeyAndOrderFront: nil];
+}
+
+static int gActiveToastCount = 0;
+
+- (void) _closeToastWin: (NSWindow *)tw
+{
+    if (gActiveToastCount > 0) gActiveToastCount--;
+    [tw close];
+}
+
+- (void) showToastTitle: (NSString *)title message: (NSString *)msg
+{
+    if (!notifHistory) notifHistory = [[NSMutableArray alloc] init];
+    NSDateFormatter *df = [[[NSDateFormatter alloc] init] autorelease];
+    [df setDateFormat: @"HH:mm"];
+    [notifHistory insertObject: [NSDictionary dictionaryWithObjectsAndKeys:
+        (title ? title : @"OS7 Gemini"), @"title",
+        (msg ? msg : @""), @"message",
+        [df stringFromDate: [NSDate date]], @"time", nil] atIndex: 0];
+    if ([notifHistory count] > 25) [notifHistory removeLastObject];
+
+    if ([[NSUserDefaults standardUserDefaults] boolForKey: @"OS7DoNotDisturb"]) {
+        return;
+    }
+
+    NSRect sr = os7LiveScreenFrame();
+    CGFloat w = 290.0, h = 60.0;
+    CGFloat y = NSMaxY(sr) - BAR_HEIGHT - h - 10.0 - (CGFloat)gActiveToastCount * (h + 8.0);
+    if (y < NSMinY(sr) + 60.0) { gActiveToastCount = 0; y = NSMaxY(sr) - BAR_HEIGHT - h - 10.0; }
+    gActiveToastCount++;
+
+    NSWindow *tw = [[NSWindow alloc]
+        initWithContentRect: NSMakeRect(NSMaxX(sr) - w - 12.0, y, w, h)
+                  styleMask: NSBorderlessWindowMask
+                    backing: NSBackingStoreBuffered
+                      defer: NO];
+    [tw setLevel: NSMainMenuWindowLevel + 5];
+    [tw setReleasedWhenClosed: YES];
+    OS7ToastView *cv = [[[OS7ToastView alloc] initWithFrame: NSMakeRect(0, 0, w, h)] autorelease];
+    [tw setContentView: cv];
+
+    NSTextField *tl = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, h - 24, w - 24, 18)] autorelease];
+    [tl setStringValue: (title ? title : @"OS7 Gemini")];
+    [tl setFont: [NSFont boldSystemFontOfSize: 11.5]];
+    [tl setBezeled: NO]; [tl setDrawsBackground: NO]; [tl setEditable: NO];
+
+    NSTextField *ml = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, 8, w - 24, 24)] autorelease];
+    [ml setStringValue: (msg ? msg : @"")];
+    [ml setFont: [NSFont systemFontOfSize: 10.5]];
+    [ml setBezeled: NO]; [ml setDrawsBackground: NO]; [ml setEditable: NO];
+
+    [cv addSubview: tl];
+    [cv addSubview: ml];
+    [tw orderFrontRegardless];
+    [self performSelector: @selector(_closeToastWin:) withObject: tw afterDelay: 3.5];
+}
+
+- (void) _onShowNotification: (NSNotification *)notif
+{
+    NSDictionary *ui = [notif userInfo];
+    if (ui && [ui objectForKey: @"title"]) {
+        [self showToastTitle: [ui objectForKey: @"title"]
+                     message: ([ui objectForKey: @"message"] ? [ui objectForKey: @"message"] : @"")];
+        return;
+    }
+    NSString *raw = [notif object];
+    if (!raw || ![raw isKindOfClass: [NSString class]]) return;
+    NSArray *parts = [raw componentsSeparatedByString: @"|"];
+    NSString *t = ([parts count] > 0) ? [parts objectAtIndex: 0] : @"OS7 Gemini";
+    NSString *m = ([parts count] > 1) ? [parts objectAtIndex: 1] : @"";
+    [self showToastTitle: t message: m];
+}
+
+- (NSArray *) _findKeyPath: (NSString *)key inItems: (NSArray *)items prefix: (NSArray *)prefix
+{
+    if (!items) return nil;
+    NSUInteger i;
+    for (i = 0; i < [items count]; i++) {
+        NSDictionary *node = [items objectAtIndex: i];
+        NSArray *path = [prefix arrayByAddingObject: [NSNumber numberWithUnsignedInteger: i]];
+        NSString *k = [node objectForKey: @"key"];
+        if (k && [[k lowercaseString] isEqualToString: [key lowercaseString]]) {
+            return path;
+        }
+        NSArray *sub = [node objectForKey: @"submenu"];
+        if (sub) {
+            NSArray *found = [self _findKeyPath: key inItems: sub prefix: path];
+            if (found) return found;
+        }
+    }
+    return nil;
+}
+
+- (void) triggerShortcutKey: (NSString *)key
+{
+    if (!currentMenuTree || !activeClient || !key) return;
+    NSArray *path = [self _findKeyPath: key inItems: currentMenuTree prefix: [NSArray array]];
+    if (path) {
+        [self _execRemotePath: path];
+    }
+}
+
+- (void) showBarSettingsWindow
+{
+    NSRect sr = os7LiveScreenFrame();
+    CGFloat w = 360.0, h = 235.0;
+    NSWindow *sw = [[NSWindow alloc]
+        initWithContentRect: NSMakeRect(NSMidX(sr) - w / 2.0, NSMidY(sr) - h / 2.0, w, h)
+                  styleMask: NSTitledWindowMask | NSClosableWindowMask
+                    backing: NSBackingStoreBuffered
+                      defer: NO];
+    [sw setTitle: @"Bar & Desktop Settings"];
+    [sw setReleasedWhenClosed: YES];
+
+    NSView *cv = [sw contentView];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+
+    NSTextField *hdr1 = [[[NSTextField alloc] initWithFrame: NSMakeRect(18.0, h - 34.0, w - 36.0, 20.0)] autorelease];
+    [hdr1 setStringValue: @"Top Bar Clock"];
+    [hdr1 setFont: [NSFont boldSystemFontOfSize: 12.5]];
+    [hdr1 setBezeled: NO]; [hdr1 setDrawsBackground: NO]; [hdr1 setEditable: NO];
+    [cv addSubview: hdr1];
+
+    NSButton *cbSec = [[[NSButton alloc] initWithFrame: NSMakeRect(22.0, h - 62.0, 260.0, 22.0)] autorelease];
+    [cbSec setButtonType: NSSwitchButton];
+    [cbSec setTitle: @"Show Seconds (HH:MM:SS)"];
+    [cbSec setAlternateTitle: @"ShowSeconds"];
+    [cbSec setState: [ud boolForKey: @"ShowSeconds"] ? NSOnState : NSOffState];
+    [cbSec setTarget: self]; [cbSec setAction: @selector(onTogglePrefCheckbox:)];
+    [cv addSubview: cbSec];
+
+    NSButton *cbDate = [[[NSButton alloc] initWithFrame: NSMakeRect(22.0, h - 88.0, 260.0, 22.0)] autorelease];
+    [cbDate setButtonType: NSSwitchButton];
+    [cbDate setTitle: @"Show Date (24 Nov)"];
+    [cbDate setAlternateTitle: @"ShowDate"];
+    [cbDate setState: [ud boolForKey: @"ShowDate"] ? NSOnState : NSOffState];
+    [cbDate setTarget: self]; [cbDate setAction: @selector(onTogglePrefCheckbox:)];
+    [cv addSubview: cbDate];
+
+    NSButton *cb12h = [[[NSButton alloc] initWithFrame: NSMakeRect(22.0, h - 114.0, 260.0, 22.0)] autorelease];
+    [cb12h setButtonType: NSSwitchButton];
+    [cb12h setTitle: @"Use 12-Hour Clock (AM/PM)"];
+    [cb12h setAlternateTitle: @"Use12Hour"];
+    [cb12h setState: [ud boolForKey: @"Use12Hour"] ? NSOnState : NSOffState];
+    [cb12h setTarget: self]; [cb12h setAction: @selector(onTogglePrefCheckbox:)];
+    [cv addSubview: cb12h];
+
+    NSTextField *hdr2 = [[[NSTextField alloc] initWithFrame: NSMakeRect(18.0, h - 148.0, w - 36.0, 20.0)] autorelease];
+    [hdr2 setStringValue: @"Desktop Backdrop Color"];
+    [hdr2 setFont: [NSFont boldSystemFontOfSize: 12.5]];
+    [hdr2 setBezeled: NO]; [hdr2 setDrawsBackground: NO]; [hdr2 setEditable: NO];
+    [cv addSubview: hdr2];
+
+    NSArray *pal = [NSArray arrayWithObjects:
+        [NSArray arrayWithObjects: @"Classic Blue", @"#4a6984", nil],
+        [NSArray arrayWithObjects: @"Platinum",     @"#787b82", nil],
+        [NSArray arrayWithObjects: @"Midnight",     @"#2d3e50", nil],
+        [NSArray arrayWithObjects: @"Sage",         @"#4e6e62", nil],
+        nil];
+    NSUInteger i;
+    for (i = 0; i < [pal count]; i++) {
+        NSArray *p = [pal objectAtIndex: i];
+        NSButton *cb = [[[NSButton alloc] initWithFrame: NSMakeRect(18.0 + i * 82.0, h - 180.0, 78.0, 26.0)] autorelease];
+        [cb setTitle: [p objectAtIndex: 0]];
+        [cb setAlternateTitle: [p objectAtIndex: 1]];
+        [cb setTarget: self]; [cb setAction: @selector(onPickDesktopColor:)];
+        [cv addSubview: cb];
+    }
+
+    NSButton *closeBtn = [[[NSButton alloc] initWithFrame: NSMakeRect((w - 84.0) / 2.0, 14.0, 84.0, 26.0)] autorelease];
+    [closeBtn setTitle: @"Close"];
+    [closeBtn setTarget: sw];
+    [closeBtn setAction: @selector(performClose:)];
+    [cv addSubview: closeBtn];
+
+    [sw makeKeyAndOrderFront: nil];
+}
+
+- (void) showAboutWindow
+{
+    NSRect sr = os7LiveScreenFrame();
+    CGFloat w = 380.0, h = 220.0;
+    NSWindow *aboutWin = [[NSWindow alloc]
+        initWithContentRect: NSMakeRect(NSMidX(sr) - w / 2.0, NSMidY(sr) - h / 2.0, w, h)
+                  styleMask: NSTitledWindowMask | NSClosableWindowMask
+                    backing: NSBackingStoreBuffered
+                      defer: NO];
+    [aboutWin setTitle: OS7L(@"About Punta", @"About Punta")];
+    [aboutWin setReleasedWhenClosed: YES];
+
+    NSView *cv = [aboutWin contentView];
+    NSImage *emblem = os7LoadIconForSize(@"punta_emblem", 96.0);
+    if (emblem) {
+        NSImageView *iv = [[[NSImageView alloc] initWithFrame: NSMakeRect((w - 64.0) / 2.0, h - 76.0, 64.0, 64.0)] autorelease];
+        [iv setImage: emblem];
+        [iv setImageScaling: NSImageScaleProportionallyUpOrDown];
+        [cv addSubview: iv];
+    }
+
+    NSTextField *titleLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(20.0, h - 112.0, w - 40.0, 28.0)] autorelease];
+    [titleLbl setStringValue: @"Punta Operating System"];
+    [titleLbl setFont: [NSFont boldSystemFontOfSize: 17.0]];
+    [titleLbl setAlignment: NSCenterTextAlignment];
+    [titleLbl setBezeled: NO]; [titleLbl setDrawsBackground: NO];
+    [titleLbl setEditable: NO]; [titleLbl setSelectable: NO];
+
+    NSTextField *infoLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(20.0, 48.0, w - 40.0, 52.0)] autorelease];
+    [infoLbl setStringValue: @"Debian 13 (Trixie) · GNUstep · Punta Desktop\nLighthouse File Manager · Global Menu Bar · WPE WebKit"];
+    [infoLbl setFont: [NSFont systemFontOfSize: 11.5]];
+    [infoLbl setAlignment: NSCenterTextAlignment];
+    [infoLbl setBezeled: NO]; [infoLbl setDrawsBackground: NO];
+    [infoLbl setEditable: NO]; [infoLbl setSelectable: NO];
+
+    NSButton *okBtn = [[[NSButton alloc] initWithFrame: NSMakeRect((w - 84.0) / 2.0, 12.0, 84.0, 26.0)] autorelease];
+    [okBtn setTitle: OS7L(@"OK", @"OK")];
+    [okBtn setTarget: aboutWin];
+    [okBtn setAction: @selector(performClose:)];
+
+    [cv addSubview: titleLbl];
+    [cv addSubview: infoLbl];
+    [cv addSubview: okBtn];
+    [aboutWin makeKeyAndOrderFront: nil];
+}
+
+/* Distributed Objects IPC */
+- (void) _applyPendingMenu
+{
+    if (!pendingMenuTree) return;
+    if (activeAppName && pendingAppName &&
+        [activeAppName isEqualToString: pendingAppName] &&
+        currentMenuTree && [currentMenuTree isEqual: pendingMenuTree]) {
+        return;
+    }
+    [self closeDropdownsFromLevel: 0];
+
+    [NSObject cancelPreviousPerformRequestsWithTarget: self
+                                             selector: @selector(_applyFallbackFocusedApp:)
+                                               object: nil];
+    ASSIGN(activeAppName, pendingAppName);
+    NSMutableArray *cleanTree = [NSMutableArray arrayWithArray: pendingMenuTree];
+    if ([cleanTree count] >= 2) {
+        NSString *t0 = [[cleanTree objectAtIndex: 0] objectForKey: @"title"];
+        NSString *t1 = [[cleanTree objectAtIndex: 1] objectForKey: @"title"];
+        if (t0 && t1 && [os7DisplayAppName(t0) isEqualToString: os7DisplayAppName(t1)]) {
+            NSArray *s0 = [[cleanTree objectAtIndex: 0] objectForKey: @"submenu"];
+            if (!s0 || [s0 count] == 0) {
+                [cleanTree removeObjectAtIndex: 0];
+            } else {
+                [cleanTree removeObjectAtIndex: 1];
+            }
+        }
+    }
+    ASSIGN(currentMenuTree, cleanTree);
+
+    NSMutableArray *titles = [NSMutableArray array];
+    NSUInteger i, count = [currentMenuTree count];
+    for (i = 0; i < count; i++) {
+        NSDictionary *top = [currentMenuTree objectAtIndex: i];
+        NSString *t = [top objectForKey: @"title"];
+        if (!t || [t length] == 0) t = (i == 0 && activeAppName) ? activeAppName : @"Menu";
+        [titles addObject: t];
+    }
+    [barView setTopTitles: titles];
+}
+
+- (oneway void) setActiveAppName: (bycopy NSString *)appName
+                        menuTree: (bycopy NSArray *)menuTree
+                          client: (id<OS7MenuClientProtocol>)client
+{
+    ASSIGN(activeClient, client);
+    ASSIGN(pendingAppName, appName);
+    ASSIGN(pendingMenuTree, menuTree);
+
+    [NSObject cancelPreviousPerformRequestsWithTarget: self
+                                             selector: @selector(_applyPendingMenu)
+                                               object: nil];
+    [self performSelector: @selector(_applyPendingMenu)
+               withObject: nil
+               afterDelay: 0.03];
+}
+
+- (oneway void) closeMenus
+{
+    [self closeDropdownsFromLevel: 0];
+}
+
+- (void) applicationDidResignActive: (NSNotification *)notif
+{
+    [self closeDropdownsFromLevel: 0];
+}
+
+- (void) applicationDidFinishLaunching: (NSNotification *)notif
+{
+    NSRect sr = os7LiveScreenFrame();
+    barWin = [[OS7MenuBarWindow alloc]
+        initWithContentRect: NSMakeRect(0.0, NSMaxY(sr) - BAR_HEIGHT, sr.size.width, BAR_HEIGHT)
+                  styleMask: NSBorderlessWindowMask
+                    backing: NSBackingStoreBuffered
+                      defer: NO];
+    [barWin setLevel: NSMainMenuWindowLevel + 2];
+    [barWin setAcceptsMouseMovedEvents: YES];
+
+    barView = [[OS7MenuBarView alloc] initWithFrame: NSMakeRect(0.0, 0.0, sr.size.width, BAR_HEIGHT)];
+    [barView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+    [barView setDelegate: self];
+    [barView setTopTitles: [NSArray array]];
+    [barWin setContentView: barView];
+    [barWin orderFrontRegardless];
+
+    NSMessagePortNameServer *ns = [NSMessagePortNameServer sharedInstance];
+    [ns removePortForName: OS7_MENU_SERVER_NAME];
+
+    NSPort *port = [NSMessagePort port];
+    serverConn = [[NSConnection alloc] initWithReceivePort: port sendPort: nil];
+    [serverConn setRootObject: self];
+    if (![serverConn registerName: OS7_MENU_SERVER_NAME withNameServer: ns]) {
+        RELEASE(serverConn);
+    RELEASE(sockConn);
+        serverConn = [[NSConnection defaultConnection] retain];
+        [serverConn setRootObject: self];
+        [serverConn registerName: OS7_MENU_SERVER_NAME];
+    }
+
+    NSSocketPort *sp = (NSSocketPort *)[NSSocketPort portWithNumber: 17070
+                                                             onHost: [NSHost hostWithAddress: @"127.0.0.1"]
+                                                       forceAddress: @"127.0.0.1"
+                                                           listener: YES];
+    if (sp) {
+        sockConn = [[NSConnection alloc] initWithReceivePort: sp sendPort: nil];
+        [sockConn setRootObject: self];
+    }
+
+    [[NSDistributedNotificationCenter defaultCenter]
+        postNotificationName: @"OS7MenuServerReady"
+                      object: nil];
+
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver: self
+           selector: @selector(_onBarSettingsChanged:)
+               name: @"OS7BarSettingsChanged"
+             object: nil];
+
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver: self
+           selector: @selector(_onScreenResized:)
+               name: @"OS7ScreenResized"
+             object: nil];
+
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver: self
+           selector: @selector(_onAppTerminated:)
+               name: @"OS7AppTerminated"
+             object: nil];
+
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver: self
+           selector: @selector(_onCloseAllMenus:)
+               name: @"OS7CloseAllMenus"
+             object: nil];
+
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver: self
+           selector: @selector(_onShowNotification:)
+               name: @"OS7ShowNotification"
+             object: nil];
+
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver: self
+           selector: @selector(_onRequestCapture:)
+               name: @"OS7RequestCapture"
+             object: nil];
+
+    clockTimer = [NSTimer scheduledTimerWithTimeInterval: 0.25
+                                                  target: self
+                                                selector: @selector(tick:)
+                                                userInfo: nil
+                                                 repeats: YES];
+}
+
+- (void) _onRequestCapture: (NSNotification *)note
+{
+    NSString *mode = [note object];
+    if ([mode isEqualToString: @"region"]) {
+        [self performSelector: @selector(startRegionScreenshot) withObject: nil afterDelay: 0.25];
+    } else if ([mode isEqualToString: @"delay"]) {
+        [self performSelector: @selector(takeScreenshotToDesktop) withObject: nil afterDelay: 3.0];
+    } else {
+        [self performSelector: @selector(takeScreenshotToDesktop) withObject: nil afterDelay: 0.25];
+    }
+}
+
+- (void) _onBarSettingsChanged: (NSNotification *)notif
+{
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    [barView updateClock];
+}
+
+- (void) _onScreenResized: (NSNotification *)notif
+{
+    NSString *mode = [notif object];
+    int nw = 0, nh = 0;
+    if (mode && sscanf([mode UTF8String], "%dx%d", &nw, &nh) == 2 && nw > 300 && nh > 200) {
+        [self closeDropdownsFromLevel: 0];
+        NSRect sr = os7LiveScreenFrame();
+        [barWin setFrame: NSMakeRect(0.0, NSMaxY(sr) - BAR_HEIGHT, (CGFloat)nw, BAR_HEIGHT) display: YES];
+        [barView setFrame: NSMakeRect(0.0, 0.0, (CGFloat)nw, BAR_HEIGHT)];
+        [barView setNeedsDisplay: YES];
+        [barWin orderFrontRegardless];
+    }
+}
+
+- (void) _clearActiveMenu
+{
+    [self closeDropdownsFromLevel: 0];
+    DESTROY(activeClient);
+    DESTROY(activeAppName);
+    DESTROY(currentMenuTree);
+    DESTROY(pendingAppName);
+    DESTROY(pendingMenuTree);
+    [barView setTopTitles: [NSArray array]];
+    [[NSDistributedNotificationCenter defaultCenter]
+        postNotificationName: @"OS7RequestFinderMenu"
+                      object: nil];
+}
+
+- (void) _onCloseAllMenus: (NSNotification *)notif
+{
+    if ([[notif object] isEqualToString: @"OS7MenuServer"]) return;
+    [self closeDropdownsFromLevel: 0];
+}
+
+- (void) _onAppTerminated: (NSNotification *)notif
+{
+    NSString *ended = [notif object];
+    if (activeAppName && ended && [activeAppName isEqualToString: ended]) {
+        [self _clearActiveMenu];
+    }
+}
+
+- (void) _applyFallbackFocusedApp: (NSString *)appName
+{
+    if (!appName || [appName length] == 0) return;
+    if (activeAppName && [activeAppName isEqualToString: appName]) return;
+    ASSIGN(activeAppName, appName);
+    ASSIGN(currentMenuTree, [NSArray array]);
+    DESTROY(activeClient);
+    [barView setTopTitles: [NSArray arrayWithObject: appName]];
+}
+
+static int os7MenuIgnoreX11Err(Display *d, XErrorEvent *e)
+{
+    (void)d; (void)e;
+    return 0;
+}
+
+- (void) _syncActiveWindowFocus
+{
+    static Display *focusDpy = NULL;
+    static Atom netActive = None;
+    static Atom netPid = None;
+    static Window lastWin = None;
+    static NSString *lastRequestedApp = nil;
+
+    if (!focusDpy) {
+        focusDpy = XOpenDisplay(NULL);
+        if (!focusDpy) return;
+        XSetErrorHandler(os7MenuIgnoreX11Err);
+        netActive = XInternAtom(focusDpy, "_NET_ACTIVE_WINDOW", False);
+        netPid    = XInternAtom(focusDpy, "_NET_WM_PID", False);
+    }
+
+    Atom actType = None;
+    int actFmt = 0;
+    unsigned long nitems = 0, bytesAfter = 0;
+    unsigned char *prop = NULL;
+    Window activeWin = None;
+    if (XGetWindowProperty(focusDpy, DefaultRootWindow(focusDpy), netActive,
+                           0, 1, False, XA_WINDOW, &actType, &actFmt,
+                           &nitems, &bytesAfter, &prop) == Success && prop) {
+        if (nitems > 0) activeWin = *(Window *)prop;
+        XFree(prop);
+    }
+
+    if (activeWin == None || activeWin == lastWin) return;
+
+    pid_t pid = 0;
+    prop = NULL;
+    if (XGetWindowProperty(focusDpy, activeWin, netPid,
+                           0, 1, False, XA_CARDINAL, &actType, &actFmt,
+                           &nitems, &bytesAfter, &prop) == Success && prop) {
+        if (nitems > 0) pid = (pid_t)(*(unsigned long *)prop);
+        XFree(prop);
+    }
+
+    NSString *procName = nil;
+    if (pid > 0) {
+        NSString *commPath = [NSString stringWithFormat: @"/proc/%d/comm", (int)pid];
+        NSString *comm = [NSString stringWithContentsOfFile: commPath encoding: NSUTF8StringEncoding error: NULL];
+        if (comm) {
+            procName = [comm stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        }
+    }
+    if (!procName || [procName length] == 0) {
+        XClassHint ch;
+        memset(&ch, 0, sizeof(ch));
+        if (XGetClassHint(focusDpy, activeWin, &ch)) {
+            if (ch.res_class && ch.res_class[0] && strcmp(ch.res_class, "GNUstep") != 0) {
+                procName = [NSString stringWithUTF8String: ch.res_class];
+            } else if (ch.res_name && ch.res_name[0]) {
+                procName = [NSString stringWithUTF8String: ch.res_name];
+            }
+            if (ch.res_name) XFree(ch.res_name);
+            if (ch.res_class) XFree(ch.res_class);
+        }
+    }
+
+    lastWin = activeWin;
+    if (!procName || [procName length] == 0) return;
+    if ([procName isEqualToString: @"OS7MenuServer"] ||
+        [procName isEqualToString: @"OS7Dock"] ||
+        [procName isEqualToString: @"os7wm"] ||
+        [procName isEqualToString: @"picom"]) {
+        return;
+    }
+
+    if (!activeAppName || ![activeAppName isEqualToString: procName]) {
+        ASSIGN(lastRequestedApp, procName);
+        NSDistributedNotificationCenter *dnc = [NSDistributedNotificationCenter defaultCenter];
+        [dnc postNotificationName: @"OS7RequestMenuExport" object: procName];
+        if (pid > 0) {
+            [dnc postNotificationName: @"OS7RequestMenuExport"
+                               object: [NSString stringWithFormat: @"%d", (int)pid]];
+        }
+        [NSObject cancelPreviousPerformRequestsWithTarget: self
+                                                 selector: @selector(_applyFallbackFocusedApp:)
+                                                   object: nil];
+        [self performSelector: @selector(_applyFallbackFocusedApp:)
+                   withObject: lastRequestedApp
+                   afterDelay: 0.25];
+    }
+}
+
+- (void) tick: (NSTimer *)t
+{
+    [self _syncActiveWindowFocus];
+    [barView updateClock];
+    static int pbTick = 0;
+    if (++pbTick >= 4) {
+        pbTick = 0;
+        /* Pano geçmişi kontrolü */
+        [self _captureClipboardNow];
+
+        /* Boşta kalınca otomatik ekran kilidi (X11 pointer + keymap) */
+        static Display *idleDpy = NULL;
+        static int prevX = -1, prevY = -1;
+        static unsigned int prevMask = 0;
+        static char prevKeys[32] = {0};
+        static int idleSecs = 0;
+        if (!idleDpy) idleDpy = XOpenDisplay(NULL);
+        if (idleDpy && !(lockWin && [lockWin isVisible])) {
+            Window rr, cr;
+            int rx = 0, ry = 0, wx = 0, wy = 0;
+            unsigned int mask = 0;
+            char keys[32] = {0};
+            XQueryPointer(idleDpy, DefaultRootWindow(idleDpy), &rr, &cr, &rx, &ry, &wx, &wy, &mask);
+            XQueryKeymap(idleDpy, keys);
+            if (rx == prevX && ry == prevY && mask == prevMask && memcmp(keys, prevKeys, 32) == 0) {
+                idleSecs++;
+            } else {
+                prevX = rx; prevY = ry; prevMask = mask;
+                memcpy(prevKeys, keys, 32);
+                idleSecs = 0;
+            }
+            [[NSUserDefaults standardUserDefaults] synchronize];
+            NSInteger lockMins = [[NSUserDefaults standardUserDefaults] integerForKey: @"OS7IdleLockMins"];
+            if (lockMins > 0 && idleSecs >= (int)(lockMins * 60)) {
+                idleSecs = 0;
+                [self showLockScreen];
+            }
+        } else {
+            idleSecs = 0;
+        }
+    }
+    NSString *spath = [os7RuntimeDir() stringByAppendingPathComponent: @"shortcut"];
+    FILE *sfp = fopen([spath UTF8String], "r");
+    if (sfp) {
+        char kbuf[8] = {0};
+        if (fgets(kbuf, sizeof(kbuf), sfp) == NULL) kbuf[0] = '\0';
+        fclose(sfp);
+        unlink([spath UTF8String]);
+        if (kbuf[0] != '\0') {
+            if (kbuf[0] == 'L') {
+                [self showLockScreen];
+            } else if (kbuf[0] == 'S') {
+                [self toggleSpotlight];
+            } else if (kbuf[0] == 'P') {
+                [self triggerScreenshotMode: @"region"];
+            } else if (kbuf[0] == 'F') {
+                [self triggerScreenshotMode: @"full"];
+            } else if (kbuf[0] == '+' || kbuf[0] == '-' || kbuf[0] == 'M') {
+                if (kbuf[0] == 'M') {
+                    BOOL m = ![barView isMuted];
+                    [barView setMuted: m];
+                    [self _applySystemMute: m];
+                    [self showToastTitle: @"Audio" message: (m ? @"Muted" : @"Unmuted")];
+                } else {
+                    int step = (kbuf[0] == '+') ? 5 : -5;
+                    int nv = (volSlider ? [volSlider intValue] : 75) + step;
+                    if (nv < 0) nv = 0; if (nv > 100) nv = 100;
+                    if (volSlider) [volSlider setIntValue: nv];
+                    [self _applySystemVolume: nv];
+                    [barView setMuted: NO];
+                    [self showToastTitle: @"Volume" message: [NSString stringWithFormat: @"%d%%", nv]];
+                }
+            } else {
+                [self triggerShortcutKey: [NSString stringWithFormat: @"%c", kbuf[0]]];
+            }
+        }
+    }
+    if (activeClient != nil) {
+        @try {
+            if (![[(NSDistantObject *)activeClient connectionForProxy] isValid]) {
+                [self _clearActiveMenu];
+            }
+        } @catch (NSException *ex) {
+            [self _clearActiveMenu];
+        }
+    }
+    if ([openDropdowns count] == 0 && !(spotWin && [spotWin isVisible])) {
+        [barWin orderFrontRegardless];
+    }
+}
+
+/* ============================================================================
+ * Spotlight Hızlı Başlatıcı (Ctrl+Space)
+ * ============================================================================ */
+
+- (void) rebuildSpotlightIndex
+{
+    if (!spotAllItems) spotAllItems = [[NSMutableArray alloc] init];
+    [spotAllItems removeAllObjects];
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableSet *seen = [NSMutableSet set];
+
+    /* 1. Uygulamalar (/Applications & GNUstep Applications) */
+    NSArray *appDirs = [NSArray arrayWithObjects:
+        @"/Applications",
+        @"/usr/local/lib/GNUstep/Applications",
+        @"/usr/lib/GNUstep/Applications", nil];
+    NSUInteger di;
+    for (di = 0; di < [appDirs count]; di++) {
+        NSString *dir = [appDirs objectAtIndex: di];
+        NSArray *entries = [fm directoryContentsAtPath: dir];
+        NSUInteger ei;
+        for (ei = 0; ei < [entries count]; ei++) {
+            NSString *fn = [entries objectAtIndex: ei];
+            if (![fn hasSuffix: @".app"]) continue;
+            NSString *name = [fn stringByDeletingPathExtension];
+            if ([seen containsObject: name]) continue;
+            [seen addObject: name];
+            NSString *fullApp = [dir stringByAppendingPathComponent: fn];
+            static NSMutableDictionary *sIconCache = nil;
+            if (!sIconCache) sIconCache = [[NSMutableDictionary alloc] init];
+            NSImage *ico = [sIconCache objectForKey: fullApp];
+            if (!ico) {
+                ico = [[NSWorkspace sharedWorkspace] iconForFile: fullApp];
+                if (ico && [[ico representations] count] > 0) {
+                    [sIconCache setObject: ico forKey: fullApp];
+                } else {
+                    ico = nil;
+                }
+            }
+            NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+                name, @"title",
+                @"Application", @"kind",
+                @"app", @"type",
+                fullApp, @"path",
+                nil];
+            if (ico) [d setObject: ico forKey: @"icon"];
+            [spotAllItems addObject: d];
+        }
+    }
+
+    /* 2. Sistem Ayarları Panelleri (/Library/PreferencePanes) */
+    NSArray *panes = [fm directoryContentsAtPath: @"/Library/PreferencePanes"];
+    NSImage *prefIco = [[NSWorkspace sharedWorkspace] iconForFile: @"/Applications/OS7Settings.app"];
+    if (!prefIco || [[prefIco representations] count] == 0) prefIco = nil;
+    NSUInteger pi;
+    for (pi = 0; pi < [panes count]; pi++) {
+        NSString *fn = [panes objectAtIndex: pi];
+        if (![fn hasSuffix: @".prefPane"]) continue;
+        NSString *name = [fn stringByDeletingPathExtension];
+        NSString *label = [name hasPrefix: @"OS7"] ? [name substringFromIndex: 3] : name;
+        NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+            [NSString stringWithFormat: @"Settings: %@", label], @"title",
+            @"Preference Pane", @"kind",
+            @"pref", @"type",
+            label, @"path",
+            nil];
+        if (prefIco) [d setObject: prefIco forKey: @"icon"];
+        [spotAllItems addObject: d];
+    }
+
+    /* 3. Kullanıcı Dosyaları (Desktop, Documents, Downloads) */
+    NSArray *userDirs = [NSArray arrayWithObjects:
+        [NSHomeDirectory() stringByAppendingPathComponent: @"Desktop"],
+        [NSHomeDirectory() stringByAppendingPathComponent: @"Documents"],
+        [NSHomeDirectory() stringByAppendingPathComponent: @"Downloads"], nil];
+    for (di = 0; di < [userDirs count]; di++) {
+        NSString *dir = [userDirs objectAtIndex: di];
+        NSArray *entries = [fm directoryContentsAtPath: dir];
+        NSUInteger ei;
+        for (ei = 0; ei < [entries count] && [spotAllItems count] < 400; ei++) {
+            NSString *fn = [entries objectAtIndex: ei];
+            if ([fn hasPrefix: @"."]) continue;
+            NSString *full = [dir stringByAppendingPathComponent: fn];
+            BOOL isDir = NO;
+            [fm fileExistsAtPath: full isDirectory: &isDir];
+            NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+                fn, @"title",
+                (isDir ? @"Folder" : [dir lastPathComponent]), @"kind",
+                (isDir ? @"dir" : @"file"), @"type",
+                full, @"path",
+                nil];
+            [spotAllItems addObject: d];
+        }
+    }
+}
+
+static NSInteger os7SpotCompareFrecency(id a, id b, void *ctx)
+{
+    double sa = [[(NSDictionary *)a objectForKey: @"_score"] doubleValue];
+    double sb = [[(NSDictionary *)b objectForKey: @"_score"] doubleValue];
+    if (sa > sb) return NSOrderedAscending;
+    if (sa < sb) return NSOrderedDescending;
+    return [[(NSDictionary *)a objectForKey: @"title"] caseInsensitiveCompare:
+            [(NSDictionary *)b objectForKey: @"title"]];
+}
+
+- (void) filterSpotlightResults
+{
+    if (!spotResults) spotResults = [[NSMutableArray alloc] init];
+    [spotResults removeAllObjects];
+    NSString *q = [[spotField stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSDictionary *frec = [[NSUserDefaults standardUserDefaults] dictionaryForKey: @"OS7SpotlightFrecency"];
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    NSMutableArray *matched = [NSMutableArray array];
+    NSUInteger i;
+    for (i = 0; i < [spotAllItems count]; i++) {
+        NSDictionary *d = [spotAllItems objectAtIndex: i];
+        NSString *t = [d objectForKey: @"title"];
+        NSRange rng = ([q length] == 0) ? NSMakeRange(0, 0)
+                                        : [t rangeOfString: q options: NSCaseInsensitiveSearch];
+        if ([q length] == 0 || rng.location != NSNotFound) {
+            double score = 0.0;
+            if ([q length] > 0 && rng.location == 0) score += 500.0;
+            NSString *p = [d objectForKey: @"path"];
+            NSDictionary *fr = (frec && p) ? [frec objectForKey: p] : nil;
+            if (fr) {
+                double cnt = [[fr objectForKey: @"count"] doubleValue];
+                double ts  = [[fr objectForKey: @"ts"] doubleValue];
+                double ageHrs = MAX(0.0, (now - ts) / 3600.0);
+                score += cnt * 100.0 + (200.0 / (1.0 + ageHrs));
+            }
+            NSMutableDictionary *md = [NSMutableDictionary dictionaryWithDictionary: d];
+            [md setObject: [NSNumber numberWithDouble: score] forKey: @"_score"];
+            [matched addObject: md];
+        }
+    }
+    [matched sortUsingFunction: os7SpotCompareFrecency context: NULL];
+    NSUInteger lim = [matched count] > 24 ? 24 : [matched count];
+    for (i = 0; i < lim; i++) {
+        [spotResults addObject: [matched objectAtIndex: i]];
+    }
+    [spotListView setItems: spotResults];
+    [spotListView setSelectedIndex: ([spotResults count] > 0 ? 0 : -1)];
+}
+
+- (void) closeSpotlight
+{
+    if (spotWin && [spotWin isVisible]) {
+        [spotWin orderOut: nil];
+    }
+}
+
+- (void) launchSpotlightSelection
+{
+    NSInteger row = [spotListView selectedIndex];
+    if (row < 0 || row >= (NSInteger)[spotResults count]) return;
+    NSDictionary *d = [spotResults objectAtIndex: (NSUInteger)row];
+    NSString *type = [d objectForKey: @"type"];
+    NSString *path = [d objectForKey: @"path"];
+    [self closeSpotlight];
+
+    if (path && [path length] > 0) {
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        NSMutableDictionary *frec = [NSMutableDictionary dictionaryWithDictionary:
+            ([ud dictionaryForKey: @"OS7SpotlightFrecency"] ?: [NSDictionary dictionary])];
+        NSDictionary *old = [frec objectForKey: path];
+        NSInteger cnt = old ? [[old objectForKey: @"count"] integerValue] + 1 : 1;
+        [frec setObject: [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSNumber numberWithInteger: cnt], @"count",
+            [NSNumber numberWithDouble: [NSDate timeIntervalSinceReferenceDate]], @"ts",
+            nil] forKey: path];
+        [ud setObject: frec forKey: @"OS7SpotlightFrecency"];
+        [ud synchronize];
+    }
+
+    if ([type isEqualToString: @"app"]) {
+        if (![[NSWorkspace sharedWorkspace] launchApplication: path]) {
+            [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
+                                     arguments: [NSArray arrayWithObject: path]];
+        }
+    } else if ([type isEqualToString: @"pref"]) {
+        [self _openSettingsPane: path];
+    } else {
+        [[NSDistributedNotificationCenter defaultCenter]
+            postNotificationName: @"OS7OpenPath"
+                          object: path];
+    }
+}
+
+- (void) toggleSpotlight
+{
+    if (spotWin && [spotWin isVisible]) {
+        [self closeSpotlight];
+        return;
+    }
+    [self closeDropdownsFromLevel: 0];
+    [self rebuildSpotlightIndex];
+
+    if (!spotWin) {
+        NSRect sr = os7LiveScreenFrame();
+        CGFloat w = 540.0, h = 342.0;
+        spotWin = [[OS7SpotlightPanel alloc]
+            initWithContentRect: NSMakeRect(NSMidX(sr) - w / 2.0, NSMaxY(sr) - h - 100.0, w, h)
+                      styleMask: NSBorderlessWindowMask
+                        backing: NSBackingStoreBuffered
+                          defer: NO];
+        [spotWin setLevel: NSScreenSaverWindowLevel];
+        [spotWin setAcceptsMouseMovedEvents: YES];
+        [spotWin setDelegate: (id)self];
+
+        NSView *cv = [spotWin contentView];
+        NSBox *bg = [[[NSBox alloc] initWithFrame: NSMakeRect(0, 0, w, h)] autorelease];
+        [bg setBoxType: NSBoxCustom];
+        [bg setBorderType: NSNoBorder];
+        [bg setFillColor: [NSColor whiteColor]];
+        [bg setTitlePosition: NSNoTitle];
+        [cv addSubview: bg];
+
+        NSBox *hdrBg = [[[NSBox alloc] initWithFrame: NSMakeRect(0, h - 72, w, 72)] autorelease];
+        [hdrBg setBoxType: NSBoxCustom];
+        [hdrBg setBorderType: NSNoBorder];
+        [hdrBg setFillColor: [NSColor colorWithCalibratedRed: 0.94 green: 0.95 blue: 0.97 alpha: 1.0]];
+        [hdrBg setTitlePosition: NSNoTitle];
+        [cv addSubview: hdrBg];
+
+        NSTextField *hdr = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, h - 24, 240, 16)] autorelease];
+        [hdr setBezeled: NO]; [hdr setDrawsBackground: NO]; [hdr setEditable: NO];
+        [hdr setFont: [NSFont boldSystemFontOfSize: 11.5]];
+        [hdr setTextColor: [NSColor colorWithCalibratedWhite: 0.28 alpha: 1.0]];
+        [hdr setStringValue: OS7L(@"Punta Search", @"Punta Search")];
+        [cv addSubview: hdr];
+
+        NSTextField *hint = [[[NSTextField alloc] initWithFrame: NSMakeRect(w - 130, h - 24, 116, 16)] autorelease];
+        [hint setBezeled: NO]; [hint setDrawsBackground: NO]; [hint setEditable: NO];
+        [hint setAlignment: NSRightTextAlignment];
+        [hint setFont: [NSFont systemFontOfSize: 10.5]];
+        [hint setTextColor: [NSColor colorWithCalibratedWhite: 0.50 alpha: 1.0]];
+        [hint setStringValue: @"Ctrl+Space"];
+        [cv addSubview: hint];
+
+        spotField = [[NSTextField alloc] initWithFrame: NSMakeRect(12, h - 62, w - 24, 28)];
+        [spotField setFont: [NSFont systemFontOfSize: 15.0]];
+        [spotField setBezeled: NO];
+        [spotField setDrawsBackground: YES];
+        [spotField setBackgroundColor: [NSColor whiteColor]];
+        [spotField setDelegate: self];
+        [cv addSubview: spotField];
+
+        spotListView = [[OS7SpotlightListView alloc] initWithFrame: NSMakeRect(0, 0, w, h - 72)];
+        [spotListView setTarget: self action: @selector(launchSpotlightSelection)];
+        [cv addSubview: spotListView];
+    }
+
+    {
+        NSRect sr = os7LiveScreenFrame();
+        NSRect sf = [spotWin frame];
+        CGFloat sy = NSMaxY(sr) - sf.size.height - 100.0;
+        if (sy < NSMinY(sr) + 12.0) sy = NSMinY(sr) + 12.0;
+        [spotWin setFrameOrigin: NSMakePoint(floor(NSMidX(sr) - sf.size.width / 2.0), floor(sy))];
+    }
+
+    [spotField setStringValue: @""];
+    [self filterSpotlightResults];
+    spotOpenTime = [NSDate timeIntervalSinceReferenceDate];
+    [NSApp activateIgnoringOtherApps: YES];
+    [spotWin orderFrontRegardless];
+    [spotWin makeKeyAndOrderFront: nil];
+    [spotWin makeFirstResponder: spotField];
+}
+
+- (void) windowDidResignKey: (NSNotification *)n
+{
+    if ([n object] == spotWin) {
+        if (([NSDate timeIntervalSinceReferenceDate] - spotOpenTime) < 0.35) {
+            return;
+        }
+        [self closeSpotlight];
+    }
+}
+
+- (void) controlTextDidChange: (NSNotification *)n
+{
+    if ([n object] == spotField) {
+        [self filterSpotlightResults];
+    }
+}
+
+- (BOOL) control: (NSControl *)control textView: (NSTextView *)tv doCommandBySelector: (SEL)cmd
+{
+    if (control != spotField) return NO;
+    if (cmd == @selector(insertNewline:)) {
+        [self launchSpotlightSelection];
+        return YES;
+    }
+    if (cmd == @selector(cancelOperation:)) {
+        [self closeSpotlight];
+        return YES;
+    }
+    if (cmd == @selector(moveDown:)) {
+        NSInteger r = [spotListView selectedIndex];
+        if (r + 1 < (NSInteger)[spotResults count]) {
+            [spotListView setSelectedIndex: r + 1];
+        }
+        return YES;
+    }
+    if (cmd == @selector(moveUp:)) {
+        NSInteger r = [spotListView selectedIndex];
+        if (r > 0) {
+            [spotListView setSelectedIndex: r - 1];
+        }
+        return YES;
+    }
+    return NO;
+}
+
+@end
+
+int main(int argc, const char **argv)
+{
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    os7InstallCrashLogger(@"OS7MenuServer");
+    [NSApplication sharedApplication];
+
+    OS7MenuServerController *ctrl = [[OS7MenuServerController alloc] init];
+    [NSApp setDelegate: ctrl];
+    [NSApp run];
+
+    RELEASE(ctrl);
+    RELEASE(pool);
+    return 0;
+}
