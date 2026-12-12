@@ -1,0 +1,6 @@
+{
+    CFBundleIdentifier = "org.os7.prefpane.startupdisk";
+    NSPrincipalClass = OS7StartupDiskPane;
+    NSPrefPaneIconLabel = "OS7 Startup Disk";
+    NSPrefPaneIconFile = "icon.tiff";
+}

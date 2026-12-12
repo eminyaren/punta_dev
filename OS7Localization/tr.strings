@@ -503,6 +503,7 @@
   "SetAsDefault" = "Varsayılan Yap";
   "DefaultStartupSetFmt" = "Varsayılan açılış diski ayarlandı: %@";
   "RestartConfirmTitle" = "Bilgisayar Yeniden Başlatılsın mı?";
+  "OS7 Startup Disk" = "Açılış Diski";
   "RestartIntoConfirmFmt" = "Bilgisayarınız doğrudan \"%@\" ile yeniden başlatılacak. Devam edilsin mi?";
   "InstallMode" = "Kurulum Modu";
   "InstallAlongsideMode" = "Mevcut işletim sisteminin yanına kur (Dual-Boot)";

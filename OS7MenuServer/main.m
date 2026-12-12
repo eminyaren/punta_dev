@@ -501,7 +501,7 @@ static int os7ReadBatteryPct(BOOL *hasBat, BOOL *charging)
 static NSString *os7DisplayAppName(NSString *raw)
 {
     if (!raw) return @"Punta";
-    if ([raw isEqualToString: @"OS7Finder"])     return OS7L(@"Lighthouse", @"Lighthouse");
+    if ([raw isEqualToString: @"OS7Finder"] || [raw isEqualToString: @"Lighthouse"]) return OS7L(@"Lighthouse", @"Lighthouse");
     if ([raw isEqualToString: @"OS7Settings"])   return OS7L(@"Settings", @"Settings");
     if ([raw isEqualToString: @"OS7Terminal"])   return @"Terminal";
     if ([raw isEqualToString: @"OS7Web"])        return @"Web";

@@ -504,6 +504,7 @@
   "SetAsDefault" = "Set as Default";
   "DefaultStartupSetFmt" = "Default startup disk set to: %@";
   "RestartConfirmTitle" = "Restart Computer?";
+  "OS7 Startup Disk" = "Startup Disk";
   "RestartIntoConfirmFmt" = "Your computer will restart directly into \"%@\". Continue?";
   "InstallMode" = "Install Mode";
   "InstallAlongsideMode" = "Install alongside existing OS (Dual-Boot)";
