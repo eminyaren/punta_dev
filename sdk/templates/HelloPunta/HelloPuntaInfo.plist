@@ -1,0 +1,7 @@
+{
+    ApplicationName = "HelloPunta";
+    ApplicationDescription = "Sample Native Punta OS Application";
+    ApplicationVersion = "1.0";
+    NSExecutable = "HelloPunta";
+    NSPrincipalClass = "NSApplication";
+}

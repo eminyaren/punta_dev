@@ -579,7 +579,9 @@ static void os7ShowGetInfoForPath(NSString *path)
     [okBtn setAction: @selector(onCloseBtn:)];
     [cv addSubview: okBtn];
 
+    [NSApp activateIgnoringOtherApps: YES];
     [iw makeKeyAndOrderFront: nil];
+    [iw orderFrontRegardless];
 }
 
 static BOOL os7EjectMountPath(NSString *p)
@@ -1077,6 +1079,10 @@ static void os7HideDragGhost(void)
 @implementation OS7DesktopWindow
 - (BOOL) canBecomeKeyWindow  { return NO; }
 - (BOOL) canBecomeMainWindow { return NO; }
+- (NSRect) constrainFrameRect: (NSRect)frameRect toScreen: (NSScreen *)screen
+{
+    return frameRect;
+}
 @end
 
 @interface OS7DesktopView : NSView
@@ -1554,8 +1560,11 @@ static NSString *computeMountsSignature(void)
     }
 
     CGFloat cellW = 96.0, cellH = 112.0;
-    CGFloat startX = b.size.width - cellW - 18.0;
-    CGFloat startY = b.size.height - 46.0 - cellH;
+    NSRect pr = os7LiveScreenFrame();
+    CGFloat startX = NSMaxX(pr) - cellW - 18.0;
+    CGFloat startY = NSMaxY(pr) - 46.0 - cellH;
+    if (startX < 12.0 || startX > b.size.width - cellW) startX = b.size.width - cellW - 18.0;
+    if (startY < 76.0 || startY > b.size.height - cellH) startY = b.size.height - 46.0 - cellH;
     CGFloat x = startX, y = startY;
     NSDictionary *savedPos = [[NSUserDefaults standardUserDefaults] dictionaryForKey: @"OS7DesktopIconPositions"];
 
@@ -4686,9 +4695,9 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 - (void) actionGetInfo: (id)sender
 {
     NSString *targetPath = nil;
-    NSInteger row = [tableView selectedRow];
-    if (row >= 0 && row < (NSInteger)[entries count]) {
-        targetPath = [[entries objectAtIndex: (NSUInteger)row] objectForKey: @"fullPath"];
+    NSArray *selPaths = tableView ? [tableView selectedPaths] : nil;
+    if (selPaths && [selPaths count] > 0) {
+        targetPath = [selPaths objectAtIndex: 0];
     } else if (desktopView && [desktopView selectedPath]) {
         targetPath = [desktopView selectedPath];
     } else if (currentPath) {
@@ -5356,13 +5365,11 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 
 - (void) _onScreenResized: (NSNotification *)notif
 {
-    NSString *mode = [notif object];
-    int nw = 0, nh = 0;
-    if (mode && sscanf([mode UTF8String], "%dx%d", &nw, &nh) == 2 && nw > 300 && nh > 200) {
-        os7ClearIconCache();
-        NSRect sr = os7LiveScreenFrame();
-        [desktopWin setFrame: NSMakeRect(0.0, NSMaxY(sr) - (CGFloat)nh, (CGFloat)nw, (CGFloat)nh) display: YES];
-        [desktopView setFrame: NSMakeRect(0.0, 0.0, (CGFloat)nw, (CGFloat)nh)];
+    os7ClearIconCache();
+    NSRect vr = os7VirtualScreenFrame();
+    if (vr.size.width > 300.0 && vr.size.height > 200.0) {
+        [desktopWin setFrame: vr display: YES];
+        [desktopView setFrame: NSMakeRect(0.0, 0.0, vr.size.width, vr.size.height)];
         [desktopView updateBgColorFromDefaults];
         [desktopView reloadDesktopItems];
         [desktopView clampOffscreenIcons];
@@ -5713,7 +5720,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 
     [self setupMenu];
 
-    NSRect sr = os7LiveScreenFrame();
+    NSRect sr = os7VirtualScreenFrame();
     desktopWin = [[OS7DesktopWindow alloc]
         initWithContentRect: sr
                   styleMask: NSBorderlessWindowMask

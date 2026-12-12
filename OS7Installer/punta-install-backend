@@ -1,0 +1,499 @@
+#!/bin/bash
+# Punta OS - Privileged Disk Installer Backend (/usr/local/sbin/punta-install-backend)
+# Supports:
+#   INSTALL_MODE=erase      -> Wipe target disk (Hybrid GPT: bios_grub + EFI + [Recovery] + Root)
+#   INSTALL_MODE=alongside  -> Dual-Boot: reuse existing EFI (no format), use unallocated space OR
+#                              safely shrink an NTFS/ext4 partition (with dry-run + 2 GB safety margin)
+# Reads a 0600 key=value config file passed as $1 (keeps passwords out of ps/argv).
+# Emits structured lines: PROGRESS:<0-100>:<message>
+
+set -euo pipefail
+
+CFG="${1:-}"
+if [ -z "$CFG" ] || [ ! -f "$CFG" ]; then
+    echo "ERROR: Missing installer config file." >&2
+    exit 1
+fi
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "ERROR: Must be run as root." >&2
+    exit 1
+fi
+
+prog() {
+    echo "PROGRESS:$1:$2"
+}
+
+# Parse key=value config safely (no eval/source of untrusted shell)
+INSTALL_MODE="erase"
+TARGET_DISK=""
+SHRINK_PART=""
+PUNTA_SIZE_GB="30"
+CREATE_RECOVERY="1"
+FULL_NAME=""
+USERNAME=""
+PASSWORD=""
+HOSTNAME_VAL="punta"
+LANG_CODE="tr"
+KB_LAYOUT="tr"
+AUTOLOGIN="0"
+
+while IFS='=' read -r k v; do
+    v="${v%$'\r'}"
+    case "$k" in
+        INSTALL_MODE)    INSTALL_MODE="$v" ;;
+        TARGET_DISK)     TARGET_DISK="$v" ;;
+        SHRINK_PART)     SHRINK_PART="$v" ;;
+        PUNTA_SIZE_GB)   PUNTA_SIZE_GB="$v" ;;
+        CREATE_RECOVERY) CREATE_RECOVERY="$v" ;;
+        FULL_NAME)       FULL_NAME="$v" ;;
+        USERNAME)        USERNAME="$v" ;;
+        PASSWORD)        PASSWORD="$v" ;;
+        HOSTNAME)        HOSTNAME_VAL="$v" ;;
+        LANG_CODE)       LANG_CODE="$v" ;;
+        KB_LAYOUT)       KB_LAYOUT="$v" ;;
+        AUTOLOGIN)       AUTOLOGIN="$v" ;;
+    esac
+done < "$CFG"
+
+# Immediately remove temp config containing password
+rm -f "$CFG"
+
+# Strict validation
+if [[ ! "$TARGET_DISK" =~ ^/dev/(sd[a-z]+|vd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+)$ ]] || [ ! -b "$TARGET_DISK" ]; then
+    echo "ERROR: Invalid target disk: $TARGET_DISK" >&2
+    exit 1
+fi
+if [[ ! "$USERNAME" =~ ^[a-z][a-z0-9_-]{0,31}$ ]]; then
+    echo "ERROR: Invalid username: $USERNAME" >&2
+    exit 1
+fi
+if [ -z "$PASSWORD" ]; then
+    echo "ERROR: Password cannot be empty." >&2
+    exit 1
+fi
+if [[ ! "$HOSTNAME_VAL" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$ ]]; then
+    HOSTNAME_VAL="punta"
+fi
+if [[ ! "$PUNTA_SIZE_GB" =~ ^[0-9]+$ ]] || [ "$PUNTA_SIZE_GB" -lt 8 ]; then
+    PUNTA_SIZE_GB="20"
+fi
+
+# Safety: refuse to touch the Live USB medium disk
+LIVE_DEV=$(findmnt -n -o SOURCE /run/live/medium 2>/dev/null || true)
+if [ -n "$LIVE_DEV" ]; then
+    LIVE_DISK=$(lsblk -no PKNAME "$LIVE_DEV" 2>/dev/null | head -n1 || true)
+    if [ -n "$LIVE_DISK" ] && [ "/dev/$LIVE_DISK" = "$TARGET_DISK" ]; then
+        echo "ERROR: Cannot install onto the currently booted Live USB disk ($TARGET_DISK)." >&2
+        exit 1
+    fi
+fi
+
+# Partition naming helper (nvme0n1 -> nvme0n1p1, sda -> sda1)
+part_path() {
+    local disk="$1" num="$2"
+    if [[ "$disk" =~ (nvme|mmcblk) ]]; then
+        echo "${disk}p${num}"
+    else
+        echo "${disk}${num}"
+    fi
+}
+
+TARGET_MNT="/mnt/punta-target"
+REC_MNT="/mnt/punta-recovery"
+
+cleanup() {
+    set +e
+    for mp in "$TARGET_MNT/dev/pts" "$TARGET_MNT/dev" "$TARGET_MNT/proc" "$TARGET_MNT/sys" "$TARGET_MNT/run" "$TARGET_MNT/boot/efi" "$TARGET_MNT" "$REC_MNT"; do
+        mountpoint -q "$mp" 2>/dev/null && umount -lf "$mp" 2>/dev/null || true
+    done
+}
+trap cleanup EXIT
+
+EFI_PART=""
+REC_PART=""
+ROOT_PART=""
+FORMAT_EFI="0"
+
+if [ "$INSTALL_MODE" = "alongside" ]; then
+    prog 5 "Inspecting existing partitions on $TARGET_DISK (Dual-Boot mode)..."
+
+    # Find existing EFI System Partition (never format it!)
+    EFI_PART=$(lsblk -lnpo NAME,PARTTYPE,FSTYPE "$TARGET_DISK" 2>/dev/null | awk '
+        tolower($2) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" || ($3 == "vfat" && tolower($2) == "0xef") { print $1; exit }
+    ' || true)
+    if [ -z "$EFI_PART" ]; then
+        # Fallback: parted esp flag
+        _ESP_NUM=$(parted -sm "$TARGET_DISK" print 2>/dev/null | awk -F: '$7 ~ /esp|boot/ && $5 ~ /fat/ { print $1; exit }' || true)
+        [ -n "$_ESP_NUM" ] && EFI_PART=$(part_path "$TARGET_DISK" "$_ESP_NUM")
+    fi
+
+    FREE_START_MB=""
+    FREE_END_MB=""
+
+    if [ -n "$SHRINK_PART" ] && [ "$SHRINK_PART" != "FREE" ]; then
+        if [[ ! "$SHRINK_PART" =~ ^/dev/(sd[a-z]+[0-9]+|vd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+|mmcblk[0-9]+p[0-9]+)$ ]] || [ ! -b "$SHRINK_PART" ]; then
+            echo "ERROR: Invalid partition selected for shrinking: $SHRINK_PART" >&2
+            exit 1
+        fi
+        # Ensure partition is not mounted
+        if findmnt -n "$SHRINK_PART" >/dev/null 2>&1; then
+            umount "$SHRINK_PART" || { echo "ERROR: Partition $SHRINK_PART is currently mounted and busy. Aborting safely." >&2; exit 1; }
+        fi
+
+        FS_TYPE=$(blkid -s TYPE -o value "$SHRINK_PART" 2>/dev/null || true)
+        PART_NUM=$(echo "$SHRINK_PART" | grep -oE '[0-9]+$')
+        # Query partition start/end in MiB from parted
+        P_LINE=$(parted -sm "$TARGET_DISK" unit MiB print 2>/dev/null | awk -F: -v n="$PART_NUM" '$1 == n { print $0; exit }')
+        if [ -z "$P_LINE" ]; then
+            echo "ERROR: Could not read partition geometry for $SHRINK_PART. Aborting safely." >&2
+            exit 1
+        fi
+        P_START_MB=$(echo "$P_LINE" | awk -F: '{ gsub(/MiB/,"",$2); printf "%d", $2 }')
+        P_END_MB=$(echo "$P_LINE"   | awk -F: '{ gsub(/MiB/,"",$3); printf "%d", $3 }')
+        P_SIZE_MB=$((P_END_MB - P_START_MB))
+        WANT_MB=$((PUNTA_SIZE_GB * 1024))
+        NEW_FS_MB=$((P_SIZE_MB - WANT_MB - 32))
+
+        if [ "$NEW_FS_MB" -lt 4096 ]; then
+            echo "ERROR: Not enough space to shrink $SHRINK_PART by ${PUNTA_SIZE_GB} GB safely." >&2
+            exit 1
+        fi
+
+        if [ "$FS_TYPE" = "ntfs" ]; then
+            prog 10 "Verifying NTFS filesystem safety (dry-run) on $SHRINK_PART..."
+            if ! command -v ntfsresize >/dev/null 2>&1; then
+                echo "ERROR: ntfsresize is not installed. Cannot shrink NTFS safely." >&2
+                exit 1
+            fi
+            NTFS_INFO=$(ntfsresize --info --no-action "$SHRINK_PART" 2>&1) || {
+                echo "ERROR: NTFS volume check failed (Windows Fast Startup / Hibernation or dirty volume). Boot Windows, disable Fast Startup, run chkdsk, and retry." >&2
+                echo "$NTFS_INFO" >&2
+                exit 1
+            }
+            MIN_BYTES=$(echo "$NTFS_INFO" | awk '/might resize at/{print $5; exit}')
+            MIN_MB=$(( (${MIN_BYTES:-0} / 1024 / 1024) + 2048 ))
+            if [ "$NEW_FS_MB" -lt "$MIN_MB" ]; then
+                echo "ERROR: Requested shrink leaves ${NEW_FS_MB} MiB, below safe NTFS minimum (${MIN_MB} MiB with 2 GB buffer). Choose a smaller Punta OS size." >&2
+                exit 1
+            fi
+            prog 14 "Running NTFS resize dry-run..."
+            ntfsresize -n -f -s "${NEW_FS_MB}M" "$SHRINK_PART" >/dev/null || {
+                echo "ERROR: NTFS resize dry-run failed. No changes were written to disk." >&2
+                exit 1
+            }
+            prog 18 "Safely shrinking NTFS partition $SHRINK_PART to ${NEW_FS_MB} MiB..."
+            echo "y" | ntfsresize -f -s "${NEW_FS_MB}M" "$SHRINK_PART" >/dev/null
+        elif [ "$FS_TYPE" = "ext4" ]; then
+            prog 10 "Checking ext4 filesystem integrity on $SHRINK_PART..."
+            e2fsck -f -p "$SHRINK_PART" || [ $? -le 1 ] || {
+                echo "ERROR: e2fsck found unfixable errors on $SHRINK_PART. Aborting safely." >&2
+                exit 1
+            }
+            MIN_BLOCKS=$(resize2fs -P "$SHRINK_PART" 2>/dev/null | awk -F: '{gsub(/[^0-9]/,"",$2); print $2; exit}')
+            BLK_SIZE=$(dumpe2fs -h "$SHRINK_PART" 2>/dev/null | awk -F: '/Block size:/{gsub(/[^0-9]/,"",$2); print $2; exit}')
+            MIN_MB=$(( (${MIN_BLOCKS:-0} * ${BLK_SIZE:-4096} / 1024 / 1024) + 2048 ))
+            if [ "$NEW_FS_MB" -lt "$MIN_MB" ]; then
+                echo "ERROR: Requested shrink leaves ${NEW_FS_MB} MiB, below safe ext4 minimum (${MIN_MB} MiB with 2 GB buffer)." >&2
+                exit 1
+            fi
+            prog 18 "Safely shrinking ext4 filesystem on $SHRINK_PART to ${NEW_FS_MB} MiB..."
+            resize2fs "$SHRINK_PART" "${NEW_FS_MB}M" >/dev/null
+        else
+            echo "ERROR: Automatic shrinking only supports NTFS and ext4 (found: ${FS_TYPE:-unknown}). Use unallocated free space instead." >&2
+            exit 1
+        fi
+
+        # Shrink partition entry with +16 MiB slack so partition is strictly larger than filesystem
+        NEW_END_MB=$((P_START_MB + NEW_FS_MB + 16))
+        prog 21 "Updating partition boundary for $SHRINK_PART..."
+        yes | parted ---pretend-input-tty "$TARGET_DISK" unit MiB resizepart "$PART_NUM" "${NEW_END_MB}MiB" >/dev/null 2>&1 || \
+            parted -s "$TARGET_DISK" unit MiB resizepart "$PART_NUM" "${NEW_END_MB}MiB" >/dev/null
+        partprobe "$TARGET_DISK" 2>/dev/null || true
+        udevadm settle 2>/dev/null || sleep 2
+
+        FREE_START_MB=$((NEW_END_MB + 2))
+        FREE_END_MB=$((P_END_MB - 1))
+    else
+        # Find largest unallocated free space gap on TARGET_DISK
+        GAP_LINE=$(parted -sm "$TARGET_DISK" unit MiB print free 2>/dev/null | awk -F: '
+            $5 == "free;" || $5 == "free" {
+                s=$2; e=$3; sz=$4;
+                gsub(/MiB/,"",s); gsub(/MiB/,"",e); gsub(/MiB/,"",sz);
+                if (sz+0 > max+0) { max=sz+0; best=int(s+1) " " int(e-1) " " int(sz); }
+            }
+            END { print best }
+        ')
+        FREE_START_MB=$(echo "$GAP_LINE" | awk '{print $1}')
+        FREE_END_MB=$(echo "$GAP_LINE"   | awk '{print $2}')
+        FREE_SIZE_MB=$(echo "$GAP_LINE"  | awk '{print $3}')
+        if [ -z "$FREE_START_MB" ] || [ "${FREE_SIZE_MB:-0}" -lt 6144 ]; then
+            echo "ERROR: No unallocated free space >= 6 GB found on $TARGET_DISK." >&2
+            exit 1
+        fi
+    fi
+
+    AVAIL_MB=$((FREE_END_MB - FREE_START_MB))
+    if [ "$AVAIL_MB" -lt 6144 ]; then
+        echo "ERROR: Available space (${AVAIL_MB} MiB) is too small for Punta OS (min 6 GB)." >&2
+        exit 1
+    fi
+    if [ "$CREATE_RECOVERY" = "1" ] && [ "$AVAIL_MB" -lt 10240 ]; then
+        echo "WARN: Available space under 10 GB; skipping 2 GB Punta Recovery partition."
+        CREATE_RECOVERY="0"
+    fi
+
+    # Record existing partition list before creating new ones
+    BEFORE_PARTS=$(lsblk -lnpo NAME "$TARGET_DISK" | tail -n +2)
+
+    CUR_START="$FREE_START_MB"
+    if [ -z "$EFI_PART" ] && [ -d /sys/firmware/efi ]; then
+        EFI_END=$((CUR_START + 512))
+        parted -s "$TARGET_DISK" mkpart PUNTA_EFI fat32 "${CUR_START}MiB" "${EFI_END}MiB"
+        partprobe "$TARGET_DISK" 2>/dev/null || true
+        udevadm settle 2>/dev/null || sleep 1
+        EFI_PART=$(comm -13 <(printf '%s\n' "$BEFORE_PARTS" | sort) <(lsblk -lnpo NAME "$TARGET_DISK" | tail -n +2 | sort) | head -n1)
+        _EFINUM=$(echo "$EFI_PART" | grep -oE '[0-9]+$')
+        [ -n "$_EFINUM" ] && parted -s "$TARGET_DISK" set "$_EFINUM" esp on || true
+        FORMAT_EFI="1"
+        BEFORE_PARTS=$(lsblk -lnpo NAME "$TARGET_DISK" | tail -n +2)
+        CUR_START="$EFI_END"
+    fi
+
+    if [ "$CREATE_RECOVERY" = "1" ]; then
+        prog 23 "Creating 2 GB Punta Recovery and root partitions in free space..."
+        REC_END=$((CUR_START + 2048))
+        parted -s "$TARGET_DISK" mkpart PUNTA_RECOVERY ext4 "${CUR_START}MiB" "${REC_END}MiB"
+        partprobe "$TARGET_DISK" 2>/dev/null || true
+        udevadm settle 2>/dev/null || sleep 1
+        REC_PART=$(comm -13 <(printf '%s\n' "$BEFORE_PARTS" | sort) <(lsblk -lnpo NAME "$TARGET_DISK" | tail -n +2 | sort) | head -n1)
+        BEFORE_PARTS=$(lsblk -lnpo NAME "$TARGET_DISK" | tail -n +2)
+        CUR_START="$REC_END"
+    fi
+
+    parted -s "$TARGET_DISK" mkpart PUNTA_ROOT ext4 "${CUR_START}MiB" "${FREE_END_MB}MiB"
+    partprobe "$TARGET_DISK" 2>/dev/null || true
+    udevadm settle 2>/dev/null || sleep 2
+    ROOT_PART=$(comm -13 <(printf '%s\n' "$BEFORE_PARTS" | sort) <(lsblk -lnpo NAME "$TARGET_DISK" | tail -n +2 | sort) | head -n1)
+
+    if [ -z "$ROOT_PART" ] || [ ! -b "$ROOT_PART" ]; then
+        echo "ERROR: Failed to create root partition in free space." >&2
+        exit 1
+    fi
+else
+    # ==================== ERASE ENTIRE DISK MODE ====================
+    prog 5 "Unmounting existing partitions on $TARGET_DISK..."
+    swapoff -a 2>/dev/null || true
+    for p in $(lsblk -lnpo NAME "$TARGET_DISK" | tail -n +2); do
+        umount -lf "$p" 2>/dev/null || true
+    done
+
+    DISK_BYTES=$(blockdev --getsize64 "$TARGET_DISK")
+    DISK_MIB=$((DISK_BYTES / 1024 / 1024))
+    if [ "$DISK_MIB" -lt 6144 ]; then
+        echo "ERROR: Target disk is too small (${DISK_MIB} MiB). Minimum 6 GB required." >&2
+        exit 1
+    fi
+    if [ "$CREATE_RECOVERY" = "1" ] && [ "$DISK_MIB" -lt 10240 ]; then
+        echo "WARN: Disk under 10 GB; skipping 2 GB Punta Recovery partition."
+        CREATE_RECOVERY="0"
+    fi
+
+    prog 12 "Creating GPT partition table on $TARGET_DISK..."
+    wipefs -af "$TARGET_DISK" >/dev/null 2>&1 || true
+    parted -s "$TARGET_DISK" mklabel gpt
+
+    parted -s "$TARGET_DISK" mkpart biosgrub 1MiB 3MiB
+    parted -s "$TARGET_DISK" set 1 bios_grub on
+
+    parted -s "$TARGET_DISK" mkpart PUNTA_EFI fat32 3MiB 515MiB
+    parted -s "$TARGET_DISK" set 2 esp on
+
+    EFI_PART=$(part_path "$TARGET_DISK" 2)
+    FORMAT_EFI="1"
+
+    if [ "$CREATE_RECOVERY" = "1" ]; then
+        prog 18 "Creating 2 GB Punta Recovery and root partitions..."
+        parted -s "$TARGET_DISK" mkpart PUNTA_RECOVERY ext4 515MiB 2563MiB
+        parted -s "$TARGET_DISK" mkpart PUNTA_ROOT ext4 2563MiB 100%
+        REC_PART=$(part_path "$TARGET_DISK" 3)
+        ROOT_PART=$(part_path "$TARGET_DISK" 4)
+    else
+        prog 18 "Creating root partition..."
+        parted -s "$TARGET_DISK" mkpart PUNTA_ROOT ext4 515MiB 100%
+        ROOT_PART=$(part_path "$TARGET_DISK" 3)
+    fi
+
+    partprobe "$TARGET_DISK" 2>/dev/null || true
+    udevadm settle 2>/dev/null || sleep 2
+fi
+
+prog 26 "Formatting Punta OS filesystems..."
+if [ "$FORMAT_EFI" = "1" ] && [ -n "$EFI_PART" ]; then
+    mkfs.fat -F32 -n PUNTA_EFI "$EFI_PART" >/dev/null
+fi
+mkfs.ext4 -F -L PUNTA_ROOT "$ROOT_PART" >/dev/null
+if [ -n "$REC_PART" ]; then
+    mkfs.ext4 -F -L PUNTA_RECOVERY "$REC_PART" >/dev/null
+fi
+
+mkdir -p "$TARGET_MNT" "$REC_MNT"
+mount "$ROOT_PART" "$TARGET_MNT"
+if [ -n "$EFI_PART" ]; then
+    mkdir -p "$TARGET_MNT/boot/efi"
+    mount "$EFI_PART" "$TARGET_MNT/boot/efi"
+fi
+
+prog 35 "Copying Punta OS system files (this may take a few minutes)..."
+SQUASH_SRC=""
+for cand in /run/live/medium/live/filesystem.squashfs /lib/live/mount/medium/live/filesystem.squashfs; do
+    if [ -f "$cand" ]; then
+        SQUASH_SRC="$cand"
+        break
+    fi
+done
+
+if [ -n "$SQUASH_SRC" ] && command -v unsquashfs >/dev/null 2>&1; then
+    unsquashfs -f -d "$TARGET_MNT" "$SQUASH_SRC" >/dev/null
+else
+    rsync -aAX --info=progress2 \
+        --exclude='/dev/*' --exclude='/proc/*' --exclude='/sys/*' \
+        --exclude='/tmp/*' --exclude='/run/*' --exclude='/mnt/*' \
+        --exclude='/media/*' --exclude='/lost+found' --exclude='/Volumes/*' \
+        / "$TARGET_MNT/" >/dev/null
+fi
+
+prog 64 "Installing kernel and initramfs into /boot..."
+mkdir -p "$TARGET_MNT/boot"
+KVER=$(ls -1 "$TARGET_MNT/lib/modules" 2>/dev/null | sort -V | tail -n 1 || true)
+[ -z "$KVER" ] && KVER=$(uname -r)
+LIVE_DIR=""
+for ld in /run/live/medium/live /lib/live/mount/medium/live; do
+    if [ -f "$ld/vmlinuz" ]; then
+        LIVE_DIR="$ld"
+        break
+    fi
+done
+if [ -n "$LIVE_DIR" ]; then
+    cp -f "$LIVE_DIR/vmlinuz" "$TARGET_MNT/boot/vmlinuz-$KVER"
+    if [ -f "$LIVE_DIR/initrd.img" ]; then
+        cp -f "$LIVE_DIR/initrd.img" "$TARGET_MNT/boot/initrd.img-$KVER"
+    fi
+fi
+
+prog 68 "Setting up Punta Recovery offline image..."
+if [ -n "$REC_PART" ]; then
+    mount "$REC_PART" "$REC_MNT"
+    mkdir -p "$REC_MNT/live"
+    if [ -n "$LIVE_DIR" ] && [ -f "$LIVE_DIR/filesystem.squashfs" ]; then
+        cp -f "$LIVE_DIR/filesystem.squashfs" "$REC_MNT/live/filesystem.squashfs"
+        [ -f "$LIVE_DIR/vmlinuz" ] && cp -f "$LIVE_DIR/vmlinuz" "$REC_MNT/live/vmlinuz"
+        [ -f "$LIVE_DIR/initrd.img" ] && cp -f "$LIVE_DIR/initrd.img" "$REC_MNT/live/initrd.img"
+    else
+        cp -f "$TARGET_MNT/boot/vmlinuz-$KVER" "$REC_MNT/live/vmlinuz" 2>/dev/null || true
+        cp -f "$TARGET_MNT/boot/initrd.img-$KVER" "$REC_MNT/live/initrd.img" 2>/dev/null || true
+    fi
+fi
+
+prog 78 "Configuring fstab, hostname, locale, and user account..."
+ROOT_UUID=$(blkid -s UUID -o value "$ROOT_PART")
+EFI_UUID=""
+[ -n "$EFI_PART" ] && EFI_UUID=$(blkid -s UUID -o value "$EFI_PART")
+REC_UUID=""
+[ -n "$REC_PART" ] && REC_UUID=$(blkid -s UUID -o value "$REC_PART")
+
+cat > "$TARGET_MNT/etc/fstab" <<EOF
+# Punta OS Filesystem Table
+UUID=$ROOT_UUID / ext4 errors=remount-ro 0 1
+EOF
+if [ -n "$EFI_UUID" ]; then
+    echo "UUID=$EFI_UUID /boot/efi vfat umask=0077 0 1" >> "$TARGET_MNT/etc/fstab"
+fi
+
+echo "$HOSTNAME_VAL" > "$TARGET_MNT/etc/hostname"
+cat > "$TARGET_MNT/etc/hosts" <<EOF
+127.0.0.1 localhost
+127.0.1.1 $HOSTNAME_VAL
+::1 localhost ip6-localhost ip6-loopback
+EOF
+
+rm -f "$TARGET_MNT/etc/sudoers.d/90-os7-live"
+
+for d in dev dev/pts proc sys run; do
+    mkdir -p "$TARGET_MNT/$d"
+    mount --bind "/$d" "$TARGET_MNT/$d"
+done
+
+chroot "$TARGET_MNT" /bin/bash -euo pipefail -c "
+mkdir -p /Users /home
+if ! id -u '$USERNAME' >/dev/null 2>&1; then
+    useradd -m -d '/Users/$USERNAME' -s /bin/bash -c '${FULL_NAME:-$USERNAME}' '$USERNAME'
+fi
+printf '%s:%s\n' '$USERNAME' '$PASSWORD' | chpasswd
+usermod -aG sudo,audio,video,bluetooth,netdev '$USERNAME' 2>/dev/null || true
+ln -sfn '/Users/$USERNAME' '/home/$USERNAME'
+mkdir -p '/Users/$USERNAME/Desktop' '/Users/$USERNAME/Documents' '/Users/$USERNAME/Downloads' '/Users/$USERNAME/GNUstep/Defaults'
+chown -R '$USERNAME:$USERNAME' '/Users/$USERNAME'
+
+if [ '$USERNAME' != 'os7' ] && id -u os7 >/dev/null 2>&1; then
+    userdel -r os7 2>/dev/null || true
+    rm -rf /Users/os7 /home/os7
+fi
+
+if [ '$AUTOLOGIN' = '1' ]; then
+    printf '%s\n' '$USERNAME' > /etc/os7-autologin
+else
+    rm -f /etc/os7-autologin
+fi
+
+su - '$USERNAME' -c \"defaults write NSGlobalDomain OS7Language '$LANG_CODE' 2>/dev/null || true; defaults write NSGlobalDomain OS7KeyboardLayout '$KB_LAYOUT' 2>/dev/null || true\" || true
+"
+
+prog 88 "Installing GRUB2 bootloader, OS Prober, and Punta Recovery menu..."
+mkdir -p "$TARGET_MNT/etc/default"
+cat > "$TARGET_MNT/etc/default/grub" <<'GEOF'
+GRUB_DEFAULT=saved
+GRUB_SAVEDEFAULT=true
+GRUB_TIMEOUT=5
+GRUB_DISTRIBUTOR="Punta OS"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
+GRUB_CMDLINE_LINUX=""
+GRUB_DISABLE_OS_PROBER=false
+GEOF
+
+if [ -n "$REC_UUID" ]; then
+    cat > "$TARGET_MNT/etc/grub.d/42_punta_recovery" <<REOF
+#!/bin/sh
+exec tail -n +3 \$0
+menuentry "Punta OS Recovery (Offline Reinstall & Repair)" --id punta-recovery {
+    insmod part_gpt
+    insmod ext2
+    search --no-floppy --fs-uuid --set=root $REC_UUID
+    linux /live/vmlinuz boot=live components live-media=UUID=$REC_UUID live-media-path=/live quiet splash
+    initrd /live/initrd.img
+}
+REOF
+    chmod 0755 "$TARGET_MNT/etc/grub.d/42_punta_recovery"
+else
+    rm -f "$TARGET_MNT/etc/grub.d/42_punta_recovery"
+fi
+
+chroot "$TARGET_MNT" /bin/bash -euo pipefail -c "
+if [ ! -f '/boot/initrd.img-$KVER' ] && command -v update-initramfs >/dev/null 2>&1; then
+    update-initramfs -c -k '$KVER' || true
+fi
+if [ -d /sys/firmware/efi ] && [ -n '$EFI_PART' ]; then
+    grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=PuntaOS --recheck || true
+    if [ '$INSTALL_MODE' = 'erase' ]; then
+        grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --recheck || true
+    fi
+elif [ -d /usr/lib/grub/i386-pc ]; then
+    grub-install --target=i386-pc --recheck '$TARGET_DISK' || true
+fi
+update-grub || true
+"
+
+prog 98 "Syncing disks..."
+sync
+prog 100 "Installation complete!"
+echo "DONE"

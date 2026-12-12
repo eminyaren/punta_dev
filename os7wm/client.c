@@ -186,6 +186,7 @@ void client_manage(Window w) {
     /* 1. GWorkspace Desktop Backdrop ve Tam Ekran Pencereler -> En alta gönder */
     if (wa.width >= sw - 10 && wa.height >= sh - 40) {
         desktop_win = w;
+        XMoveResizeWindow(dpy, w, 0, 0, sw, sh);
         XMapWindow(dpy, w);
         XLowerWindow(dpy, w);
         return;
@@ -232,6 +233,7 @@ void client_manage(Window w) {
         XFree(prop);
         if (win_type == type_desktop) {
             desktop_win = w;
+            XMoveResizeWindow(dpy, w, 0, 0, sw, sh);
             XMapWindow(dpy, w);
             XLowerWindow(dpy, w);
             return;
@@ -260,7 +262,16 @@ void client_manage(Window w) {
             if (nitems >= 2) {
                 unsigned long *gs = (unsigned long *)prop;
                 unsigned long style = gs[1]; /* window_style */
+                long gs_level = (nitems >= 3) ? (long)gs[2] : 0;
                 XFree(prop);
+                /* NSDesktopWindowLevel (-1000) -> tüm çoklu ekranı kapla ve en alta gönder */
+                if (gs_level <= -1000) {
+                    desktop_win = w;
+                    XMoveResizeWindow(dpy, w, 0, 0, sw, sh);
+                    XMapWindow(dpy, w);
+                    XLowerWindow(dpy, w);
+                    return;
+                }
                 /* Eski NeXTSTEP 64x64 AppIcon (64) ve MiniWindow (128) kutucuklarını asla gösterme! */
                 if ((style & 64) || (style & 128) ||
                     ((style & 1) == 0 && wa.width <= 68 && wa.height <= 68)) {
@@ -707,10 +718,11 @@ void client_toggle_shade(Client *c) {
 void client_toggle_maximize(Client *c) {
     if (!c || c->is_shaded) return;
 
-    int screen_w = 0, screen_h = 0;
-    get_live_screen_size(&screen_w, &screen_h);
-    int topbar_h = 24;
-    int dock_h = get_dock_reserved_bottom();
+    int mx = 0, my = 0, mw = 0, mh = 0;
+    bool is_prim = true;
+    get_monitor_for_point(c->x + c->w / 2, c->y + c->h / 2, &mx, &my, &mw, &mh, &is_prim);
+    int topbar_h = is_prim ? 24 : 0;
+    int dock_h = is_prim ? get_dock_reserved_bottom() : 0;
 
     if (!c->is_maximized) {
         c->save_x = c->x;
@@ -718,11 +730,11 @@ void client_toggle_maximize(Client *c) {
         c->save_w = c->w;
         c->save_h = c->h;
 
-        int new_w = screen_w - 2 * BORDER_WIDTH;
-        int new_h = screen_h - topbar_h - TITLEBAR_HEIGHT - BORDER_WIDTH - dock_h;
+        int new_w = mw - 2 * BORDER_WIDTH;
+        int new_h = mh - topbar_h - TITLEBAR_HEIGHT - BORDER_WIDTH - dock_h;
         if (new_h < 120) new_h = 120;
 
-        client_move(c, 0, topbar_h);
+        client_move(c, mx, my + topbar_h);
         client_resize(c, new_w, new_h);
         c->is_maximized = true;
     } else {
@@ -734,8 +746,9 @@ void client_toggle_maximize(Client *c) {
 
 void client_set_fullscreen(Client *c, bool fs) {
     if (!c || c->is_fullscreen == fs) return;
-    int sw = 0, sh = 0;
-    get_live_screen_size(&sw, &sh);
+    int mx = 0, my = 0, mw = 0, mh = 0;
+    bool is_prim = true;
+    get_monitor_for_point(c->x + c->w / 2, c->y + c->h / 2, &mx, &my, &mw, &mh, &is_prim);
 
     if (fs) {
         c->fs_x = c->x;
@@ -744,12 +757,12 @@ void client_set_fullscreen(Client *c, bool fs) {
         c->fs_h = c->h;
         c->is_fullscreen = true;
         c->is_shaded = false;
-        c->x = 0;
-        c->y = 0;
-        c->w = sw;
-        c->h = sh;
-        XMoveResizeWindow(dpy, c->frame, 0, 0, sw, sh);
-        XMoveResizeWindow(dpy, c->win, 0, 0, sw, sh);
+        c->x = mx;
+        c->y = my;
+        c->w = mw;
+        c->h = mh;
+        XMoveResizeWindow(dpy, c->frame, mx, my, mw, mh);
+        XMoveResizeWindow(dpy, c->win, 0, 0, mw, mh);
         if (c->resize_win != None) XUnmapWindow(dpy, c->resize_win);
         XRaiseWindow(dpy, c->frame);
         XChangeProperty(dpy, c->win, net_wm_state, XA_ATOM, 32,

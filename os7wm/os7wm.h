@@ -118,6 +118,7 @@ void render_frame(Client *c);
 void handle_event(XEvent *ev);
 void get_live_screen_size(int *sw, int *sh);
 void handle_screen_resize(int nw, int nh);
+void get_monitor_for_point(int cx, int cy, int *mx, int *my, int *mw, int *mh, bool *is_primary);
 void setup_atoms(void);
 
 static inline void os7_runtime_path(char *buf, size_t sz, const char *name) {

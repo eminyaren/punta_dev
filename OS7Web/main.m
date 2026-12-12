@@ -485,6 +485,30 @@ static WebKitUserContentManager *getSharedUserContentManager(void)
             NULL, NULL);
         webkit_user_content_manager_add_script(gSharedUserContentMgr, script);
         webkit_user_script_unref(script);
+
+        /* YouTube performans ve seek kararlılığı: ağır AV1/VP9 yerine kararlı H.264 (avc1) seçtir,
+         * CPU tüketen Ambient Mode efektini gizle */
+        static const char *kYtCompatScript =
+            "(function(){"
+            "if(!/(^|\\.)youtube\\.com$/i.test(location.hostname)) return;"
+            "if(window.MediaSource && MediaSource.isTypeSupported){"
+            "  var orig=MediaSource.isTypeSupported.bind(MediaSource);"
+            "  MediaSource.isTypeSupported=function(t){"
+            "    if(t && /(av01|vp0?9|vp8)/i.test(t)) return false;"
+            "    return orig(t);"
+            "  };"
+            "}"
+            "var st=document.createElement('style');"
+            "st.textContent='#cinematics,#cinematics-container,.ytp-ambient-mode-canvas{display:none!important;}';"
+            "document.addEventListener('DOMContentLoaded',function(){if(document.head)document.head.appendChild(st);},{once:true});"
+            "})();";
+        WebKitUserScript *ytScript = webkit_user_script_new(
+            kYtCompatScript,
+            WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+            NULL, NULL);
+        webkit_user_content_manager_add_script(gSharedUserContentMgr, ytScript);
+        webkit_user_script_unref(ytScript);
     }
     return gSharedUserContentMgr;
 }
@@ -502,16 +526,20 @@ static WebKitWebContext *getSharedWebContext(void)
     if (gSharedWebContext == NULL) {
         unsigned int totalMB = os7SystemRAMMB();
         BOOL lowRAM = (totalMB <= 1024);
-        unsigned int limitMB = (totalMB * 55) / 100;
-        if (limitMB < 320) limitMB = 320;
-        if (limitMB > 1536) limitMB = 1536;
+        unsigned int limitMB = 1536;
+        if (totalMB >= 4096) {
+            limitMB = totalMB / 3;
+            if (limitMB > 4096) limitMB = 4096;
+        } else if (lowRAM) {
+            limitMB = 512;
+        }
 
         WebKitMemoryPressureSettings *mps = webkit_memory_pressure_settings_new();
         webkit_memory_pressure_settings_set_memory_limit(mps, limitMB);
-        webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.45);
-        webkit_memory_pressure_settings_set_strict_threshold(mps, 0.70);
+        webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.60);
+        webkit_memory_pressure_settings_set_strict_threshold(mps, 0.85);
         webkit_memory_pressure_settings_set_kill_threshold(mps, 0.0);
-        webkit_memory_pressure_settings_set_poll_interval(mps, lowRAM ? 5.0 : 10.0);
+        webkit_memory_pressure_settings_set_poll_interval(mps, lowRAM ? 8.0 : 15.0);
 
         webkit_network_session_set_memory_pressure_settings(mps);
         gSharedWebContext = WEBKIT_WEB_CONTEXT(g_object_new(
@@ -520,9 +548,8 @@ static WebKitWebContext *getSharedWebContext(void)
             NULL));
         webkit_memory_pressure_settings_free(mps);
 
-        webkit_web_context_set_cache_model(
-            gSharedWebContext,
-            lowRAM ? WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER : WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);
+        /* Disk önbelleğini düşük RAM'de bile aktif tut (YouTube/medya kesintisini önler) */
+        webkit_web_context_set_cache_model(gSharedWebContext, WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);
     }
     return gSharedWebContext;
 }
@@ -1508,6 +1535,10 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
 
     kev.pressed   = false;
     wpe_view_backend_dispatch_keyboard_event(wpeBackend, &kev);
+    {
+        int kpump = 24;
+        while (kpump-- > 0 && g_main_context_iteration(NULL, FALSE)) {}
+    }
 }
 
 @end
@@ -2092,8 +2123,10 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
 
 - (void) _pumpSharedGLib: (NSTimer *)t
 {
-    int limit = 16;
+    NSTimeInterval start = [NSDate timeIntervalSinceReferenceDate];
+    int limit = 128;
     while (limit-- > 0 && g_main_context_iteration(NULL, FALSE)) {
+        if (([NSDate timeIntervalSinceReferenceDate] - start) > 0.006) break;
     }
     OS7WebView *awv = [self activeWebView];
     if (awv) [awv flushPendingFrame];
@@ -2126,7 +2159,7 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
     suggestItems = [[NSMutableArray alloc] init];
     gDownloadDelegate = self;
 
-    glibPumpTimer = [NSTimer scheduledTimerWithTimeInterval: 0.030
+    glibPumpTimer = [NSTimer scheduledTimerWithTimeInterval: 0.012
                                                      target: self
                                                    selector: @selector(_pumpSharedGLib:)
                                                    userInfo: nil
@@ -3187,10 +3220,41 @@ static void os7WebUncaughtException(NSException *ex)
     NSLog(@"OS7Web Uncaught Exception: %@ — %@ (%@)", [ex name], [ex reason], [ex callStackSymbols]);
 }
 
+static BOOL os7HasHardwareGPU(void)
+{
+    if (access("/dev/dri/renderD128", R_OK | W_OK) != 0) return NO;
+    char linkbuf[256];
+    int card;
+    for (card = 0; card < 4; card++) {
+        char drvpath[128];
+        snprintf(drvpath, sizeof(drvpath), "/sys/class/drm/card%d/device/driver", card);
+        ssize_t n = readlink(drvpath, linkbuf, sizeof(linkbuf) - 1);
+        if (n > 0) {
+            linkbuf[n] = '\0';
+            const char *base = strrchr(linkbuf, '/');
+            base = base ? (base + 1) : linkbuf;
+            if (strcmp(base, "i915") == 0 || strcmp(base, "xe") == 0 ||
+                strcmp(base, "amdgpu") == 0 || strcmp(base, "radeon") == 0 ||
+                strcmp(base, "nouveau") == 0 || strcmp(base, "nvidia") == 0) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
 int main(int argc, const char **argv)
 {
     setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 1);
-    setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+    setenv("WEBKIT_GST_USE_PLAYBIN3", "0", 1);
+    /* DMABUF kapalıyken GStreamer VA-API/AV1 çözücüleri hibrit GPU'larda 30sn civarında
+     * YouTube akışını kesebiliyor; kararlı H.264 çözücülerini önceliklendir */
+    setenv("GST_PLUGIN_FEATURE_RANK",
+           "vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE", 1);
+    if (!os7HasHardwareGPU()) {
+        /* Sanal makine (VirtualBox/QEMU) GPU'larında yazılımsal Mesa GL zorunlu */
+        setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+    }
     setenv("MALLOC_ARENA_MAX", "2", 1);
     if (os7SystemRAMMB() <= 768) {
         /* 512-768 MB RAM: ağır DFG/FTL JIT derleyicilerini kapat (sekme başı 40-80 MB kazanç) */

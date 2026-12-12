@@ -1,0 +1,9 @@
+1. PC 16GB RAM
+    - Radeon RX580 Ekran kartı tanınmadı, 1024x768 modunda açıldı.
+    - Diğer kısımlar düzgün çalışıyor gibiydi.
+    - Bluetooth test edilmedi.
+2. PC 24GB Laptop PC. Hem intel hem Nvidia GTX 1050 2GB
+    - ikinci ekran açıldı fakat masaüstü bu ekrana genişletilemedi.
+    - DOCK iki monitörün ortasında yani toplam çözünütlüğü ortalamaya çalışıyor ve ikinci monitördeki kısmı masaüstü uzatılamadığı için görünmüyordu.
+    Herhangi bir simge vs. diğer monitöre taşınamıyor doğal olarak ve ikinci monitörde sağ fare tuşu vs. çalışmıyor.
+    - Bluetooth cihazları listeledi fakat listedeki cihazı seçemedim. Sanırım bir sorun var. Daha sonra seçmeyi başardım ama bu sefer eşleşmedi ve program arayüzü düz beyaza döndü..

@@ -1,6 +1,9 @@
 #import <AppKit/AppKit.h>
 #import <PreferencePanes/NSPreferencePane.h>
+#import <limits.h>
+#import <math.h>
 #import "../../OS7Kit/OS7Localize.h"
+#import "../../OS7Kit/OS7Security.h"
 
 static NSString *runCap(NSString *cmd)
 {
@@ -9,7 +12,7 @@ static NSString *runCap(NSString *cmd)
     [t setArguments: [NSArray arrayWithObjects: @"-c", cmd, nil]];
     NSPipe *p = [NSPipe pipe];
     [t setStandardOutput: p];
-    [t setStandardError: [NSPipe pipe]];
+    [t setStandardError: p];
     @try {
         [t launch];
         NSData *d = [[p fileHandleForReading] readDataToEndOfFile];
@@ -86,14 +89,22 @@ static NSString *runCap(NSString *cmd)
 
 @interface OS7DisplayArrangeView : NSView
 {
-    NSArray *_outputs;
+    NSMutableArray *_outputs;
     NSInteger _selectedIndex;
     id _target;
-    SEL _action;
+    SEL _selectAction;
+    SEL _arrangeAction;
     NSMutableArray *_rects;
+    BOOL _dragging;
+    double _scale;
+    double _originX;
+    double _originY;
+    double _drawnH;
+    int _minX;
+    int _minY;
 }
-- (void) setOutputs: (NSArray *)outputs selectedIndex: (NSInteger)idx;
-- (void) setTarget: (id)t action: (SEL)a;
+- (void) setOutputs: (NSMutableArray *)outputs selectedIndex: (NSInteger)idx;
+- (void) setTarget: (id)t selectAction: (SEL)sa arrangeAction: (SEL)aa;
 @end
 
 @implementation OS7DisplayArrangeView
@@ -104,6 +115,8 @@ static NSString *runCap(NSString *cmd)
         _outputs = nil;
         _selectedIndex = 0;
         _rects = [[NSMutableArray alloc] init];
+        _dragging = NO;
+        _scale = 0.08;
     }
     return self;
 }
@@ -115,7 +128,7 @@ static NSString *runCap(NSString *cmd)
     [super dealloc];
 }
 
-- (void) setOutputs: (NSArray *)outputs selectedIndex: (NSInteger)idx
+- (void) setOutputs: (NSMutableArray *)outputs selectedIndex: (NSInteger)idx
 {
     [_outputs release];
     _outputs = [outputs retain];
@@ -123,30 +136,18 @@ static NSString *runCap(NSString *cmd)
     [self setNeedsDisplay: YES];
 }
 
-- (void) setTarget: (id)t action: (SEL)a
+- (void) setTarget: (id)t selectAction: (SEL)sa arrangeAction: (SEL)aa
 {
     _target = t;
-    _action = a;
+    _selectAction = sa;
+    _arrangeAction = aa;
 }
 
-- (void) drawRect: (NSRect)dirty
+- (void) _computeTransform
 {
     NSRect b = [self bounds];
-    [[NSColor colorWithCalibratedWhite: 0.94 alpha: 1.0] setFill];
-    NSRectFill(b);
-    [[NSColor colorWithCalibratedWhite: 0.65 alpha: 1.0] setStroke];
-    [NSBezierPath strokeRect: NSInsetRect(b, 0.5, 0.5)];
-
-    [_rects removeAllObjects];
     NSUInteger count = [_outputs count];
-    if (count == 0) {
-        NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
-            [NSFont systemFontOfSize: 12.0], NSFontAttributeName,
-            [NSColor darkGrayColor], NSForegroundColorAttributeName, nil];
-        [@"No connected displays detected" drawAtPoint: NSMakePoint(16, b.size.height * 0.5 - 8)
-                                         withAttributes: attrs];
-        return;
-    }
+    if (count == 0) return;
 
     int minX = INT_MAX, minY = INT_MAX, maxX = INT_MIN, maxY = INT_MIN;
     NSUInteger i;
@@ -170,19 +171,48 @@ static NSString *runCap(NSString *cmd)
     if (totalH < 1.0) totalH = 768.0;
 
     double padX = 24.0;
-    double padTop = 18.0;
-    double padBot = 28.0;
+    double padTop = 14.0;
+    double padBot = 30.0;
     double availW = b.size.width - padX * 2.0;
     double availH = b.size.height - padTop - padBot;
     double scale = availW / totalW;
     if (availH / totalH < scale) scale = availH / totalH;
-    if (scale > 0.14) scale = 0.14;
+    if (scale > 0.11) scale = 0.11;
+    if (scale < 0.015) scale = 0.015;
 
+    _scale = scale;
+    _minX = minX;
+    _minY = minY;
     double drawnW = totalW * scale;
-    double drawnH = totalH * scale;
-    double originX = (b.size.width - drawnW) * 0.5;
-    double originY = padBot + (availH - drawnH) * 0.5;
+    _drawnH = totalH * scale;
+    _originX = (b.size.width - drawnW) * 0.5;
+    _originY = padBot + (availH - _drawnH) * 0.5;
+}
 
+- (void) drawRect: (NSRect)dirty
+{
+    NSRect b = [self bounds];
+    [[NSColor colorWithCalibratedWhite: 0.94 alpha: 1.0] setFill];
+    NSRectFill(b);
+    [[NSColor colorWithCalibratedWhite: 0.65 alpha: 1.0] setStroke];
+    [NSBezierPath strokeRect: NSInsetRect(b, 0.5, 0.5)];
+
+    [_rects removeAllObjects];
+    NSUInteger count = [_outputs count];
+    if (count == 0) {
+        NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSFont systemFontOfSize: 12.0], NSFontAttributeName,
+            [NSColor darkGrayColor], NSForegroundColorAttributeName, nil];
+        [OS7L(@"No connected displays detected", @"No connected displays detected")
+            drawAtPoint: NSMakePoint(16, b.size.height * 0.5 - 8) withAttributes: attrs];
+        return;
+    }
+
+    if (!_dragging) {
+        [self _computeTransform];
+    }
+
+    NSUInteger i;
     for (i = 0; i < count; i++) {
         NSDictionary *d = [_outputs objectAtIndex: i];
         int x = [[d objectForKey: @"x"] intValue];
@@ -192,12 +222,12 @@ static NSString *runCap(NSString *cmd)
         if (w <= 0) w = 1024;
         if (h <= 0) h = 768;
 
-        double rx = originX + (x - minX) * scale;
-        double rw = w * scale;
-        double rh = h * scale;
-        double ry = originY + drawnH - ((y - minY) * scale) - rh;
-        if (rw < 44.0) rw = 44.0;
-        if (rh < 32.0) rh = 32.0;
+        double rx = _originX + (x - _minX) * _scale;
+        double rw = w * _scale;
+        double rh = h * _scale;
+        double ry = _originY + _drawnH - ((y - _minY) * _scale) - rh;
+        if (rw < 38.0) rw = 38.0;
+        if (rh < 28.0) rh = 28.0;
         NSRect r = NSMakeRect(floor(rx) + 2.0, floor(ry) + 2.0, floor(rw) - 4.0, floor(rh) - 4.0);
         [_rects addObject: [NSValue valueWithRect: r]];
 
@@ -207,11 +237,17 @@ static NSString *runCap(NSString *cmd)
 
         BOOL sel = ((NSInteger)i == _selectedIndex);
         if (sel) {
-            [[NSColor colorWithCalibratedRed: 0.28 green: 0.58 blue: 0.14 alpha: 1.0] setFill];
+            [[NSColor colorWithCalibratedRed: 0.24 green: 0.54 blue: 0.16 alpha: 1.0] setFill];
         } else {
             [[NSColor colorWithCalibratedRed: 0.36 green: 0.49 blue: 0.62 alpha: 1.0] setFill];
         }
         NSRectFill(r);
+
+        /* Primary top menu bar indicator inside monitor box */
+        if ([[d objectForKey: @"primary"] boolValue]) {
+            [[NSColor colorWithCalibratedWhite: 0.96 alpha: 0.92] setFill];
+            NSRectFill(NSMakeRect(r.origin.x + 1.0, NSMaxY(r) - 6.0, r.size.width - 2.0, 5.0));
+        }
 
         if (sel) {
             [[NSColor blackColor] setStroke];
@@ -225,38 +261,213 @@ static NSString *runCap(NSString *cmd)
 
         NSString *numStr = [NSString stringWithFormat: @"%lu", (unsigned long)(i + 1)];
         NSDictionary *numAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
-            [NSFont boldSystemFontOfSize: 20.0], NSFontAttributeName,
+            [NSFont boldSystemFontOfSize: (rh < 42.0 ? 14.0 : 18.0)], NSFontAttributeName,
             [NSColor whiteColor], NSForegroundColorAttributeName, nil];
         NSSize ns = [numStr sizeWithAttributes: numAttrs];
         [numStr drawAtPoint: NSMakePoint(NSMidX(r) - ns.width * 0.5, NSMidY(r) - ns.height * 0.5)
              withAttributes: numAttrs];
 
-        NSString *cap = [NSString stringWithFormat: @"%@ (%dx%d)%@",
-                         [d objectForKey: @"name"], w, h,
+        NSString *cap = [NSString stringWithFormat: @"%@%@",
+                         [d objectForKey: @"name"],
                          [[d objectForKey: @"primary"] boolValue] ? @" *" : @""];
         NSDictionary *capAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
-            [NSFont systemFontOfSize: 10.0], NSFontAttributeName,
-            [NSColor colorWithCalibratedWhite: 0.2 alpha: 1.0], NSForegroundColorAttributeName, nil];
+            [NSFont systemFontOfSize: 9.5], NSFontAttributeName,
+            [NSColor colorWithCalibratedWhite: 0.18 alpha: 1.0], NSForegroundColorAttributeName, nil];
         NSSize cs = [cap sizeWithAttributes: capAttrs];
-        [cap drawAtPoint: NSMakePoint(NSMidX(r) - cs.width * 0.5, r.origin.y - 15.0)
+        [cap drawAtPoint: NSMakePoint(NSMidX(r) - cs.width * 0.5, r.origin.y - 13.0)
           withAttributes: capAttrs];
+    }
+
+    if (count >= 2) {
+        NSString *hint = OS7L(@"DragMonitorsHint", @"Drag monitors to arrange  •  * = Primary");
+        NSDictionary *hAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSFont systemFontOfSize: 9.5], NSFontAttributeName,
+            [NSColor colorWithCalibratedWhite: 0.42 alpha: 1.0], NSForegroundColorAttributeName, nil];
+        [hint drawAtPoint: NSMakePoint(8.0, 4.0) withAttributes: hAttrs];
+    }
+}
+
+- (void) _snapOutputAtIndex: (NSInteger)idx
+{
+    NSUInteger count = [_outputs count];
+    if (idx < 0 || (NSUInteger)idx >= count || count < 2) return;
+
+    NSMutableDictionary *cur = [_outputs objectAtIndex: idx];
+    int x = [[cur objectForKey: @"x"] intValue];
+    int y = [[cur objectForKey: @"y"] intValue];
+    int w = [[cur objectForKey: @"w"] intValue];
+    int h = [[cur objectForKey: @"h"] intValue];
+    if (w <= 0) w = 1024;
+    if (h <= 0) h = 768;
+
+    int snapTol = (int)(18.0 / (_scale > 0.01 ? _scale : 0.05));
+    if (snapTol < 100) snapTol = 100;
+    if (snapTol > 350) snapTol = 350;
+
+    int bestDx = snapTol + 1;
+    int bestDy = snapTol + 1;
+    int snapX = x;
+    int snapY = y;
+
+    NSUInteger i;
+    for (i = 0; i < count; i++) {
+        if ((NSInteger)i == idx) continue;
+        NSDictionary *o = [_outputs objectAtIndex: i];
+        int ox = [[o objectForKey: @"x"] intValue];
+        int oy = [[o objectForKey: @"y"] intValue];
+        int ow = [[o objectForKey: @"w"] intValue];
+        int oh = [[o objectForKey: @"h"] intValue];
+        if (ow <= 0) ow = 1024;
+        if (oh <= 0) oh = 768;
+
+        int candX[5] = { ox + ow, ox - w, ox, ox + ow - w, ox + (ow - w) / 2 };
+        int candY[5] = { oy + oh, oy - h, oy, oy + oh - h, oy + (oh - h) / 2 };
+        int k;
+        for (k = 0; k < 5; k++) {
+            int d = abs(x - candX[k]);
+            if (d < bestDx) { bestDx = d; snapX = candX[k]; }
+            int dy = abs(y - candY[k]);
+            if (dy < bestDy) { bestDy = dy; snapY = candY[k]; }
+        }
+    }
+
+    if (bestDx <= snapTol) x = snapX;
+    if (bestDy <= snapTol) y = snapY;
+
+    [cur setObject: [NSNumber numberWithInt: x] forKey: @"x"];
+    [cur setObject: [NSNumber numberWithInt: y] forKey: @"y"];
+}
+
+- (void) _resolveOverlapsAndNormalizeForIndex: (NSInteger)idx
+{
+    NSUInteger count = [_outputs count];
+    if (count == 0) return;
+
+    if (idx >= 0 && (NSUInteger)idx < count && count >= 2) {
+        NSMutableDictionary *cur = [_outputs objectAtIndex: idx];
+        int x = [[cur objectForKey: @"x"] intValue];
+        int y = [[cur objectForKey: @"y"] intValue];
+        int w = [[cur objectForKey: @"w"] intValue];
+        int h = [[cur objectForKey: @"h"] intValue];
+        if (w <= 0) w = 1024;
+        if (h <= 0) h = 768;
+
+        /* Push out of any accidental overlap unless user deliberately dropped almost exactly on top */
+        NSUInteger pass, i;
+        for (pass = 0; pass < 4; pass++) {
+            BOOL pushed = NO;
+            for (i = 0; i < count; i++) {
+                if ((NSInteger)i == idx) continue;
+                NSDictionary *o = [_outputs objectAtIndex: i];
+                int ox = [[o objectForKey: @"x"] intValue];
+                int oy = [[o objectForKey: @"y"] intValue];
+                int ow = [[o objectForKey: @"w"] intValue];
+                int oh = [[o objectForKey: @"h"] intValue];
+                if (ow <= 0) ow = 1024;
+                if (oh <= 0) oh = 768;
+
+                int ovX = (x + w < ox + ow ? x + w : ox + ow) - (x > ox ? x : ox);
+                int ovY = (y + h < oy + oh ? y + h : oy + oh) - (y > oy ? y : oy);
+                if (ovX > 0 && ovY > 0) {
+                    int pushLeft  = (x + w) - ox;
+                    int pushRight = (ox + ow) - x;
+                    int pushUp    = (y + h) - oy;
+                    int pushDown  = (oy + oh) - y;
+                    int minPush = pushLeft;
+                    int dir = 0;
+                    if (pushRight < minPush) { minPush = pushRight; dir = 1; }
+                    if (pushUp < minPush)    { minPush = pushUp;    dir = 2; }
+                    if (pushDown < minPush)  { minPush = pushDown;  dir = 3; }
+                    if (dir == 0) x = ox - w;
+                    else if (dir == 1) x = ox + ow;
+                    else if (dir == 2) y = oy - h;
+                    else y = oy + oh;
+                    pushed = YES;
+                }
+            }
+            if (!pushed) break;
+        }
+        [cur setObject: [NSNumber numberWithInt: x] forKey: @"x"];
+        [cur setObject: [NSNumber numberWithInt: y] forKey: @"y"];
+    }
+
+    /* Normalize so bounding box starts at (0, 0) for xrandr */
+    int minX = INT_MAX, minY = INT_MAX;
+    NSUInteger i;
+    for (i = 0; i < count; i++) {
+        NSDictionary *d = [_outputs objectAtIndex: i];
+        int x = [[d objectForKey: @"x"] intValue];
+        int y = [[d objectForKey: @"y"] intValue];
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+    }
+    if (minX != 0 || minY != 0) {
+        for (i = 0; i < count; i++) {
+            NSMutableDictionary *d = [_outputs objectAtIndex: i];
+            int x = [[d objectForKey: @"x"] intValue] - minX;
+            int y = [[d objectForKey: @"y"] intValue] - minY;
+            [d setObject: [NSNumber numberWithInt: x] forKey: @"x"];
+            [d setObject: [NSNumber numberWithInt: y] forKey: @"y"];
+        }
     }
 }
 
 - (void) mouseDown: (NSEvent *)ev
 {
-    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
-    NSUInteger i;
-    for (i = 0; i < [_rects count]; i++) {
+    NSPoint startPt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    NSInteger hit = -1;
+    NSInteger i;
+    for (i = (NSInteger)[_rects count] - 1; i >= 0; i--) {
         NSRect r = [[_rects objectAtIndex: i] rectValue];
-        if (NSPointInRect(pt, r)) {
-            _selectedIndex = (NSInteger)i;
-            [self setNeedsDisplay: YES];
-            if (_target && _action && [_target respondsToSelector: _action]) {
-                [_target performSelector: _action withObject: [NSNumber numberWithInteger: _selectedIndex]];
-            }
-            return;
+        if (NSPointInRect(startPt, r)) {
+            hit = i;
+            break;
         }
+    }
+    if (hit < 0) return;
+
+    _selectedIndex = hit;
+    [self setNeedsDisplay: YES];
+    if (_target && _selectAction && [_target respondsToSelector: _selectAction]) {
+        [_target performSelector: _selectAction withObject: [NSNumber numberWithInteger: _selectedIndex]];
+    }
+
+    if ([_outputs count] < 2) return;
+
+    NSMutableDictionary *cur = [_outputs objectAtIndex: hit];
+    int origX = [[cur objectForKey: @"x"] intValue];
+    int origY = [[cur objectForKey: @"y"] intValue];
+    BOOL moved = NO;
+    _dragging = YES;
+
+    NSEvent *next = nil;
+    while ((next = [[self window] nextEventMatchingMask: NSLeftMouseUpMask | NSLeftMouseDraggedMask])) {
+        if ([next type] == NSLeftMouseUp) break;
+        NSPoint pt = [self convertPoint: [next locationInWindow] fromView: nil];
+        double dx = pt.x - startPt.x;
+        double dy = pt.y - startPt.y;
+        if (!moved && (fabs(dx) > 4.0 || fabs(dy) > 4.0)) {
+            moved = YES;
+        }
+        if (moved && _scale > 0.001) {
+            int newX = origX + (int)lround(dx / _scale);
+            int newY = origY - (int)lround(dy / _scale);
+            [cur setObject: [NSNumber numberWithInt: newX] forKey: @"x"];
+            [cur setObject: [NSNumber numberWithInt: newY] forKey: @"y"];
+            [self _snapOutputAtIndex: hit];
+            [self setNeedsDisplay: YES];
+        }
+    }
+
+    _dragging = NO;
+    if (moved) {
+        [self _resolveOverlapsAndNormalizeForIndex: hit];
+        [self setNeedsDisplay: YES];
+        if (_target && _arrangeAction && [_target respondsToSelector: _arrangeAction]) {
+            [_target performSelector: _arrangeAction withObject: nil];
+        }
+    } else {
+        [self setNeedsDisplay: YES];
     }
 }
 @end
@@ -268,8 +479,7 @@ static NSString *runCap(NSString *cmd)
     NSPopUpButton *resPopup;
     NSPopUpButton *rotPopup;
     NSPopUpButton *hzPopup;
-    NSButton *leftBtn;
-    NSButton *rightBtn;
+    NSButton *extendBtn;
     NSButton *mirrorBtn;
     NSButton *primaryBtn;
     NSMutableArray *outputs;
@@ -278,14 +488,9 @@ static NSString *runCap(NSString *cmd)
     NSTextField *confirmLabel;
     NSTimer *confirmTimer;
     NSInteger confirmSecondsLeft;
-    NSString *prevOutput;
-    NSString *prevMode;
-    NSString *prevRot;
-    NSString *prevRate;
-    NSString *pendingOutput;
-    NSString *pendingMode;
-    NSString *pendingRot;
-    NSString *pendingRate;
+    NSArray *prevLayoutSnapshot;
+    NSString *pendingSummary;
+    NSString *prevSummary;
 }
 - (void) onRevertResolution: (id)sender;
 @end
@@ -302,16 +507,22 @@ static NSString *runCap(NSString *cmd)
         [confirmBox release];
         confirmBox = nil;
     }
-    [prevOutput release];
-    [prevMode release];
-    [prevRot release];
-    [prevRate release];
-    [pendingOutput release];
-    [pendingMode release];
-    [pendingRot release];
-    [pendingRate release];
+    [prevLayoutSnapshot release];
+    [pendingSummary release];
+    [prevSummary release];
     [outputs release];
     [super dealloc];
+}
+
+- (NSArray *) _snapshotOutputs
+{
+    NSMutableArray *snap = [NSMutableArray arrayWithCapacity: [outputs count]];
+    NSUInteger i;
+    for (i = 0; i < [outputs count]; i++) {
+        NSDictionary *d = [outputs objectAtIndex: i];
+        [snap addObject: [NSMutableDictionary dictionaryWithDictionary: d]];
+    }
+    return snap;
 }
 
 - (void) _scanXrandr
@@ -328,10 +539,13 @@ static NSString *runCap(NSString *cmd)
             NSString *name = [parts count] > 0 ? [parts objectAtIndex: 0] : @"Virtual-1";
             BOOL isPrimary = ([line rangeOfString: @" primary "].location != NSNotFound);
             int x = 0, y = 0, w = 1024, h = 768;
+            BOOL hasGeom = NO;
+            NSString *rot = @"normal";
             NSUInteger p;
             for (p = 1; p < [parts count]; p++) {
                 NSString *tok = [parts objectAtIndex: p];
-                if ([tok rangeOfString: @"x"].location != NSNotFound &&
+                if (!hasGeom &&
+                    [tok rangeOfString: @"x"].location != NSNotFound &&
                     [tok rangeOfString: @"+"].location != NSNotFound) {
                     NSArray *plus = [tok componentsSeparatedByString: @"+"];
                     if ([plus count] >= 3) {
@@ -342,6 +556,15 @@ static NSString *runCap(NSString *cmd)
                         }
                         x = [[plus objectAtIndex: 1] intValue];
                         y = [[plus objectAtIndex: 2] intValue];
+                        hasGeom = YES;
+                        if (p + 1 < [parts count]) {
+                            NSString *nextTok = [parts objectAtIndex: p + 1];
+                            if ([nextTok isEqualToString: @"left"] ||
+                                [nextTok isEqualToString: @"right"] ||
+                                [nextTok isEqualToString: @"inverted"]) {
+                                rot = nextTok;
+                            }
+                        }
                     }
                     break;
                 }
@@ -353,6 +576,8 @@ static NSString *runCap(NSString *cmd)
                 [NSNumber numberWithInt: y], @"y",
                 [NSNumber numberWithInt: w], @"w",
                 [NSNumber numberWithInt: h], @"h",
+                rot, @"rotate",
+                @"", @"rate",
                 [NSMutableArray array], @"modes",
                 @"", @"currentMode",
                 nil];
@@ -383,6 +608,8 @@ static NSString *runCap(NSString *cmd)
             [NSNumber numberWithInt: 0], @"y",
             [NSNumber numberWithInt: 1024], @"w",
             [NSNumber numberWithInt: 768], @"h",
+            @"normal", @"rotate",
+            @"", @"rate",
             [NSMutableArray arrayWithObjects: @"1920x1080", @"1600x900", @"1440x900", @"1280x800", @"1024x768", nil], @"modes",
             @"1024x768", @"currentMode",
             nil]];
@@ -397,13 +624,16 @@ static NSString *runCap(NSString *cmd)
     if ([outputs count] == 0) return;
     NSDictionary *d = [outputs objectAtIndex: selectedIndex];
     NSString *name = [d objectForKey: @"name"];
+    int x = [[d objectForKey: @"x"] intValue];
+    int y = [[d objectForKey: @"y"] intValue];
     int w = [[d objectForKey: @"w"] intValue];
     int h = [[d objectForKey: @"h"] intValue];
     BOOL prim = [[d objectForKey: @"primary"] boolValue];
 
     [selectedLabel setStringValue: [NSString stringWithFormat:
-        @"Selected: Display %ld — %@ (%dx%d)%@",
-        (long)(selectedIndex + 1), name, w, h, prim ? @"  [Primary]" : @""]];
+        @"Display %ld/%lu — %@ (%dx%d @ %d,%d)%@",
+        (long)(selectedIndex + 1), (unsigned long)[outputs count],
+        name, w, h, x, y, prim ? @"  [Primary]" : @""]];
 
     [resPopup removeAllItems];
     NSArray *modes = [d objectForKey: @"modes"];
@@ -416,9 +646,14 @@ static NSString *runCap(NSString *cmd)
         [resPopup selectItemWithTitle: curMode];
     }
 
+    NSString *rot = [d objectForKey: @"rotate"];
+    if ([rot isEqualToString: @"left"]) [rotPopup selectItemAtIndex: 1];
+    else if ([rot isEqualToString: @"inverted"]) [rotPopup selectItemAtIndex: 2];
+    else if ([rot isEqualToString: @"right"]) [rotPopup selectItemAtIndex: 3];
+    else [rotPopup selectItemAtIndex: 0];
+
     BOOL multi = ([outputs count] >= 2);
-    [leftBtn setEnabled: multi];
-    [rightBtn setEnabled: multi];
+    [extendBtn setEnabled: multi];
     [mirrorBtn setEnabled: multi];
     [primaryBtn setEnabled: !prim];
 
@@ -432,16 +667,18 @@ static NSString *runCap(NSString *cmd)
     selectedIndex = 0;
     [self _scanXrandr];
 
-    NSView *v = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 520, 340)] autorelease];
+    NSView *v = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 520, 356)] autorelease];
 
-    NSTextField *hdr = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 306, 480, 20)] autorelease];
-    [hdr setStringValue: @"Monitors & Arrangement"];
+    NSTextField *hdr = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 322, 480, 20)] autorelease];
+    [hdr setStringValue: OS7L(@"Monitors & Arrangement", @"Monitors & Arrangement")];
     [hdr setFont: [NSFont boldSystemFontOfSize: 13.0]];
     [hdr setBezeled: NO]; [hdr setDrawsBackground: NO]; [hdr setEditable: NO];
     [v addSubview: hdr];
 
-    arrangeView = [[[OS7DisplayArrangeView alloc] initWithFrame: NSMakeRect(20, 166, 480, 134)] autorelease];
-    [arrangeView setTarget: self action: @selector(onSelectDisplay:)];
+    arrangeView = [[[OS7DisplayArrangeView alloc] initWithFrame: NSMakeRect(20, 166, 480, 150)] autorelease];
+    [arrangeView setTarget: self
+              selectAction: @selector(onSelectDisplay:)
+             arrangeAction: @selector(onArrangementDragged:)];
     [v addSubview: arrangeView];
 
     selectedLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 140, 480, 18)] autorelease];
@@ -449,33 +686,28 @@ static NSString *runCap(NSString *cmd)
     [selectedLabel setBezeled: NO]; [selectedLabel setDrawsBackground: NO]; [selectedLabel setEditable: NO];
     [v addSubview: selectedLabel];
 
-    leftBtn = [[[OS7DispFlatButton alloc] initWithFrame: NSMakeRect(20, 106, 94, 26)] autorelease];
-    [leftBtn setTitle: @"< Left Of"];
-    [leftBtn setTarget: self]; [leftBtn setAction: @selector(onArrangeLeft:)];
-    [v addSubview: leftBtn];
+    extendBtn = [[[OS7DispFlatButton alloc] initWithFrame: NSMakeRect(20, 106, 114, 26)] autorelease];
+    [extendBtn setTitle: OS7L(@"Extend Row", @"Extend Row")];
+    [extendBtn setTarget: self]; [extendBtn setAction: @selector(onExtendRow:)];
+    [v addSubview: extendBtn];
 
-    rightBtn = [[[OS7DispFlatButton alloc] initWithFrame: NSMakeRect(120, 106, 94, 26)] autorelease];
-    [rightBtn setTitle: @"Right Of >"];
-    [rightBtn setTarget: self]; [rightBtn setAction: @selector(onArrangeRight:)];
-    [v addSubview: rightBtn];
-
-    mirrorBtn = [[[OS7DispFlatButton alloc] initWithFrame: NSMakeRect(220, 106, 94, 26)] autorelease];
-    [mirrorBtn setTitle: @"Mirror"];
+    mirrorBtn = [[[OS7DispFlatButton alloc] initWithFrame: NSMakeRect(142, 106, 114, 26)] autorelease];
+    [mirrorBtn setTitle: OS7L(@"Mirror", @"Mirror")];
     [mirrorBtn setTarget: self]; [mirrorBtn setAction: @selector(onArrangeMirror:)];
     [v addSubview: mirrorBtn];
 
-    primaryBtn = [[[OS7DispFlatButton alloc] initWithFrame: NSMakeRect(320, 106, 94, 26)] autorelease];
-    [primaryBtn setTitle: @"Set Primary"];
+    primaryBtn = [[[OS7DispFlatButton alloc] initWithFrame: NSMakeRect(264, 106, 124, 26)] autorelease];
+    [primaryBtn setTitle: OS7L(@"Set Primary", @"Set Primary")];
     [primaryBtn setTarget: self]; [primaryBtn setAction: @selector(onSetPrimary:)];
     [v addSubview: primaryBtn];
 
-    OS7DispFlatButton *refBtn = [[[OS7DispFlatButton alloc] initWithFrame: NSMakeRect(420, 106, 80, 26)] autorelease];
-    [refBtn setTitle: @"Detect"];
+    OS7DispFlatButton *refBtn = [[[OS7DispFlatButton alloc] initWithFrame: NSMakeRect(396, 106, 104, 26)] autorelease];
+    [refBtn setTitle: OS7L(@"Detect", @"Detect")];
     [refBtn setTarget: self]; [refBtn setAction: @selector(onRefresh:)];
     [v addSubview: refBtn];
 
-    NSTextField *t1 = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 72, 320, 20)] autorelease];
-    [t1 setStringValue: @"Resolution, Rotation & Refresh Rate"];
+    NSTextField *t1 = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 72, 360, 20)] autorelease];
+    [t1 setStringValue: OS7L(@"Resolution, Rotation & Refresh Rate", @"Resolution, Rotation & Refresh Rate")];
     [t1 setFont: [NSFont boldSystemFontOfSize: 13.0]];
     [t1 setBezeled: NO]; [t1 setDrawsBackground: NO]; [t1 setEditable: NO];
     [v addSubview: t1];
@@ -488,11 +720,11 @@ static NSString *runCap(NSString *cmd)
     [v addSubview: rotPopup];
 
     hzPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(282, 38, 92, 26) pullsDown: NO] autorelease];
-    [hzPopup addItemsWithTitles: [NSArray arrayWithObjects: @"Auto Hz", @"60 Hz", @"75 Hz", nil]];
+    [hzPopup addItemsWithTitles: [NSArray arrayWithObjects: @"Auto Hz", @"60 Hz", @"75 Hz", @"120 Hz", @"144 Hz", nil]];
     [v addSubview: hzPopup];
 
     OS7DispFlatButton *applyBtn = [[[OS7DispFlatButton alloc] initWithFrame: NSMakeRect(384, 38, 116, 26)] autorelease];
-    [applyBtn setTitle: @"Apply"];
+    [applyBtn setTitle: OS7L(@"Apply", @"Apply")];
     [applyBtn setTarget: self]; [applyBtn setAction: @selector(onApplyRes:)];
     [v addSubview: applyBtn];
 
@@ -522,6 +754,153 @@ static NSString *runCap(NSString *cmd)
     [self performSelector: @selector(_recacheAllWindows) withObject: nil afterDelay: 0.05];
 }
 
+- (void) _publishScreenBoundsFromLayout: (NSArray *)layout
+{
+    if (!layout || [layout count] == 0) return;
+    int maxX = 0, maxY = 0;
+    int px = 0, py = 0, pw = 0, ph = 0;
+    BOOL foundPrim = NO;
+    NSUInteger i;
+    for (i = 0; i < [layout count]; i++) {
+        NSDictionary *d = [layout objectAtIndex: i];
+        int x = [[d objectForKey: @"x"] intValue];
+        int y = [[d objectForKey: @"y"] intValue];
+        int w = [[d objectForKey: @"w"] intValue];
+        int h = [[d objectForKey: @"h"] intValue];
+        if (w <= 0) w = 1024;
+        if (h <= 0) h = 768;
+        if (x + w > maxX) maxX = x + w;
+        if (y + h > maxY) maxY = y + h;
+        if ([[d objectForKey: @"primary"] boolValue] || !foundPrim) {
+            px = x; py = y; pw = w; ph = h;
+            if ([[d objectForKey: @"primary"] boolValue]) foundPrim = YES;
+        }
+    }
+    NSString *rtDir = os7RuntimeDir();
+    if (maxX >= 320 && maxY >= 240) {
+        NSString *szStr = [NSString stringWithFormat: @"%d %d\n", maxX, maxY];
+        [szStr writeToFile: [rtDir stringByAppendingPathComponent: @"screen_size"]
+                atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+    }
+    if (pw >= 320 && ph >= 240) {
+        NSString *pStr = [NSString stringWithFormat: @"%d %d %d %d\n", px, py, pw, ph];
+        [pStr writeToFile: [rtDir stringByAppendingPathComponent: @"primary_screen"]
+               atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+    }
+}
+
+- (void) _applyLayout: (NSArray *)layout
+{
+    if (!layout || [layout count] == 0) return;
+
+    NSMutableArray *args = [NSMutableArray array];
+    NSMutableArray *fallbackArgs = [NSMutableArray array];
+    BOOL hasRate = NO;
+    NSUInteger i;
+    for (i = 0; i < [layout count]; i++) {
+        NSDictionary *d = [layout objectAtIndex: i];
+        NSString *name = [d objectForKey: @"name"];
+        if (!name || [name length] == 0) continue;
+        NSString *mode = [d objectForKey: @"currentMode"];
+        int x = [[d objectForKey: @"x"] intValue];
+        int y = [[d objectForKey: @"y"] intValue];
+        if (x < 0) x = 0;
+        if (y < 0) y = 0;
+        NSString *rot = [d objectForKey: @"rotate"];
+        if (!rot || [rot length] == 0) rot = @"normal";
+        NSString *rate = [d objectForKey: @"rate"];
+        BOOL prim = [[d objectForKey: @"primary"] boolValue];
+
+        NSString *posStr = [NSString stringWithFormat: @"%dx%d", x, y];
+
+        [args addObject: @"--output"]; [args addObject: name];
+        [fallbackArgs addObject: @"--output"]; [fallbackArgs addObject: name];
+
+        if (mode && [mode length] > 0) {
+            [args addObject: @"--mode"]; [args addObject: mode];
+            [fallbackArgs addObject: @"--mode"]; [fallbackArgs addObject: mode];
+        } else {
+            [args addObject: @"--auto"];
+            [fallbackArgs addObject: @"--auto"];
+        }
+
+        [args addObject: @"--pos"]; [args addObject: posStr];
+        [fallbackArgs addObject: @"--pos"]; [fallbackArgs addObject: posStr];
+
+        [args addObject: @"--rotate"]; [args addObject: rot];
+        [fallbackArgs addObject: @"--rotate"]; [fallbackArgs addObject: rot];
+
+        if (rate && [rate length] > 0) {
+            [args addObject: @"--rate"]; [args addObject: rate];
+            hasRate = YES;
+        }
+        if (prim) {
+            [args addObject: @"--primary"];
+            [fallbackArgs addObject: @"--primary"];
+        }
+    }
+    if ([args count] == 0) return;
+
+    NSTask *xr = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xrandr" arguments: args];
+    [xr waitUntilExit];
+    if ([xr terminationStatus] != 0 && hasRate) {
+        NSTask *xr2 = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xrandr" arguments: fallbackArgs];
+        [xr2 waitUntilExit];
+    }
+
+    [self _publishScreenBoundsFromLayout: layout];
+}
+
+- (void) _saveFullLayout: (NSArray *)layout
+{
+    if (!layout || [layout count] == 0) return;
+
+    NSMutableString *conf = [NSMutableString stringWithString:
+        @"# Punta OS Multi-Monitor Layout\n# output|mode|x|y|rotate|rate|primary\n"];
+    NSMutableArray *serialized = [NSMutableArray array];
+    NSUInteger i;
+    for (i = 0; i < [layout count]; i++) {
+        NSDictionary *d = [layout objectAtIndex: i];
+        NSString *name = [d objectForKey: @"name"] ?: @"";
+        NSString *mode = [d objectForKey: @"currentMode"] ?: @"";
+        int x = [[d objectForKey: @"x"] intValue];
+        int y = [[d objectForKey: @"y"] intValue];
+        NSString *rot = [d objectForKey: @"rotate"] ?: @"normal";
+        NSString *rate = [d objectForKey: @"rate"] ?: @"";
+        int prim = [[d objectForKey: @"primary"] boolValue] ? 1 : 0;
+        NSString *line = [NSString stringWithFormat: @"%@|%@|%d|%d|%@|%@|%d",
+                          name, mode, x, y, rot, rate, prim];
+        [conf appendFormat: @"%@\n", line];
+        [serialized addObject: line];
+    }
+
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setObject: serialized forKey: @"OS7DisplayLayout"];
+    /* Also keep legacy single-output keys synced to primary monitor */
+    NSDictionary *pOut = [layout objectAtIndex: 0];
+    for (i = 0; i < [layout count]; i++) {
+        if ([[[layout objectAtIndex: i] objectForKey: @"primary"] boolValue]) {
+            pOut = [layout objectAtIndex: i];
+            break;
+        }
+    }
+    [ud setObject: ([pOut objectForKey: @"name"] ?: @"") forKey: @"OS7DisplayOutput"];
+    [ud setObject: ([pOut objectForKey: @"currentMode"] ?: @"") forKey: @"OS7DisplayMode"];
+    [ud setObject: ([pOut objectForKey: @"rotate"] ?: @"normal") forKey: @"OS7DisplayRotate"];
+    [ud setObject: ([pOut objectForKey: @"rate"] ?: @"") forKey: @"OS7DisplayRate"];
+    [ud synchronize];
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *userPrefDir = [NSHomeDirectory() stringByAppendingPathComponent: @"GNUstep/Library/Preferences"];
+    [fm createDirectoryAtPath: userPrefDir withIntermediateDirectories: YES attributes: nil error: NULL];
+    [conf writeToFile: [userPrefDir stringByAppendingPathComponent: @"displays.conf"]
+           atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+
+    [fm createDirectoryAtPath: @"/Library/Preferences" withIntermediateDirectories: YES attributes: nil error: NULL];
+    [conf writeToFile: @"/Library/Preferences/displays.conf"
+           atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+}
+
 - (void) _finishResChange: (NSString *)mode
 {
     NSString *hex = [[NSUserDefaults standardUserDefaults] stringForKey: @"OS7DesktopColor"];
@@ -529,13 +908,14 @@ static NSString *runCap(NSString *cmd)
     [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xsetroot"
                              arguments: [NSArray arrayWithObjects: @"-solid", hex, nil]];
 
-    /* Trigger a clean X11 expose/refresh without tearing down picom mid-redraw */
     runCap(@"command -v xrefresh >/dev/null 2>&1 && xrefresh >/dev/null 2>&1 || true");
+
+    [self _scanXrandr];
+    [self _publishScreenBoundsFromLayout: outputs];
 
     [[NSDistributedNotificationCenter defaultCenter]
         postNotificationName: @"OS7ScreenResized" object: mode];
 
-    [self _scanXrandr];
     [self _syncControlsForSelection];
     [self _recacheAllWindows];
 }
@@ -546,93 +926,62 @@ static NSString *runCap(NSString *cmd)
     [self _syncControlsForSelection];
 }
 
+- (void) onArrangementDragged: (id)sender
+{
+    [self _applyLayout: outputs];
+    [self _saveFullLayout: outputs];
+    [self performSelector: @selector(_finishResChange:) withObject: @"arrange" afterDelay: 0.30];
+}
+
 - (void) onRefresh: (id)sender
 {
     [self _scanXrandr];
     [self _syncControlsForSelection];
 }
 
-- (NSString *) _otherOutputName
-{
-    if ([outputs count] < 2) return nil;
-    NSInteger other = (selectedIndex == 0) ? 1 : 0;
-    return [[outputs objectAtIndex: other] objectForKey: @"name"];
-}
-
-- (void) _applyArrangeFlag: (NSString *)flag
+- (void) onExtendRow: (id)sender
 {
     if ([outputs count] < 2) return;
-    NSString *sel = [[outputs objectAtIndex: selectedIndex] objectForKey: @"name"];
-    NSString *other = [self _otherOutputName];
-    if (!sel || !other) return;
-    [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xrandr"
-                             arguments: [NSArray arrayWithObjects:
-                                         @"--output", sel, @"--auto", flag, other, nil]];
-    [self performSelector: @selector(_finishResChange:) withObject: @"arrange" afterDelay: 0.35];
+    int curX = 0;
+    NSUInteger i;
+    for (i = 0; i < [outputs count]; i++) {
+        NSMutableDictionary *d = [outputs objectAtIndex: i];
+        int w = [[d objectForKey: @"w"] intValue];
+        if (w <= 0) w = 1024;
+        [d setObject: [NSNumber numberWithInt: curX] forKey: @"x"];
+        [d setObject: [NSNumber numberWithInt: 0] forKey: @"y"];
+        curX += w;
+    }
+    [self _applyLayout: outputs];
+    [self _saveFullLayout: outputs];
+    [self performSelector: @selector(_finishResChange:) withObject: @"extend" afterDelay: 0.30];
 }
 
-- (void) onArrangeLeft: (id)sender   { [self _applyArrangeFlag: @"--left-of"]; }
-- (void) onArrangeRight: (id)sender  { [self _applyArrangeFlag: @"--right-of"]; }
-- (void) onArrangeMirror: (id)sender { [self _applyArrangeFlag: @"--same-as"]; }
+- (void) onArrangeMirror: (id)sender
+{
+    if ([outputs count] < 2) return;
+    NSUInteger i;
+    for (i = 0; i < [outputs count]; i++) {
+        NSMutableDictionary *d = [outputs objectAtIndex: i];
+        [d setObject: [NSNumber numberWithInt: 0] forKey: @"x"];
+        [d setObject: [NSNumber numberWithInt: 0] forKey: @"y"];
+    }
+    [self _applyLayout: outputs];
+    [self _saveFullLayout: outputs];
+    [self performSelector: @selector(_finishResChange:) withObject: @"mirror" afterDelay: 0.30];
+}
 
 - (void) onSetPrimary: (id)sender
 {
     if ([outputs count] == 0) return;
-    NSString *sel = [[outputs objectAtIndex: selectedIndex] objectForKey: @"name"];
-    if (!sel) return;
-    [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xrandr"
-                             arguments: [NSArray arrayWithObjects: @"--output", sel, @"--primary", nil]];
-    [self performSelector: @selector(_finishResChange:) withObject: @"primary" afterDelay: 0.35];
-}
-
-- (void) _applyXrandrOutput: (NSString *)outName mode: (NSString *)mode rotate: (NSString *)rot rate: (NSString *)rate
-{
-    if (!outName || !mode) return;
-    if (!rot || [rot length] == 0) rot = @"normal";
-    NSMutableArray *args = [NSMutableArray arrayWithObjects: @"--output", outName, @"--mode", mode, @"--rotate", rot, nil];
-    if (rate && [rate length] > 0) {
-        [args addObject: @"--rate"];
-        [args addObject: rate];
+    NSUInteger i;
+    for (i = 0; i < [outputs count]; i++) {
+        NSMutableDictionary *d = [outputs objectAtIndex: i];
+        [d setObject: [NSNumber numberWithBool: ((NSInteger)i == selectedIndex)] forKey: @"primary"];
     }
-    NSTask *xr = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xrandr" arguments: args];
-    [xr waitUntilExit];
-    if ([xr terminationStatus] != 0 && [args count] > 6) {
-        NSArray *fallback = [NSArray arrayWithObjects: @"--output", outName, @"--mode", mode, @"--rotate", rot, nil];
-        NSTask *xr2 = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xrandr" arguments: fallback];
-        [xr2 waitUntilExit];
-    }
-    int mw = 0, mh = 0;
-    if (sscanf([mode UTF8String], "%dx%d", &mw, &mh) == 2 && mw >= 320 && mh >= 240) {
-        if ([rot isEqualToString: @"left"] || [rot isEqualToString: @"right"]) {
-            int tmp = mw; mw = mh; mh = tmp;
-        }
-        NSString *szStr = [NSString stringWithFormat: @"%d %d\n", mw, mh];
-        [szStr writeToFile: @"/tmp/os7_screen_size" atomically: YES encoding: NSUTF8StringEncoding error: NULL];
-    }
-}
-
-- (void) _saveDisplayOutput: (NSString *)outName mode: (NSString *)mode rotate: (NSString *)rot rate: (NSString *)rate
-{
-    if (!outName || !mode) return;
-    if (!rot) rot = @"normal";
-    if (!rate) rate = @"";
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    [ud setObject: outName forKey: @"OS7DisplayOutput"];
-    [ud setObject: mode forKey: @"OS7DisplayMode"];
-    [ud setObject: rot forKey: @"OS7DisplayRotate"];
-    [ud setObject: rate forKey: @"OS7DisplayRate"];
-    [ud synchronize];
-
-    NSString *conf = [NSString stringWithFormat:
-        @"output=%@\nmode=%@\nrotate=%@\nrate=%@\n", outName, mode, rot, rate];
-    [[NSFileManager defaultManager] createDirectoryAtPath: @"/Library/Preferences"
-                              withIntermediateDirectories: YES
-                                               attributes: nil
-                                                    error: NULL];
-    [conf writeToFile: @"/Library/Preferences/display.conf"
-           atomically: YES
-             encoding: NSUTF8StringEncoding
-                error: NULL];
+    [self _applyLayout: outputs];
+    [self _saveFullLayout: outputs];
+    [self performSelector: @selector(_finishResChange:) withObject: @"primary" afterDelay: 0.30];
 }
 
 - (void) _closeConfirmPanel
@@ -654,21 +1003,21 @@ static NSString *runCap(NSString *cmd)
     if (!confirmLabel) return;
     NSString *fmt = OS7L(@"KeepResolutionFmt", @"Keep resolution %@? Reverting to %@ in %lds...");
     [confirmLabel setStringValue: [NSString stringWithFormat: fmt,
-        pendingMode ?: @"", prevMode ?: @"", (long)confirmSecondsLeft]];
+        pendingSummary ?: @"", prevSummary ?: @"", (long)confirmSecondsLeft]];
 }
 
 - (void) onKeepResolution: (id)sender
 {
     [self _closeConfirmPanel];
-    [self _saveDisplayOutput: pendingOutput mode: pendingMode rotate: pendingRot rate: pendingRate];
+    [self _saveFullLayout: outputs];
 }
 
 - (void) onRevertResolution: (id)sender
 {
     [self _closeConfirmPanel];
-    if (prevOutput && prevMode) {
-        [self _applyXrandrOutput: prevOutput mode: prevMode rotate: prevRot rate: prevRate];
-        [self performSelector: @selector(_finishResChange:) withObject: prevMode afterDelay: 0.35];
+    if (prevLayoutSnapshot && [prevLayoutSnapshot count] > 0) {
+        [self _applyLayout: prevLayoutSnapshot];
+        [self performSelector: @selector(_finishResChange:) withObject: (prevSummary ?: @"revert") afterDelay: 0.35];
     }
 }
 
@@ -734,9 +1083,8 @@ static NSString *runCap(NSString *cmd)
     if ([outputs count] == 0) return;
     NSString *mode = [resPopup titleOfSelectedItem];
     if (!mode) return;
-    NSDictionary *curOut = [outputs objectAtIndex: selectedIndex];
-    NSString *out = [curOut objectForKey: @"name"];
-    if (!out) out = @"Virtual-1";
+    NSMutableDictionary *curOut = [outputs objectAtIndex: selectedIndex];
+
     NSString *rotSel = [rotPopup titleOfSelectedItem];
     NSString *rot = @"normal";
     if ([rotSel hasPrefix: @"90"]) rot = @"left";
@@ -747,6 +1095,8 @@ static NSString *runCap(NSString *cmd)
     NSString *rateVal = @"";
     if ([hzSel hasPrefix: @"60"]) rateVal = @"60";
     else if ([hzSel hasPrefix: @"75"]) rateVal = @"75";
+    else if ([hzSel hasPrefix: @"120"]) rateVal = @"120";
+    else if ([hzSel hasPrefix: @"144"]) rateVal = @"144";
 
     NSString *curMode = [curOut objectForKey: @"currentMode"];
     if (!curMode || [curMode length] == 0) {
@@ -754,29 +1104,32 @@ static NSString *runCap(NSString *cmd)
                    [[curOut objectForKey: @"w"] intValue],
                    [[curOut objectForKey: @"h"] intValue]];
     }
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    NSString *curRot = [ud stringForKey: @"OS7DisplayRotate"];
-    if (!curRot || [curRot length] == 0) curRot = @"normal";
-    NSString *curRate = [ud stringForKey: @"OS7DisplayRate"];
-    if (!curRate) curRate = @"";
+    NSString *curRot = [curOut objectForKey: @"rotate"] ?: @"normal";
 
-    [prevOutput release]; prevOutput = [out copy];
-    [prevMode release];   prevMode = [curMode copy];
-    [prevRot release];    prevRot = [curRot copy];
-    [prevRate release];   prevRate = [curRate copy];
+    [prevLayoutSnapshot release];
+    prevLayoutSnapshot = [[self _snapshotOutputs] retain];
+    [prevSummary release];    prevSummary = [curMode copy];
+    [pendingSummary release]; pendingSummary = [mode copy];
 
-    [pendingOutput release]; pendingOutput = [out copy];
-    [pendingMode release];   pendingMode = [mode copy];
-    [pendingRot release];    pendingRot = [rot copy];
-    [pendingRate release];   pendingRate = [rateVal copy];
+    int mw = 0, mh = 0;
+    if (sscanf([mode UTF8String], "%dx%d", &mw, &mh) == 2 && mw >= 320 && mh >= 240) {
+        if ([rot isEqualToString: @"left"] || [rot isEqualToString: @"right"]) {
+            int tmp = mw; mw = mh; mh = tmp;
+        }
+        [curOut setObject: [NSNumber numberWithInt: mw] forKey: @"w"];
+        [curOut setObject: [NSNumber numberWithInt: mh] forKey: @"h"];
+    }
+    [curOut setObject: mode forKey: @"currentMode"];
+    [curOut setObject: rot forKey: @"rotate"];
+    [curOut setObject: rateVal forKey: @"rate"];
 
-    [self _applyXrandrOutput: out mode: mode rotate: rot rate: rateVal];
+    [self _applyLayout: outputs];
     [self performSelector: @selector(_finishResChange:) withObject: mode afterDelay: 0.35];
 
     if (![mode isEqualToString: curMode] || ![rot isEqualToString: curRot]) {
         [self performSelector: @selector(_showConfirmPanel) withObject: nil afterDelay: 0.45];
     } else {
-        [self _saveDisplayOutput: out mode: mode rotate: rot rate: rateVal];
+        [self _saveFullLayout: outputs];
     }
 }
 @end

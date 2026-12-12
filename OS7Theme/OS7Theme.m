@@ -746,6 +746,91 @@ static NSBezierPath *os7RoundedRectPath(NSRect r, CGFloat rad)
 
 @end
 
+@interface NSSliderCell (OS7SliderTheme)
+- (void) os7_drawBarInside: (NSRect)rect flipped: (BOOL)flipped;
+- (void) os7_drawKnob: (NSRect)knobRect;
+@end
+
+@implementation NSSliderCell (OS7SliderTheme)
+
+- (void) os7_drawBarInside: (NSRect)rect flipped: (BOOL)flipped
+{
+    BOOL horiz = (rect.size.width >= rect.size.height);
+    double minV = [self minValue];
+    double maxV = [self maxValue];
+    double val  = [self doubleValue];
+    double frac = (maxV > minV) ? ((val - minV) / (maxV - minV)) : 0.0;
+    if (frac < 0.0) frac = 0.0;
+    if (frac > 1.0) frac = 1.0;
+
+    if (horiz) {
+        CGFloat trackH = 6.0;
+        CGFloat padX = 6.0;
+        CGFloat trackW = (rect.size.width > padX * 2.0) ? (rect.size.width - padX * 2.0) : rect.size.width;
+        CGFloat trackX = rect.origin.x + ((rect.size.width > padX * 2.0) ? padX : 0.0);
+        CGFloat trackY = rect.origin.y + floor((rect.size.height - trackH) * 0.5);
+        NSRect trackR = NSMakeRect(trackX, trackY, trackW, trackH);
+        NSBezierPath *tp = [NSBezierPath bezierPathWithRoundedRect: trackR xRadius: 3.0 yRadius: 3.0];
+        [[NSColor colorWithCalibratedWhite: 0.86 alpha: 1.0] setFill];
+        [tp fill];
+
+        CGFloat fillW = floor(trackW * frac);
+        if (fillW > 2.0) {
+            NSRect fillR = NSMakeRect(trackX, trackY, fillW, trackH);
+            NSBezierPath *fp = [NSBezierPath bezierPathWithRoundedRect: fillR xRadius: 3.0 yRadius: 3.0];
+            [[NSColor colorWithCalibratedRed: 0.24 green: 0.48 blue: 0.80 alpha: 1.0] setFill];
+            [fp fill];
+        }
+        [[NSColor colorWithCalibratedWhite: 0.45 alpha: 1.0] setStroke];
+        [tp setLineWidth: 1.0];
+        [tp stroke];
+    } else {
+        CGFloat trackW = 6.0;
+        CGFloat padY = 6.0;
+        CGFloat trackH = (rect.size.height > padY * 2.0) ? (rect.size.height - padY * 2.0) : rect.size.height;
+        CGFloat trackY = rect.origin.y + ((rect.size.height > padY * 2.0) ? padY : 0.0);
+        CGFloat trackX = rect.origin.x + floor((rect.size.width - trackW) * 0.5);
+        NSRect trackR = NSMakeRect(trackX, trackY, trackW, trackH);
+        NSBezierPath *tp = [NSBezierPath bezierPathWithRoundedRect: trackR xRadius: 3.0 yRadius: 3.0];
+        [[NSColor colorWithCalibratedWhite: 0.86 alpha: 1.0] setFill];
+        [tp fill];
+
+        CGFloat fillH = floor(trackH * frac);
+        if (fillH > 2.0) {
+            CGFloat fy = flipped ? (trackY + trackH - fillH) : trackY;
+            NSRect fillR = NSMakeRect(trackX, fy, trackW, fillH);
+            NSBezierPath *fp = [NSBezierPath bezierPathWithRoundedRect: fillR xRadius: 3.0 yRadius: 3.0];
+            [[NSColor colorWithCalibratedRed: 0.24 green: 0.48 blue: 0.80 alpha: 1.0] setFill];
+            [fp fill];
+        }
+        [[NSColor colorWithCalibratedWhite: 0.45 alpha: 1.0] setStroke];
+        [tp setLineWidth: 1.0];
+        [tp stroke];
+    }
+}
+
+- (void) os7_drawKnob: (NSRect)knobRect
+{
+    CGFloat kw = (knobRect.size.width < 12.0) ? 14.0 : ((knobRect.size.width > 18.0) ? 14.0 : knobRect.size.width);
+    CGFloat kh = (knobRect.size.height < 14.0) ? 16.0 : ((knobRect.size.height > 20.0) ? 18.0 : knobRect.size.height);
+    CGFloat kx = floor(NSMidX(knobRect) - kw * 0.5) + 0.5;
+    CGFloat ky = floor(NSMidY(knobRect) - kh * 0.5) + 0.5;
+    NSRect kr = NSMakeRect(kx, ky, kw - 1.0, kh - 1.0);
+    NSBezierPath *kp = [NSBezierPath bezierPathWithRoundedRect: kr xRadius: 3.0 yRadius: 3.0];
+    [[NSColor colorWithCalibratedWhite: ([self isEnabled] ? 0.96 : 0.88) alpha: 1.0] setFill];
+    [kp fill];
+    [[NSColor colorWithCalibratedWhite: ([self isEnabled] ? 0.28 : 0.55) alpha: 1.0] setStroke];
+    [kp setLineWidth: 1.0];
+    [kp stroke];
+
+    [[NSColor colorWithCalibratedWhite: 0.55 alpha: 1.0] setStroke];
+    CGFloat cx = floor(NSMidX(kr)) + 0.5;
+    [NSBezierPath strokeLineFromPoint: NSMakePoint(cx - 2.0, ky + 3.5) toPoint: NSMakePoint(cx - 2.0, ky + kh - 4.5)];
+    [NSBezierPath strokeLineFromPoint: NSMakePoint(cx + 2.0, ky + 3.5) toPoint: NSMakePoint(cx + 2.0, ky + kh - 4.5)];
+}
+
+@end
+
 extern void OS7InstallFileDialogs(void);
 
 @interface NSApplication (OS7PuntaInfoPanel)
@@ -911,6 +996,16 @@ static void os7ShowPuntaInfoPanel(NSDictionary *options)
         Method newArr  = class_getInstanceMethod([NSScroller class], @selector(os7_drawArrow:highlight:));
         if (origArr && newArr) {
             method_exchangeImplementations(origArr, newArr);
+        }
+        Method origSBar = class_getInstanceMethod([NSSliderCell class], @selector(drawBarInside:flipped:));
+        Method newSBar  = class_getInstanceMethod([NSSliderCell class], @selector(os7_drawBarInside:flipped:));
+        if (origSBar && newSBar) {
+            method_exchangeImplementations(origSBar, newSBar);
+        }
+        Method origSKnob = class_getInstanceMethod([NSSliderCell class], @selector(drawKnob:));
+        Method newSKnob  = class_getInstanceMethod([NSSliderCell class], @selector(os7_drawKnob:));
+        if (origSKnob && newSKnob) {
+            method_exchangeImplementations(origSKnob, newSKnob);
         }
         Method origOrd = class_getInstanceMethod([NSWindow class], @selector(orderWindow:relativeTo:));
         Method newOrd  = class_getInstanceMethod([NSWindow class], @selector(os7_orderWindow:relativeTo:));
@@ -1399,7 +1494,11 @@ static void os7ShowPuntaInfoPanel(NSDictionary *options)
 
 - (void) _onRequestMenuExport: (NSNotification *)notif
 {
-    [self exportCurrentMenu];
+    static NSTimeInterval lastReqExport = 0.0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if ((now - lastReqExport) < 0.12) return;
+    lastReqExport = now;
+    [self performSelector: @selector(exportCurrentMenu) withObject: nil afterDelay: 0.02];
 }
 
 - (void) _appDidActivate: (NSNotification *)notif

@@ -417,14 +417,17 @@ static NSString *os7FmtTime(double secs)
         @"--idle=yes",
         @"--no-terminal",
         @"--keep-open=yes",
-        @"--force-window=no",
+        @"--force-window=yes",
+        @"--vo=x11",
+        @"--hwdec=no",
+        @"--ao=pulse,pipewire,alsa",
         [NSString stringWithFormat: @"--wid=%lu", wid],
         [NSString stringWithFormat: @"--input-ipc-server=%@", ipcSockPath],
         nil]];
     [mpvTask launch];
 
     int i;
-    for (i = 0; i < 20; i++) {
+    for (i = 0; i < 40; i++) {
         if ([[NSFileManager defaultManager] fileExistsAtPath: ipcSockPath]) break;
         usleep(50000);
     }

@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# ============================================================================
+# os7build / punta-build — Punta OS Application Build & Scaffold Toolchain
+# Usage:
+#   os7build new <AppName>      Create a new native Punta OS app project
+#   os7build build [dir]        Build the .app bundle using GNUstep + Punta SDK
+#   os7build run [dir]          Build (if needed) and launch the .app
+#   os7build install [dir]      Install .app into /Applications (or ~/Applications)
+#   os7build clean [dir]        Clean build artifacts
+# ============================================================================
+set -e
+
+VERSION="1.0.0"
+GNUSTEP_SH="/usr/share/GNUstep/Makefiles/GNUstep.sh"
+SDK_INC="/Library/SDK/include"
+
+usage() {
+    cat <<EOF
+Punta OS SDK Toolchain (os7build / punta-build) v${VERSION}
+
+Usage:
+  os7build new <AppName>      Scaffold a new Punta OS .app project
+  os7build build [dir]        Build the .app bundle in [dir] (default: .)
+  os7build run [dir]          Build and run the .app bundle
+  os7build install [dir]      Install built .app into /Applications (or ~/Applications)
+  os7build clean [dir]        Clean build artifacts
+  os7build --version          Print version
+  os7build --help             Show this help
+EOF
+}
+
+source_gnustep() {
+    if [ -f "$GNUSTEP_SH" ]; then
+        # shellcheck disable=SC1090
+        . "$GNUSTEP_SH"
+    else
+        echo "Error: GNUstep Makefiles not found at $GNUSTEP_SH" >&2
+        exit 1
+    fi
+}
+
+cmd_new() {
+    local app="$1"
+    if [ -z "$app" ]; then
+        echo "Error: Missing <AppName>. Example: os7build new MyPuntaApp" >&2
+        exit 1
+    fi
+    if ! printf '%s' "$app" | grep -Eq '^[A-Za-z][A-Za-z0-9_-]*$'; then
+        echo "Error: Invalid app name '$app'. Use letters, digits, '_' or '-'." >&2
+        exit 1
+    fi
+    if [ -e "$app" ]; then
+        echo "Error: Directory '$app' already exists." >&2
+        exit 1
+    fi
+
+    mkdir -p "$app"
+
+    cat > "$app/GNUmakefile" <<EOF
+include \$(GNUSTEP_MAKEFILES)/common.make
+
+APP_NAME = ${app}
+${app}_OBJC_FILES = main.m
+${app}_RESOURCE_FILES = ${app}Info.plist
+ADDITIONAL_OBJCFLAGS += -I${SDK_INC} -I${SDK_INC}/OS7Kit
+ADDITIONAL_GUI_LIBS += -lm
+
+include \$(GNUSTEP_MAKEFILES)/application.make
+EOF
+
+    cat > "$app/${app}Info.plist" <<EOF
+{
+    ApplicationName = "${app}";
+    ApplicationDescription = "Native Punta OS Application";
+    ApplicationVersion = "1.0";
+    NSExecutable = "${app}";
+    NSPrincipalClass = "NSApplication";
+}
+EOF
+
+    cat > "$app/main.m" <<EOF
+#import <OS7Kit/PuntaSDK.h>
+
+@interface ${app}Controller : NSObject <NSApplicationDelegate>
+{
+    NSWindow *win;
+    NSTextField *label;
+}
+@end
+
+@implementation ${app}Controller
+
+- (void) applicationDidFinishLaunching: (NSNotification *)notif
+{
+    win = puntaStandardWindow(@"${app}", 460.0, 280.0);
+    NSView *cv = [win contentView];
+
+    label = [[[NSTextField alloc] initWithFrame: NSMakeRect(24, 150, 412, 60)] autorelease];
+    [label setStringValue: @"Welcome to ${app} on Punta OS!"];
+    [label setAlignment: NSCenterTextAlignment];
+    [label setFont: [NSFont boldSystemFontOfSize: 15.0]];
+    [label setBezeled: NO];
+    [label setDrawsBackground: NO];
+    [label setEditable: NO];
+    [label setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+    [cv addSubview: label];
+
+    NSButton *btn = [[[NSButton alloc] initWithFrame: NSMakeRect(150, 76, 160, 32)] autorelease];
+    [btn setTitle: @"Send Notification"];
+    [btn setTarget: self];
+    [btn setAction: @selector(onNotify:)];
+    [btn setAutoresizingMask: NSViewMinXMargin | NSViewMaxXMargin];
+    [cv addSubview: btn];
+
+    [win makeKeyAndOrderFront: nil];
+}
+
+- (void) onNotify: (id)sender
+{
+    puntaNotify(@"${app}", @"Hello from your native Punta OS app!");
+}
+
+- (BOOL) applicationShouldTerminateAfterLastWindowClosed: (NSApplication *)app
+{
+    return YES;
+}
+
+@end
+
+int main(int argc, const char **argv)
+{
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    ${app}Controller *ctrl = [[${app}Controller alloc] init];
+    int rc = puntaRunApp(ctrl, @"${app}");
+    [ctrl release];
+    [pool release];
+    return rc;
+}
+EOF
+
+    echo "Created Punta OS app project in ./${app}/"
+    echo "Next steps:"
+    echo "  cd ${app}"
+    echo "  os7build build"
+    echo "  os7build run"
+}
+
+find_app_bundle() {
+    local dir="$1"
+    local bundle
+    bundle=$(find "$dir" -maxdepth 1 -type d -name '*.app' | head -n 1)
+    printf '%s' "$bundle"
+}
+
+cmd_build() {
+    local dir="${1:-.}"
+    source_gnustep
+    make -C "$dir"
+}
+
+cmd_clean() {
+    local dir="${1:-.}"
+    source_gnustep
+    make -C "$dir" clean
+}
+
+cmd_install() {
+    local dir="${1:-.}"
+    local bundle
+    bundle=$(find_app_bundle "$dir")
+    if [ -z "$bundle" ]; then
+        cmd_build "$dir"
+        bundle=$(find_app_bundle "$dir")
+    fi
+    if [ -z "$bundle" ]; then
+        echo "Error: No .app bundle found in '$dir'." >&2
+        exit 1
+    fi
+    local name
+    name=$(basename "$bundle")
+    local target_dir="/Applications"
+    if [ ! -w "$target_dir" ]; then
+        target_dir="$HOME/Applications"
+        mkdir -p "$target_dir"
+    fi
+    rm -rf "$target_dir/$name"
+    cp -a "$bundle" "$target_dir/$name"
+    echo "Installed $name -> $target_dir/$name"
+}
+
+cmd_run() {
+    local dir="${1:-.}"
+    local bundle
+    bundle=$(find_app_bundle "$dir")
+    if [ -z "$bundle" ]; then
+        cmd_build "$dir"
+        bundle=$(find_app_bundle "$dir")
+    fi
+    if [ -z "$bundle" ]; then
+        echo "Error: No .app bundle found in '$dir'." >&2
+        exit 1
+    fi
+    exec openapp "$bundle"
+}
+
+case "${1:-}" in
+    new)            shift; cmd_new "$@" ;;
+    build)          shift; cmd_build "$@" ;;
+    run)            shift; cmd_run "$@" ;;
+    install)        shift; cmd_install "$@" ;;
+    clean)          shift; cmd_clean "$@" ;;
+    --version|-v)   echo "os7build ${VERSION}" ;;
+    --help|-h|"")   usage ;;
+    *)
+        echo "Unknown command: $1" >&2
+        usage
+        exit 1
+        ;;
+esac

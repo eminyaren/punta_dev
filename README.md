@@ -45,6 +45,26 @@
 - **`OS7Activity/`**: Sistem ve süreç izleyici.
 - **`OS7Calendar/`**: Takvim uygulaması.
 - **`OS7Software/`**: Paket ve uygulama yöneticisi.
+- **`sdk/` & `OS7Kit/PuntaSDK.h`**: Punta OS Geliştirici SDK'sı (`os7build` / `punta-build` CLI, `HelloPunta` şablon uygulaması, `/Library/SDK`).
+- **`tests/`**: Otomatik doğrulama ve hijyen test paketi (`make test`).
+
+---
+
+## Donanım, Performans & Test
+
+- **Gerçek Donanım & Düşük RAM:** `punta-zram.service` (otomatik sıkıştırılmış RAM takası), `OS7Web` donanımsal GPU/VA-API algılama + disk önbellekli medya tamponu + Uyuyan Sekmeler, yerleşik **Bluetooth Yöneticisi** (`OS7Settings → Ağ → Bluetooth`) ve oturum açılışında otomatik çift ekran (`xrandr`) desteği.
+- **Otomatik Testler:**
+  ```bash
+  make test
+  ```
+
+---
+
+## Yol Haritası (Sıradaki Adımlar)
+- **Punta Kurulum Sihirbazı (`OS7Installer`):** Live ortamdan SSD/HDD'ye grafik kurulum.
+- **İsteğe Bağlı `Punta Recovery` Bölümü (~2 GB, varsayılan açık):** İnternet ve USB olmadan açılışta (`Esc`/`Shift`) onarım ve sıfırdan temiz kurulum.
+- **Başlangıç Diski (`Startup Disk`):** Ayarlar → Sistem içinden UEFI (`efibootmgr`) / GRUB2 açılış diski seçme ve Kurtarma Modunda yeniden başlatma.
+- **Küçük Boy İkonlar (`16x16`, `24x24`):** İleride eklenecek tamamlayıcı Punta simge boyutları.
 
 ---
 

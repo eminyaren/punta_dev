@@ -94,8 +94,10 @@ export LC_ALL=C.UTF-8
 apt-get update
 apt-get install -y --no-install-recommends \
     linux-image-amd64 live-boot systemd-sysv dbus dbus-x11 udev \
+    firmware-amd-graphics firmware-intel-graphics firmware-nvidia-graphics firmware-misc-nonfree firmware-iwlwifi firmware-realtek firmware-brcm80211 \
     plymouth plymouth-themes \
-    xserver-xorg-core xserver-xorg-input-all \
+    xserver-xorg-core xserver-xorg-input-all libgl1-mesa-dri \
+    xserver-xorg-video-amdgpu xserver-xorg-video-ati \
     xserver-xorg-video-vmware xserver-xorg-video-vesa xserver-xorg-video-fbdev xserver-xorg-video-qxl \
     xinit x11-xserver-utils x11-utils x11-apps xinput xclip xdg-utils picom \
     build-essential pkg-config gcc gobjc libcrypt-dev \
@@ -108,9 +110,11 @@ apt-get install -y --no-install-recommends \
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
     gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
     gstreamer1.0-libav gstreamer1.0-gl gstreamer1.0-pulseaudio gstreamer1.0-alsa \
-    mpv pipewire pipewire-pulse pipewire-alsa wireplumber pulseaudio-utils alsa-utils \
+    gstreamer1.0-vaapi mesa-va-drivers \
+    mpv pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth pulseaudio-utils alsa-utils \
     udisks2 dosfstools exfatprogs ntfs-3g eject \
-    network-manager wpasupplicant iproute2 iputils-ping sshfs cifs-utils bluez cups-client \
+    parted gdisk e2fsprogs squashfs-tools rsync efibootmgr grub-efi-amd64-bin grub-pc-bin grub2-common os-prober \
+    network-manager wpasupplicant iproute2 iputils-ping sshfs cifs-utils bluez rfkill cups-client \
     sudo polkitd pkexec libpolkit-agent-1-dev locales fontconfig fonts-dejavu-core fonts-liberation fonts-noto-color-emoji \
     ca-certificates curl wget tar gzip bzip2 xz-utils zstd zip unzip 7zip libarchive-tools \
     pciutils usbutils python3 procps psmisc
@@ -151,8 +155,10 @@ OS7_USER=os7 OS7_AUTOLOGIN=0 bash /tmp/os7-src/vm/install_os7.sh
 # Plymouth OS7 Gemini acilis ekrani kurulumu
 bash /tmp/os7-src/plymouth/install_plymouth.sh
 
-# NetworkManager acik olsun
+# NetworkManager ve Bluetooth servisleri acik olsun
 systemctl enable NetworkManager 2>/dev/null || true
+systemctl enable bluetooth 2>/dev/null || true
+apt-get install -y --no-install-recommends intel-media-va-driver 2>/dev/null || true
 
 # Imaj boyutunu kucultmek icin kaynak ve apt onbellegi temizligi
 rm -rf /tmp/os7-src

@@ -3,21 +3,35 @@
 
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 /* ============================================================================
- * OS7Kit Live Screen Geometry (immune to stale GNUstep NSScreen after xrandr)
- * Reads live screen size published by os7wm in /tmp/os7_screen_size and returns
- * an NSRect in GNUstep's Cocoa coordinate space:
- *   NSMinY(sr) == bottom edge of live screen
- *   NSMaxY(sr) == top edge of live screen
- *   NSMinX(sr) == 0, NSMaxX(sr) == live width
+ * OS7Kit Live Screen Geometry (Multi-Monitor Aware, Per-User Runtime Dir)
+ * - os7VirtualScreenFrame(): Full X11 virtual desktop bounding box across all
+ *   connected monitors (used by OS7Finder desktop canvas).
+ * - os7LiveScreenFrame(): Primary monitor geometry in GNUstep Cocoa coordinates
+ *   (used by OS7Dock, OS7MenuServer, OS7Greeter, and centered windows so Dock
+ *   and menu bar never split across two monitors).
  * ============================================================================ */
-static inline NSRect os7LiveScreenFrame(void)
+static inline void os7ScreenRuntimePath(char *buf, size_t sz, const char *name)
+{
+    const char *xdg = getenv("XDG_RUNTIME_DIR");
+    if (xdg && xdg[0] == '/') {
+        snprintf(buf, sz, "%s/punta/%s", xdg, name);
+    } else {
+        snprintf(buf, sz, "/tmp/punta-rt-%d/%s", (int)getuid(), name);
+    }
+}
+
+static inline NSRect os7VirtualScreenFrame(void)
 {
     NSRect cached = [[NSScreen mainScreen] frame];
     CGFloat lw = cached.size.width;
     CGFloat lh = cached.size.height;
-    FILE *fp = fopen("/tmp/os7_screen_size", "r");
+    char path[256];
+    os7ScreenRuntimePath(path, sizeof(path), "screen_size");
+    FILE *fp = fopen(path, "r");
     if (fp) {
         int rw = 0, rh = 0;
         if (fscanf(fp, "%d %d", &rw, &rh) == 2 && rw >= 320 && rh >= 240) {
@@ -27,6 +41,25 @@ static inline NSRect os7LiveScreenFrame(void)
         fclose(fp);
     }
     return NSMakeRect(0.0, cached.size.height - lh, lw, lh);
+}
+
+static inline NSRect os7LiveScreenFrame(void)
+{
+    NSRect cached = [[NSScreen mainScreen] frame];
+    char path[256];
+    os7ScreenRuntimePath(path, sizeof(path), "primary_screen");
+    FILE *pfp = fopen(path, "r");
+    if (pfp) {
+        int px = 0, py = 0, pw = 0, ph = 0;
+        if (fscanf(pfp, "%d %d %d %d", &px, &py, &pw, &ph) == 4 && pw >= 320 && ph >= 240) {
+            fclose(pfp);
+            /* X11 (px, py) top-left -> GNUstep Cocoa bottom-left */
+            CGFloat cocoaY = cached.size.height - (CGFloat)(py + ph);
+            return NSMakeRect((CGFloat)px, cocoaY, (CGFloat)pw, (CGFloat)ph);
+        }
+        fclose(pfp);
+    }
+    return os7VirtualScreenFrame();
 }
 
 static inline NSRect os7LiveVisibleFrame(void)

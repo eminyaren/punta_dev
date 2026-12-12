@@ -123,6 +123,7 @@ def test_shell_scripts():
         "vm/install_os7.sh",
         "vm/os7-session",
         "vm/os7-dm",
+        "sdk/os7build",
     ]
     for rel in scripts:
         p = os.path.join(ROOT, rel)
@@ -174,6 +175,16 @@ def test_security_api_presence():
             ok(f"OS7Security.h exports {sym}")
         else:
             fail(f"OS7Security.h missing {sym}")
+    sdk_path = os.path.join(ROOT, "OS7Kit/PuntaSDK.h")
+    if os.path.exists(sdk_path):
+        stxt = open(sdk_path).read()
+        for sym in ("puntaStandardWindow", "puntaStandardMainMenu", "puntaNotify", "puntaRunApp"):
+            if sym in stxt:
+                ok(f"PuntaSDK.h exports {sym}")
+            else:
+                fail(f"PuntaSDK.h missing {sym}")
+    else:
+        fail("Missing OS7Kit/PuntaSDK.h")
 
 
 def main():

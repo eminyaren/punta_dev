@@ -22,7 +22,6 @@ fi
 
 mkdir -p /usr/local/share/os7
 cat > /usr/local/share/os7/picom.conf <<'EOF'
-backend = "xrender";
 vsync = false;
 use-damage = false;
 unredir-if-possible = false;
@@ -59,7 +58,7 @@ cd "$SRC_ROOT/OS7Theme" && make clean && make && make install
 
 echo ">>> [3/5] OS7 Uygulamaları (MenuServer, Dock, Finder, Web, Greeter, Activity, Notes, Terminal, Settings, Preview, Screenshot, Archive, Player, Software, Calendar) /Applications altına kuruluyor..."
 mkdir -p /Applications /usr/local/lib/GNUstep/Applications
-for app in OS7MenuServer OS7Dock OS7Finder OS7Web OS7Greeter OS7Activity OS7Notes OS7Terminal OS7Settings OS7Preview OS7Screenshot OS7Archive OS7Player OS7Software OS7Calendar; do
+for app in OS7MenuServer OS7Dock OS7Finder OS7Web OS7Greeter OS7Activity OS7Notes OS7Terminal OS7Settings OS7Preview OS7Screenshot OS7Archive OS7Player OS7Software OS7Calendar OS7Installer; do
     echo "  -> $app"
     cd "$SRC_ROOT/$app"
     make clean
@@ -72,6 +71,10 @@ for app in OS7MenuServer OS7Dock OS7Finder OS7Web OS7Greeter OS7Activity OS7Note
     rm -rf "/usr/local/lib/GNUstep/Applications/$app.app" 2>/dev/null || true
     ln -sfn "/Applications/$app.app" "/usr/local/lib/GNUstep/Applications/$app.app"
 done
+if [ -f "$SRC_ROOT/OS7Installer/punta-install-backend" ]; then
+    install -d /usr/local/sbin
+    install -m 755 "$SRC_ROOT/OS7Installer/punta-install-backend" /usr/local/sbin/punta-install-backend
+fi
 
 echo ">>> [4/5] OS7PrefPanes (OS7Settings modülleri) derlenip kuruluyor..."
 cd "$SRC_ROOT/OS7PrefPanes" && make clean && make && make install
@@ -143,6 +146,18 @@ install -m 755 "$SRC_ROOT/vm/os7-session" /usr/local/bin/os7-session
 install -m 755 "$SRC_ROOT/vm/os7-dm" /usr/local/bin/os7-dm
 install -m 755 "$SRC_ROOT/vm/os7-automount" /usr/local/bin/os7-automount
 install -m 755 "$SRC_ROOT/vm/os7-run-as-root" /usr/local/bin/os7-run-as-root
+
+# Punta OS Geliştirici SDK (/Library/SDK + os7build / punta-build)
+if [ -f "$SRC_ROOT/sdk/os7build" ]; then
+    install -m 755 "$SRC_ROOT/sdk/os7build" /usr/local/bin/os7build
+    ln -sf /usr/local/bin/os7build /usr/local/bin/punta-build
+    mkdir -p /Library/SDK/include/OS7Kit /Library/SDK/include/OS7Icons /Library/SDK/templates
+    cp -a "$SRC_ROOT/OS7Kit/"*.h /Library/SDK/include/OS7Kit/ 2>/dev/null || true
+    cp -a "$SRC_ROOT/OS7Icons/"*.h /Library/SDK/include/OS7Icons/ 2>/dev/null || true
+    if [ -d "$SRC_ROOT/sdk/templates" ]; then
+        cp -a "$SRC_ROOT/sdk/templates/"* /Library/SDK/templates/ 2>/dev/null || true
+    fi
+fi
 
 # XSession girişi (LightDM / Display Manager uyumluluğu için)
 mkdir -p /usr/share/xsessions
@@ -294,6 +309,23 @@ WantedBy=swap.target
 SEOF
 systemctl enable punta-zram.service 2>/dev/null || true
 systemctl daemon-reload 2>/dev/null || true
+
+# WirePlumber 0.5: os7-dm (logind seat olmadan) oturumlarında Bluetooth A2DP/HFP sesini etkinleştir
+mkdir -p /etc/wireplumber/wireplumber.conf.d
+cat > /etc/wireplumber/wireplumber.conf.d/50-punta-bluez.conf <<'WPEOF'
+monitor.bluez.properties = {
+  bluez5.enable-sbc-xq = true
+  bluez5.enable-msbc = true
+  bluez5.enable-hw-volume = true
+}
+
+wireplumber.profiles = {
+  main = {
+    monitor.bluez.seat-monitoring = disabled
+  }
+}
+WPEOF
+usermod -aG audio,video,bluetooth,netdev "$OS7_USER" 2>/dev/null || true
 
 echo "============================================================"
 echo "  Punta OS Kalıcı Kurulum Tamamlandı!"

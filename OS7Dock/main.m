@@ -118,6 +118,10 @@ static void os7ActivateXWindow(unsigned long wid)
 @implementation OS7DockWindow
 - (BOOL) canBecomeKeyWindow  { return YES; }
 - (BOOL) canBecomeMainWindow { return NO; }
+- (NSRect) constrainFrameRect: (NSRect)frameRect toScreen: (NSScreen *)screen
+{
+    return frameRect;
+}
 @end
 
 /* ============================================================================
@@ -1302,7 +1306,7 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
         if (dockW > sw - 20.0) dockW = sw - 20.0;
     }
 
-    CGFloat dockX = floor((sw - dockW) / 2.0);
+    CGFloat dockX = sr.origin.x + floor((sw - dockW) / 2.0);
     CGFloat dockY = NSMinY(sr) + DOCK_MARGIN_Y;
 
     [dockWin setFrame: NSMakeRect(dockX, dockY, dockW, dockH) display: YES];
@@ -1470,7 +1474,11 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
     CGFloat expectedDockY = NSMinY(sr) + DOCK_MARGIN_Y;
 
     NSRect df = [dockWin frame];
-    df.origin.x = floor((sw - df.size.width) * 0.5);
+    CGFloat expectedDockX = sr.origin.x + floor((sw - df.size.width) * 0.5);
+    if (!isAutoHidden && (fabs(df.origin.x - expectedDockX) > 2.0 || fabs(df.origin.y - expectedDockY) > 2.0)) {
+        [dockWin setFrameOrigin: NSMakePoint(expectedDockX, expectedDockY)];
+    }
+    df.origin.x = expectedDockX;
     if (!isAutoHidden) df.origin.y = expectedDockY;
 
     BOOL autoHide = [[NSUserDefaults standardUserDefaults] boolForKey: @"DockAutoHide"];

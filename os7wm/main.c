@@ -79,11 +79,7 @@ void setup_atoms(void) {
         net_wm_name,
         net_frame_extents,
         net_client_list,
-        net_wm_state,
         net_wm_state_fullscreen,
-        net_wm_state_max_vert,
-        net_wm_state_max_horz,
-        net_wm_state_modal,
         net_number_of_desktops,
         net_current_desktop,
         net_wm_desktop,
@@ -145,13 +141,13 @@ int main(int argc, char **argv) {
     Cursor default_cursor = XCreateFontCursor(dpy, XC_left_ptr);
     XDefineCursor(dpy, root, default_cursor);
 
-    setup_atoms();
-    scan_existing_windows();
     {
         int sw = 0, sh = 0;
         get_live_screen_size(&sw, &sh);
         handle_screen_resize(sw, sh);
     }
+    setup_atoms();
+    scan_existing_windows();
 
     /* Global kısayollar: Alt+Enter, Alt+Tab, Alt+Shift+Q ve GNUstep Alt+Q/H/N/W */
     XGrabKey(dpy, XKeysymToKeycode(dpy, XK_Return), Mod1Mask, root,

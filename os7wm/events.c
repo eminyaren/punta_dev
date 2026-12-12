@@ -1,17 +1,115 @@
 #include "os7wm.h"
+#include <sys/stat.h>
 #include <X11/XF86keysym.h>
+
+typedef struct {
+    int x, y, w, h;
+    bool is_primary;
+} MonitorRect;
 
 static Time last_click_time = 0;
 static Window last_click_win = None;
+static int prim_x = 0, prim_y = 0, prim_w = 0, prim_h = 0;
+static MonitorRect monitors[16];
+static int num_monitors = 0;
+
+static void query_primary_monitor(int nw, int nh, int *px, int *py, int *pw, int *ph) {
+    *px = 0; *py = 0; *pw = nw; *ph = nh;
+    num_monitors = 0;
+    FILE *fp = popen("xrandr --query 2>/dev/null", "r");
+    if (!fp) return;
+    char line[512];
+    bool found_primary = false;
+    while (fgets(line, sizeof(line), fp)) {
+        if (!strstr(line, " connected")) continue;
+        bool is_primary = (strstr(line, " primary ") != NULL);
+        /* Match WxH+X+Y token */
+        char *p = line;
+        while (*p) {
+            int w = 0, h = 0, x = 0, y = 0;
+            if (sscanf(p, "%dx%d+%d+%d", &w, &h, &x, &y) == 4 && w >= 320 && h >= 240) {
+                if (num_monitors < 16) {
+                    monitors[num_monitors].x = x;
+                    monitors[num_monitors].y = y;
+                    monitors[num_monitors].w = w;
+                    monitors[num_monitors].h = h;
+                    monitors[num_monitors].is_primary = is_primary;
+                    num_monitors++;
+                }
+                if (is_primary || (!found_primary && num_monitors == 1)) {
+                    *px = x; *py = y; *pw = w; *ph = h;
+                    if (is_primary) found_primary = true;
+                }
+                break;
+            }
+            while (*p && *p != ' ') p++;
+            while (*p == ' ') p++;
+        }
+    }
+    pclose(fp);
+    if (num_monitors > 0 && !found_primary) {
+        monitors[0].is_primary = true;
+    }
+}
+
+void get_monitor_for_point(int cx, int cy, int *mx, int *my, int *mw, int *mh, bool *is_primary) {
+    for (int i = 0; i < num_monitors; i++) {
+        if (cx >= monitors[i].x && cx < monitors[i].x + monitors[i].w &&
+            cy >= monitors[i].y && cy < monitors[i].y + monitors[i].h) {
+            if (mx) *mx = monitors[i].x;
+            if (my) *my = monitors[i].y;
+            if (mw) *mw = monitors[i].w;
+            if (mh) *mh = monitors[i].h;
+            if (is_primary) *is_primary = monitors[i].is_primary;
+            return;
+        }
+    }
+    if (prim_w > 0 && prim_h > 0) {
+        if (mx) *mx = prim_x;
+        if (my) *my = prim_y;
+        if (mw) *mw = prim_w;
+        if (mh) *mh = prim_h;
+        if (is_primary) *is_primary = true;
+        return;
+    }
+    int sw = 0, sh = 0;
+    get_live_screen_size(&sw, &sh);
+    if (mx) *mx = 0;
+    if (my) *my = 0;
+    if (mw) *mw = sw;
+    if (mh) *mh = sh;
+    if (is_primary) *is_primary = true;
+}
 
 void handle_screen_resize(int nw, int nh) {
     if (nw <= 0 || nh <= 0) return;
+    int px = 0, py = 0, pw = nw, ph = nh;
+    query_primary_monitor(nw, nh, &px, &py, &pw, &ph);
+    prim_x = px; prim_y = py; prim_w = pw; prim_h = ph;
     {
-        FILE *sfp = fopen("/tmp/os7_screen_size.tmp", "w");
+        char dir[256], s_tmp[300], s_dst[280], p_tmp[300], p_dst[280];
+        const char *xdg = getenv("XDG_RUNTIME_DIR");
+        if (xdg && xdg[0] == '/') {
+            snprintf(dir, sizeof(dir), "%s/punta", xdg);
+        } else {
+            snprintf(dir, sizeof(dir), "/tmp/punta-rt-%d", (int)getuid());
+        }
+        mkdir(dir, 0700);
+        os7_runtime_path(s_dst, sizeof(s_dst), "screen_size");
+        snprintf(s_tmp, sizeof(s_tmp), "%s.tmp", s_dst);
+        FILE *sfp = fopen(s_tmp, "w");
         if (sfp) {
             fprintf(sfp, "%d %d\n", nw, nh);
             fclose(sfp);
-            rename("/tmp/os7_screen_size.tmp", "/tmp/os7_screen_size");
+            rename(s_tmp, s_dst);
+        }
+        os7_runtime_path(p_dst, sizeof(p_dst), "primary_screen");
+        snprintf(p_tmp, sizeof(p_tmp), "%s.tmp", p_dst);
+        FILE *pfp = fopen(p_tmp, "w");
+        if (pfp) {
+            fprintf(pfp, "%d %d %d %d\n", px, py, pw, ph);
+            fclose(pfp);
+            rename(p_tmp, p_dst);
         }
     }
     if (desktop_win != None) {
@@ -19,16 +117,16 @@ void handle_screen_resize(int nw, int nh) {
         XLowerWindow(dpy, desktop_win);
     }
     if (menu_server_win != None) {
-        XMoveResizeWindow(dpy, menu_server_win, 0, 0, nw, 24);
+        XMoveResizeWindow(dpy, menu_server_win, px, py, pw, 24);
         XRaiseWindow(dpy, menu_server_win);
     }
     if (dock_win != None) {
         XWindowAttributes dwa;
         if (XGetWindowAttributes(dpy, dock_win, &dwa)) {
-            int dx = (nw - dwa.width) / 2;
-            if (dx < 0) dx = 0;
-            int dy = nh - dwa.height - 6;
-            if (dy < 24) dy = 24;
+            int dx = px + (pw - dwa.width) / 2;
+            if (dx < px) dx = px;
+            int dy = py + ph - dwa.height - 6;
+            if (dy < py + 24) dy = py + 24;
             XMoveWindow(dpy, dock_win, dx, dy);
             XRaiseWindow(dpy, dock_win);
         }
@@ -272,10 +370,14 @@ void handle_event(XEvent *ev) {
                         if (!(mask & CWWidth)) dw = dwa.width;
                         if (!(mask & CWHeight)) dh = dwa.height;
                     }
-                    wc.x = (sw - dw) / 2;
-                    if (wc.x < 0) wc.x = 0;
-                    wc.y = sh - dh - 6;
-                    if (wc.y < 24) wc.y = 24;
+                    int px = (prim_w > 0) ? prim_x : 0;
+                    int py = (prim_h > 0) ? prim_y : 0;
+                    int pw = (prim_w > 0) ? prim_w : sw;
+                    int ph = (prim_h > 0) ? prim_h : sh;
+                    wc.x = px + (pw - dw) / 2;
+                    if (wc.x < px) wc.x = px;
+                    wc.y = py + ph - dh - 6;
+                    if (wc.y < py + 24) wc.y = py + 24;
                     mask |= CWX | CWY;
                 } else if (cre->window == desktop_win ||
                     (cre->width >= sw - 10 && cre->height >= sh - 40)) {

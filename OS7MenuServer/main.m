@@ -1306,6 +1306,98 @@ static void os7SetBacklightPct(int pct)
 
 @end
 
+@interface OS7PopoverSlider : NSSlider
+@end
+
+@implementation OS7PopoverSlider
+- (void) drawRect: (NSRect)dirty
+{
+    NSRect b = [self bounds];
+    CGFloat knobW = 14.0;
+    CGFloat knobH = MIN(18.0, b.size.height - 2.0);
+    CGFloat trackX = knobW * 0.5;
+    CGFloat trackW = MAX(10.0, b.size.width - knobW);
+    CGFloat trackH = 6.0;
+    CGFloat trackY = floor((b.size.height - trackH) * 0.5);
+
+    double minV = [self minValue];
+    double maxV = [self maxValue];
+    double val  = [self doubleValue];
+    double frac = (maxV > minV) ? ((val - minV) / (maxV - minV)) : 0.0;
+    if (frac < 0.0) frac = 0.0;
+    if (frac > 1.0) frac = 1.0;
+
+    /* Recessed track */
+    NSRect trackR = NSMakeRect(trackX, trackY, trackW, trackH);
+    NSBezierPath *tp = [NSBezierPath bezierPathWithRoundedRect: trackR xRadius: 3.0 yRadius: 3.0];
+    [[NSColor colorWithCalibratedWhite: 0.86 alpha: 1.0] setFill];
+    [tp fill];
+
+    /* Filled active portion */
+    CGFloat fillW = floor(trackW * frac);
+    if (fillW > 2.0) {
+        NSRect fillR = NSMakeRect(trackX, trackY, fillW, trackH);
+        NSBezierPath *fp = [NSBezierPath bezierPathWithRoundedRect: fillR xRadius: 3.0 yRadius: 3.0];
+        [[NSColor colorWithCalibratedRed: 0.24 green: 0.48 blue: 0.80 alpha: 1.0] setFill];
+        [fp fill];
+    }
+
+    [[NSColor colorWithCalibratedWhite: 0.45 alpha: 1.0] setStroke];
+    [tp setLineWidth: 1.0];
+    [tp stroke];
+
+    /* High-contrast Platinum thumb knob */
+    CGFloat knobX = floor(trackX + trackW * frac - knobW * 0.5);
+    CGFloat knobY = floor((b.size.height - knobH) * 0.5);
+    NSRect knobR = NSMakeRect(knobX + 0.5, knobY + 0.5, knobW - 1.0, knobH - 1.0);
+    NSBezierPath *kp = [NSBezierPath bezierPathWithRoundedRect: knobR xRadius: 3.0 yRadius: 3.0];
+    [[NSColor colorWithCalibratedWhite: 0.96 alpha: 1.0] setFill];
+    [kp fill];
+    [[NSColor colorWithCalibratedWhite: 0.28 alpha: 1.0] setStroke];
+    [kp setLineWidth: 1.0];
+    [kp stroke];
+
+    /* Subtle grip lines inside knob */
+    [[NSColor colorWithCalibratedWhite: 0.55 alpha: 1.0] setStroke];
+    CGFloat cx = floor(NSMidX(knobR)) + 0.5;
+    [NSBezierPath strokeLineFromPoint: NSMakePoint(cx - 2.0, knobY + 4.0) toPoint: NSMakePoint(cx - 2.0, knobY + knobH - 4.0)];
+    [NSBezierPath strokeLineFromPoint: NSMakePoint(cx + 2.0, knobY + 4.0) toPoint: NSMakePoint(cx + 2.0, knobY + knobH - 4.0)];
+}
+
+- (void) _updateValueForEvent: (NSEvent *)ev
+{
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    NSRect b = [self bounds];
+    CGFloat knobW = 14.0;
+    CGFloat trackX = knobW * 0.5;
+    CGFloat trackW = MAX(10.0, b.size.width - knobW);
+    double frac = (pt.x - trackX) / trackW;
+    if (frac < 0.0) frac = 0.0;
+    if (frac > 1.0) frac = 1.0;
+    double v = [self minValue] + frac * ([self maxValue] - [self minValue]);
+    [self setDoubleValue: v];
+    [self setNeedsDisplay: YES];
+}
+
+- (void) mouseDown: (NSEvent *)ev
+{
+    if (![self isEnabled]) return;
+    [self _updateValueForEvent: ev];
+    if ([self isContinuous]) {
+        [self sendAction: [self action] to: [self target]];
+    }
+    NSEvent *next = nil;
+    while ((next = [[self window] nextEventMatchingMask: NSLeftMouseUpMask | NSLeftMouseDraggedMask])) {
+        [self _updateValueForEvent: next];
+        if ([next type] == NSLeftMouseUp) break;
+        if ([self isContinuous]) {
+            [self sendAction: [self action] to: [self target]];
+        }
+    }
+    [self sendAction: [self action] to: [self target]];
+}
+@end
+
 @interface OS7MenuServerController : NSObject <OS7MenuServerProtocol, OS7MenuBarViewDelegate, OS7DropdownDelegate, NSTextFieldDelegate>
 {
     OS7MenuBarWindow *barWin;
@@ -1730,11 +1822,8 @@ static void os7SetBacklightPct(int pct)
         pclose(sfp);
     }
 
-    BOOL hasBL = NO;
-    int curBL = os7GetBacklightPct(&hasBL);
-
     NSRect sr = os7LiveScreenFrame();
-    CGFloat pw = 230.0, ph = hasBL ? 206.0 : 154.0;
+    CGFloat pw = 230.0, ph = 154.0;
     CGFloat px = x - 70.0;
     if (px + pw > NSMaxX(sr) - 8.0) px = NSMaxX(sr) - pw - 8.0;
     if (px < NSMinX(sr) + 8.0) px = NSMinX(sr) + 8.0;
@@ -1753,7 +1842,7 @@ static void os7SetBacklightPct(int pct)
         [volLabel setBezeled: NO]; [volLabel setDrawsBackground: NO]; [volLabel setEditable: NO];
         [volLabel setFont: [NSFont boldSystemFontOfSize: 11.5]];
 
-        volSlider = [[NSSlider alloc] initWithFrame: NSMakeRect(12, ph - 50, pw - 24, 20)];
+        volSlider = [[OS7PopoverSlider alloc] initWithFrame: NSMakeRect(12, ph - 50, pw - 24, 20)];
         [volSlider setMinValue: 0.0]; [volSlider setMaxValue: 100.0];
         [volSlider setContinuous: YES];
         [volSlider setTarget: self]; [volSlider setAction: @selector(onVolumeSliderChanged:)];
@@ -1767,15 +1856,6 @@ static void os7SetBacklightPct(int pct)
         [volOutPopup setTarget: self];
         [volOutPopup setAction: @selector(onVolumeOutputChanged:)];
 
-        brightLabel = [[NSTextField alloc] initWithFrame: NSMakeRect(12, ph - 134, pw - 24, 18)];
-        [brightLabel setBezeled: NO]; [brightLabel setDrawsBackground: NO]; [brightLabel setEditable: NO];
-        [brightLabel setFont: [NSFont boldSystemFontOfSize: 11.5]];
-
-        brightSlider = [[NSSlider alloc] initWithFrame: NSMakeRect(12, ph - 158, pw - 24, 20)];
-        [brightSlider setMinValue: 5.0]; [brightSlider setMaxValue: 100.0];
-        [brightSlider setContinuous: NO];
-        [brightSlider setTarget: self]; [brightSlider setAction: @selector(onBrightSliderChanged:)];
-
         NSButton *sndBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(12, 8, pw - 24, 24)] autorelease];
         [sndBtn setTitle: @"Sound Settings..."];
         [sndBtn setTarget: self]; [sndBtn setAction: @selector(onVolumeOpenSettings:)];
@@ -1784,8 +1864,6 @@ static void os7SetBacklightPct(int pct)
         [cv addSubview: volSlider];
         [cv addSubview: volMuteBtn];
         [cv addSubview: volOutPopup];
-        [cv addSubview: brightLabel];
-        [cv addSubview: brightSlider];
         [cv addSubview: sndBtn];
     } else {
         [volWin setFrame: NSMakeRect(px, py, pw, ph) display: YES];
@@ -1804,13 +1882,6 @@ static void os7SetBacklightPct(int pct)
             if ([[volSinks objectAtIndex: si] isEqualToString: defSink]) selIdx = (NSInteger)si;
         }
         [volOutPopup selectItemAtIndex: selIdx];
-    }
-
-    [brightLabel setHidden: !hasBL];
-    [brightSlider setHidden: !hasBL];
-    if (hasBL) {
-        [brightSlider setIntValue: curBL];
-        [brightLabel setStringValue: [NSString stringWithFormat: @"Brightness: %d%%", curBL]];
     }
 
     [volSlider setIntValue: curVol];
@@ -1970,7 +2041,7 @@ static void os7SetBacklightPct(int pct)
         [powerBrightLabel setBezeled: NO]; [powerBrightLabel setDrawsBackground: NO]; [powerBrightLabel setEditable: NO];
         [powerBrightLabel setFont: [NSFont systemFontOfSize: 11.0]];
 
-        powerBrightSlider = [[NSSlider alloc] initWithFrame: NSMakeRect(12, ph - 78, pw - 24, 20)];
+        powerBrightSlider = [[OS7PopoverSlider alloc] initWithFrame: NSMakeRect(12, ph - 78, pw - 24, 20)];
         [powerBrightSlider setMinValue: 20.0]; [powerBrightSlider setMaxValue: 100.0];
         [powerBrightSlider setContinuous: NO];
         [powerBrightSlider setTarget: self];
@@ -3711,13 +3782,35 @@ static int os7MenuIgnoreX11Err(Display *d, XErrorEvent *e)
     return 0;
 }
 
+- (void) _requestFocusSyncIfStale: (NSDictionary *)info
+{
+    NSString *procName = [info objectForKey: @"proc"];
+    NSNumber *pidNum   = [info objectForKey: @"pid"];
+    if (!procName || [procName length] == 0) return;
+    if (activeAppName && [activeAppName isEqualToString: procName]) return;
+
+    NSDistributedNotificationCenter *dnc = [NSDistributedNotificationCenter defaultCenter];
+    if (pidNum && [pidNum intValue] > 0) {
+        [dnc postNotificationName: @"OS7RequestMenuExport"
+                           object: [NSString stringWithFormat: @"%d", [pidNum intValue]]];
+    } else {
+        [dnc postNotificationName: @"OS7RequestMenuExport" object: procName];
+    }
+    [NSObject cancelPreviousPerformRequestsWithTarget: self
+                                             selector: @selector(_applyFallbackFocusedApp:)
+                                               object: nil];
+    [self performSelector: @selector(_applyFallbackFocusedApp:)
+               withObject: procName
+               afterDelay: 0.25];
+}
+
 - (void) _syncActiveWindowFocus
 {
     static Display *focusDpy = NULL;
     static Atom netActive = None;
     static Atom netPid = None;
     static Window lastWin = None;
-    static NSString *lastRequestedApp = nil;
+    static NSDictionary *lastReqInfo = nil;
 
     if (!focusDpy) {
         focusDpy = XOpenDisplay(NULL);
@@ -3782,19 +3875,17 @@ static int os7MenuIgnoreX11Err(Display *d, XErrorEvent *e)
     }
 
     if (!activeAppName || ![activeAppName isEqualToString: procName]) {
-        ASSIGN(lastRequestedApp, procName);
-        NSDistributedNotificationCenter *dnc = [NSDistributedNotificationCenter defaultCenter];
-        [dnc postNotificationName: @"OS7RequestMenuExport" object: procName];
-        if (pid > 0) {
-            [dnc postNotificationName: @"OS7RequestMenuExport"
-                               object: [NSString stringWithFormat: @"%d", (int)pid]];
-        }
+        NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
+            procName, @"proc",
+            [NSNumber numberWithInt: (int)pid], @"pid",
+            nil];
+        ASSIGN(lastReqInfo, info);
         [NSObject cancelPreviousPerformRequestsWithTarget: self
-                                                 selector: @selector(_applyFallbackFocusedApp:)
+                                                 selector: @selector(_requestFocusSyncIfStale:)
                                                    object: nil];
-        [self performSelector: @selector(_applyFallbackFocusedApp:)
-                   withObject: lastRequestedApp
-                   afterDelay: 0.25];
+        [self performSelector: @selector(_requestFocusSyncIfStale:)
+                   withObject: lastReqInfo
+                   afterDelay: 0.18];
     }
 }
 

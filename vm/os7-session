@@ -76,22 +76,93 @@ fi
 
 # OS7Auth (os7-askpass) kullanıldığı için lxpolkit başlatılmaz (logind oturumu olmadan Error penceresi açmasını önler).
 
-# Masaüstü Arka Planı, Ekran Çözünürlüğü, İmleç ve Kayıtlı Klavye Düzeni
+# Masaüstü Arka Planı, Çoklu Ekran Düzeni, İmleç ve Kayıtlı Klavye Düzeni
 xhost +SI:localuser:root >/dev/null 2>&1 || true
-_OUT=$(_nsg_val OS7DisplayOutput)
-_MODE=$(_nsg_val OS7DisplayMode)
-_ROT=$(_nsg_val OS7DisplayRotate)
-_RATE=$(_nsg_val OS7DisplayRate)
-if [ -z "$_MODE" ] && [ -f /Library/Preferences/display.conf ]; then
-    _OUT=$(awk -F= '$1=="output"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
-    _MODE=$(awk -F= '$1=="mode"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
-    _ROT=$(awk -F= '$1=="rotate"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
-    _RATE=$(awk -F= '$1=="rate"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
-fi
-if [ -n "$_OUT" ] && [ -n "$_MODE" ]; then
-    _XR_ARGS=(--output "$_OUT" --mode "$_MODE" --rotate "${_ROT:-normal}")
-    [ -n "$_RATE" ] && _XR_ARGS+=(--rate "$_RATE")
-    xrandr "${_XR_ARGS[@]}" 2>/dev/null || true
+if command -v xrandr >/dev/null 2>&1; then
+    # Hibrit çift GPU (Intel + NVIDIA / AMD) laptoplarda harici HDMI/DP çıkışlarını birincil GPU'ya bağla (Reverse-PRIME)
+    _PROV_CNT=$(xrandr --listproviders 2>/dev/null | grep -c '^Provider ' || echo 0)
+    if [ "${_PROV_CNT:-0}" -ge 2 ]; then
+        xrandr --setprovideroutputsource 1 0 2>/dev/null || true
+        sleep 0.2
+    fi
+    _CONN_MONS=$(xrandr --query 2>/dev/null | awk '/ connected/{print $1}')
+    _LAYOUT_FILE=""
+    if [ -f "$HOME/GNUstep/Library/Preferences/displays.conf" ]; then
+        _LAYOUT_FILE="$HOME/GNUstep/Library/Preferences/displays.conf"
+    elif [ -f /Library/Preferences/displays.conf ]; then
+        _LAYOUT_FILE="/Library/Preferences/displays.conf"
+    fi
+
+    _APPLIED_MULTI=0
+    if [ -n "$_LAYOUT_FILE" ] && [ -n "$_CONN_MONS" ]; then
+        _XR_MULTI=()
+        _APPLIED_LIST=" "
+        _LAST_OUT=""
+        while IFS='|' read -r _lout _lmode _lx _ly _lrot _lrate _lprim; do
+            case "$_lout" in ""|\#*) continue ;; esac
+            if printf '%s\n' "$_CONN_MONS" | grep -Fxq "$_lout"; then
+                _XR_MULTI+=(--output "$_lout")
+                if [ -n "$_lmode" ]; then
+                    _XR_MULTI+=(--mode "$_lmode")
+                else
+                    _XR_MULTI+=(--auto)
+                fi
+                _XR_MULTI+=(--pos "${_lx:-0}x${_ly:-0}" --rotate "${_lrot:-normal}")
+                [ -n "$_lrate" ] && _XR_MULTI+=(--rate "$_lrate")
+                [ "$_lprim" = "1" ] && _XR_MULTI+=(--primary)
+                _APPLIED_LIST="${_APPLIED_LIST}${_lout} "
+                _LAST_OUT="$_lout"
+            fi
+        done < "$_LAYOUT_FILE"
+
+        if [ "${#_XR_MULTI[@]}" -gt 0 ]; then
+            # Yeni takılan ve kayıtta olmayan monitörleri son monitörün sağına ekle
+            for _MON in $_CONN_MONS; do
+                case "$_APPLIED_LIST" in
+                    *" $_MON "*) ;;
+                    *)
+                        if [ -n "$_LAST_OUT" ]; then
+                            _XR_MULTI+=(--output "$_MON" --auto --right-of "$_LAST_OUT")
+                        else
+                            _XR_MULTI+=(--output "$_MON" --auto)
+                        fi
+                        _LAST_OUT="$_MON"
+                        ;;
+                esac
+            done
+            if xrandr "${_XR_MULTI[@]}" 2>/dev/null; then
+                _APPLIED_MULTI=1
+            fi
+        fi
+    fi
+
+    if [ "$_APPLIED_MULTI" -eq 0 ]; then
+        _OUT=$(_nsg_val OS7DisplayOutput)
+        _MODE=$(_nsg_val OS7DisplayMode)
+        _ROT=$(_nsg_val OS7DisplayRotate)
+        _RATE=$(_nsg_val OS7DisplayRate)
+        if [ -z "$_MODE" ] && [ -f /Library/Preferences/display.conf ]; then
+            _OUT=$(awk -F= '$1=="output"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
+            _MODE=$(awk -F= '$1=="mode"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
+            _ROT=$(awk -F= '$1=="rotate"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
+            _RATE=$(awk -F= '$1=="rate"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
+        fi
+        if [ -n "$_OUT" ] && [ -n "$_MODE" ]; then
+            _XR_ARGS=(--output "$_OUT" --mode "$_MODE" --rotate "${_ROT:-normal}")
+            [ -n "$_RATE" ] && _XR_ARGS+=(--rate "$_RATE")
+            xrandr "${_XR_ARGS[@]}" 2>/dev/null || true
+        fi
+        # Çift / çoklu ekran bağlıysa ikincil monitörleri otomatik sağa genişlet
+        _PREV_OUT=""
+        for _MON in $_CONN_MONS; do
+            if [ -z "$_PREV_OUT" ]; then
+                _PREV_OUT="$_MON"
+            else
+                xrandr --output "$_MON" --auto --right-of "$_PREV_OUT" 2>/dev/null || true
+                _PREV_OUT="$_MON"
+            fi
+        done
+    fi
 fi
 BG_COLOR=$(_nsg_val OS7DesktopColor | awk '{print $NF}')
 [ -z "$BG_COLOR" ] && BG_COLOR="#4a6984"
@@ -106,13 +177,24 @@ for _i in $(seq 1 40); do
     sleep 0.02
 done
 
-# Düşük RAM (<= 768 MB) sistemlerde picom kompozitörünü atla (Xorg pixmap RAM + CPU tasarrufu)
+# Düşük RAM (<= 768 MB) sistemlerde picom'u atla; gerçek GPU'larda çoklu monitör + gölge + şeffaflık
+# için donanım hızlandırmalı GLX backend kullan, sanal makinelerde XRender'a düş
 TOTAL_RAM_KB=$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 2097152)
 if [ "${TOTAL_RAM_KB:-2097152}" -gt 786432 ] && command -v picom >/dev/null 2>&1 && ! pgrep -u "$UID_NUM" -x picom >/dev/null 2>&1; then
+    _PICOM_BACKEND="xrender"
+    if [ -e /dev/dri/renderD128 ]; then
+        for _drv in /sys/class/drm/card*/device/driver; do
+            _dname=$(basename "$(readlink -f "$_drv" 2>/dev/null)" 2>/dev/null || true)
+            case "$_dname" in
+                i915|xe|amdgpu|radeon|nouveau|nvidia) _PICOM_BACKEND="glx"; break ;;
+            esac
+        done
+    fi
     if [ -f /usr/local/share/os7/picom.conf ]; then
-        picom --config /usr/local/share/os7/picom.conf -b >"$LOG_DIR/picom.log" 2>&1 || true
+        picom --config /usr/local/share/os7/picom.conf --backend "$_PICOM_BACKEND" -b >"$LOG_DIR/picom.log" 2>&1 || \
+        picom --config /usr/local/share/os7/picom.conf --backend xrender -b >"$LOG_DIR/picom.log" 2>&1 || true
     else
-        picom -b >"$LOG_DIR/picom.log" 2>&1 || true
+        picom --backend "$_PICOM_BACKEND" -b >"$LOG_DIR/picom.log" 2>&1 || true
     fi
 fi
 
