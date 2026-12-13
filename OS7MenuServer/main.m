@@ -500,20 +500,7 @@ static int os7ReadBatteryPct(BOOL *hasBat, BOOL *charging)
 
 static NSString *os7DisplayAppName(NSString *raw)
 {
-    if (!raw) return @"Punta";
-    if ([raw isEqualToString: @"OS7Finder"] || [raw isEqualToString: @"Lighthouse"]) return OS7L(@"Lighthouse", @"Lighthouse");
-    if ([raw isEqualToString: @"OS7Settings"])   return OS7L(@"Settings", @"Settings");
-    if ([raw isEqualToString: @"OS7Terminal"])   return @"Terminal";
-    if ([raw isEqualToString: @"OS7Web"])        return @"Web";
-    if ([raw isEqualToString: @"OS7Notes"])      return OS7L(@"Notes", @"Notes");
-    if ([raw isEqualToString: @"OS7Calendar"])   return OS7L(@"Calendar", @"Calendar");
-    if ([raw isEqualToString: @"OS7Preview"])    return OS7L(@"Preview", @"Preview");
-    if ([raw isEqualToString: @"OS7Archive"])    return OS7L(@"Archive", @"Archive");
-    if ([raw isEqualToString: @"OS7Player"])     return OS7L(@"Player", @"Player");
-    if ([raw isEqualToString: @"OS7Activity"])   return OS7L(@"Activity", @"Activity");
-    if ([raw isEqualToString: @"OS7Software"])   return OS7L(@"Software", @"Software");
-    if ([raw isEqualToString: @"OS7Screenshot"]) return OS7L(@"Screenshot", @"Screenshot");
-    return raw;
+    return os7FriendlyAppName(raw);
 }
 
 static int os7GetBacklightPct(BOOL *hasBL)
@@ -3343,7 +3330,7 @@ static int gActiveToastCount = 0;
     NSDateFormatter *df = [[[NSDateFormatter alloc] init] autorelease];
     [df setDateFormat: @"HH:mm"];
     [notifHistory insertObject: [NSDictionary dictionaryWithObjectsAndKeys:
-        (title ? title : @"OS7 Gemini"), @"title",
+        (title ? title : @"Punta OS"), @"title",
         (msg ? msg : @""), @"message",
         [df stringFromDate: [NSDate date]], @"time", nil] atIndex: 0];
     if ([notifHistory count] > 25) [notifHistory removeLastObject];
@@ -3369,7 +3356,7 @@ static int gActiveToastCount = 0;
     [tw setContentView: cv];
 
     NSTextField *tl = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, h - 24, w - 24, 18)] autorelease];
-    [tl setStringValue: (title ? title : @"OS7 Gemini")];
+    [tl setStringValue: (title ? title : @"Punta OS")];
     [tl setFont: [NSFont boldSystemFontOfSize: 11.5]];
     [tl setBezeled: NO]; [tl setDrawsBackground: NO]; [tl setEditable: NO];
 
@@ -3395,7 +3382,7 @@ static int gActiveToastCount = 0;
     NSString *raw = [notif object];
     if (!raw || ![raw isKindOfClass: [NSString class]]) return;
     NSArray *parts = [raw componentsSeparatedByString: @"|"];
-    NSString *t = ([parts count] > 0) ? [parts objectAtIndex: 0] : @"OS7 Gemini";
+    NSString *t = ([parts count] > 0) ? [parts objectAtIndex: 0] : @"Punta OS";
     NSString *m = ([parts count] > 1) ? [parts objectAtIndex: 1] : @"";
     [self showToastTitle: t message: m];
 }
@@ -3566,20 +3553,7 @@ static int gActiveToastCount = 0;
                                              selector: @selector(_applyFallbackFocusedApp:)
                                                object: nil];
     ASSIGN(activeAppName, pendingAppName);
-    NSMutableArray *cleanTree = [NSMutableArray arrayWithArray: pendingMenuTree];
-    if ([cleanTree count] >= 2) {
-        NSString *t0 = [[cleanTree objectAtIndex: 0] objectForKey: @"title"];
-        NSString *t1 = [[cleanTree objectAtIndex: 1] objectForKey: @"title"];
-        if (t0 && t1 && [os7DisplayAppName(t0) isEqualToString: os7DisplayAppName(t1)]) {
-            NSArray *s0 = [[cleanTree objectAtIndex: 0] objectForKey: @"submenu"];
-            if (!s0 || [s0 count] == 0) {
-                [cleanTree removeObjectAtIndex: 0];
-            } else {
-                [cleanTree removeObjectAtIndex: 1];
-            }
-        }
-    }
-    ASSIGN(currentMenuTree, cleanTree);
+    ASSIGN(currentMenuTree, pendingMenuTree);
 
     NSMutableArray *titles = [NSMutableArray array];
     NSUInteger i, count = [currentMenuTree count];

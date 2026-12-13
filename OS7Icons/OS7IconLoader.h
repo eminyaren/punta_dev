@@ -81,6 +81,56 @@ static inline NSImage *os7LoadNamedIcon(NSString *name, BOOL symbol16)
     return os7LoadIconFromBucket(name, @"");
 }
 
+static inline NSString *os7VolumeIconNameForPath(NSString *path)
+{
+    if (!path || [path length] == 0) return nil;
+    NSString *norm = [[path stringByResolvingSymlinksInPath] stringByStandardizingPath];
+    NSString *mounts = [NSString stringWithContentsOfFile: @"/proc/mounts" encoding: NSUTF8StringEncoding error: nil];
+    if (!mounts) return [norm isEqualToString: @"/"] ? @"hdd" : nil;
+
+    NSArray *lines = [mounts componentsSeparatedByString: @"\n"];
+    NSUInteger i;
+    if ([norm isEqualToString: @"/"]) {
+        /* Canlı CD veya USB'den açıldıysa Root Disk ikonunu gerçek açılış medyasına göre seç */
+        for (i = 0; i < [lines count]; i++) {
+            NSArray *cols = [[lines objectAtIndex: i] componentsSeparatedByString: @" "];
+            if ([cols count] < 3) continue;
+            NSString *dev = [cols objectAtIndex: 0];
+            NSString *mp  = [cols objectAtIndex: 1];
+            NSString *fs  = [[cols objectAtIndex: 2] lowercaseString];
+            if ([mp isEqualToString: @"/run/live/medium"] || [mp isEqualToString: @"/lib/live/mount/medium"]) {
+                if ([dev hasPrefix: @"/dev/sr"] || [dev hasPrefix: @"/dev/cdrom"] ||
+                    [fs isEqualToString: @"iso9660"] || [fs isEqualToString: @"udf"]) {
+                    return @"cd_rom";
+                }
+                if ([dev hasPrefix: @"/dev/sd"] || [dev hasPrefix: @"/dev/mmcblk"]) {
+                    return @"usb_hdd";
+                }
+            }
+        }
+        return @"hdd";
+    }
+
+    if ([norm hasPrefix: @"/media/"] || [norm hasPrefix: @"/run/media/"] ||
+        [norm hasPrefix: @"/Volumes/"] || [norm hasPrefix: @"/mnt/"]) {
+        for (i = 0; i < [lines count]; i++) {
+            NSArray *cols = [[lines objectAtIndex: i] componentsSeparatedByString: @" "];
+            if ([cols count] < 3) continue;
+            NSString *dev = [cols objectAtIndex: 0];
+            NSString *mp  = [[cols objectAtIndex: 1] stringByReplacingOccurrencesOfString: @"\\040" withString: @" "];
+            NSString *fs  = [[cols objectAtIndex: 2] lowercaseString];
+            if ([mp isEqualToString: norm]) {
+                if ([dev hasPrefix: @"/dev/sr"] || [dev hasPrefix: @"/dev/cdrom"] ||
+                    [fs isEqualToString: @"iso9660"] || [fs isEqualToString: @"udf"]) {
+                    return @"cd_rom";
+                }
+                return @"usb_hdd";
+            }
+        }
+    }
+    return nil;
+}
+
 static inline NSImage *os7LoadFileTypeIcon(NSString *path, BOOL isDir, CGFloat targetPx)
 {
     if (!path || [path length] == 0) {
@@ -91,6 +141,8 @@ static inline NSImage *os7LoadFileTypeIcon(NSString *path, BOOL isDir, CGFloat t
     NSString *ext  = [[norm pathExtension] lowercaseString];
 
     if (isDir) {
+        NSString *volIcon = os7VolumeIconNameForPath(norm);
+        if (volIcon) return os7LoadIconForSize(volIcon, targetPx);
         if ([norm isEqualToString: @"/"]) return os7LoadIconForSize(@"hdd", targetPx);
         if ([norm isEqualToString: @"/Applications"]) return os7LoadIconForSize(@"applications", targetPx);
         if ([norm isEqualToString: home]) return os7LoadIconForSize(@"home", targetPx);

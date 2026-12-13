@@ -27,6 +27,7 @@ prog() {
 # Parse key=value config safely (no eval/source of untrusted shell)
 INSTALL_MODE="erase"
 TARGET_DISK=""
+TARGET_PART=""
 SHRINK_PART=""
 PUNTA_SIZE_GB="30"
 CREATE_RECOVERY="1"
@@ -43,6 +44,7 @@ while IFS='=' read -r k v; do
     case "$k" in
         INSTALL_MODE)    INSTALL_MODE="$v" ;;
         TARGET_DISK)     TARGET_DISK="$v" ;;
+        TARGET_PART)     TARGET_PART="$v" ;;
         SHRINK_PART)     SHRINK_PART="$v" ;;
         PUNTA_SIZE_GB)   PUNTA_SIZE_GB="$v" ;;
         CREATE_RECOVERY) CREATE_RECOVERY="$v" ;;
@@ -104,7 +106,7 @@ REC_MNT="/mnt/punta-recovery"
 
 cleanup() {
     set +e
-    for mp in "$TARGET_MNT/dev/pts" "$TARGET_MNT/dev" "$TARGET_MNT/proc" "$TARGET_MNT/sys" "$TARGET_MNT/run" "$TARGET_MNT/boot/efi" "$TARGET_MNT" "$REC_MNT"; do
+    for mp in "$TARGET_MNT/sys/firmware/efi/efivars" "$TARGET_MNT/dev/pts" "$TARGET_MNT/dev" "$TARGET_MNT/proc" "$TARGET_MNT/sys" "$TARGET_MNT/run" "$TARGET_MNT/boot/efi" "$TARGET_MNT" "$REC_MNT"; do
         mountpoint -q "$mp" 2>/dev/null && umount -lf "$mp" 2>/dev/null || true
     done
 }
@@ -115,7 +117,32 @@ REC_PART=""
 ROOT_PART=""
 FORMAT_EFI="0"
 
-if [ "$INSTALL_MODE" = "alongside" ]; then
+if [ "$INSTALL_MODE" = "partition" ]; then
+    prog 5 "Validating selected target partition $TARGET_PART..."
+    if [[ ! "$TARGET_PART" =~ ^/dev/(sd[a-z]+[0-9]+|vd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+|mmcblk[0-9]+p[0-9]+)$ ]] || [ ! -b "$TARGET_PART" ]; then
+        echo "ERROR: Invalid target partition: $TARGET_PART" >&2
+        exit 1
+    fi
+    if findmnt -n "$TARGET_PART" >/dev/null 2>&1; then
+        umount "$TARGET_PART" || { echo "ERROR: Target partition $TARGET_PART is mounted and busy." >&2; exit 1; }
+    fi
+    PART_BYTES=$(blockdev --getsize64 "$TARGET_PART")
+    PART_MIB=$((PART_BYTES / 1024 / 1024))
+    if [ "$PART_MIB" -lt 6144 ]; then
+        echo "ERROR: Selected partition $TARGET_PART is too small (${PART_MIB} MiB). Minimum 6 GB required." >&2
+        exit 1
+    fi
+    ROOT_PART="$TARGET_PART"
+    # Reuse existing EFI System Partition on TARGET_DISK without formatting
+    EFI_PART=$(lsblk -lnpo NAME,PARTTYPE,FSTYPE "$TARGET_DISK" 2>/dev/null | awk '
+        tolower($2) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" || ($3 == "vfat" && tolower($2) == "0xef") { print $1; exit }
+    ' || true)
+    if [ -z "$EFI_PART" ]; then
+        _ESP_NUM=$(parted -sm "$TARGET_DISK" print 2>/dev/null | awk -F: '$7 ~ /esp|boot/ && $5 ~ /fat/ { print $1; exit }' || true)
+        [ -n "$_ESP_NUM" ] && EFI_PART=$(part_path "$TARGET_DISK" "$_ESP_NUM")
+    fi
+    CREATE_RECOVERY="0"
+elif [ "$INSTALL_MODE" = "alongside" ]; then
     prog 5 "Inspecting existing partitions on $TARGET_DISK (Dual-Boot mode)..."
 
     # Find existing EFI System Partition (never format it!)
@@ -183,14 +210,14 @@ if [ "$INSTALL_MODE" = "alongside" ]; then
                 exit 1
             }
             prog 18 "Safely shrinking NTFS partition $SHRINK_PART to ${NEW_FS_MB} MiB..."
-            echo "y" | ntfsresize -f -s "${NEW_FS_MB}M" "$SHRINK_PART" >/dev/null
+            (set +o pipefail; printf 'y\n' | ntfsresize -f -s "${NEW_FS_MB}M" "$SHRINK_PART" >/dev/null)
         elif [ "$FS_TYPE" = "ext4" ]; then
             prog 10 "Checking ext4 filesystem integrity on $SHRINK_PART..."
             e2fsck -f -p "$SHRINK_PART" || [ $? -le 1 ] || {
                 echo "ERROR: e2fsck found unfixable errors on $SHRINK_PART. Aborting safely." >&2
                 exit 1
             }
-            MIN_BLOCKS=$(resize2fs -P "$SHRINK_PART" 2>/dev/null | awk -F: '{gsub(/[^0-9]/,"",$2); print $2; exit}')
+            MIN_BLOCKS=$(resize2fs -P "$SHRINK_PART" 2>/dev/null | awk -F: '/minimum size/{gsub(/[^0-9]/,"",$2); print $2; exit}')
             BLK_SIZE=$(dumpe2fs -h "$SHRINK_PART" 2>/dev/null | awk -F: '/Block size:/{gsub(/[^0-9]/,"",$2); print $2; exit}')
             MIN_MB=$(( (${MIN_BLOCKS:-0} * ${BLK_SIZE:-4096} / 1024 / 1024) + 2048 ))
             if [ "$NEW_FS_MB" -lt "$MIN_MB" ]; then
@@ -207,8 +234,8 @@ if [ "$INSTALL_MODE" = "alongside" ]; then
         # Shrink partition entry with +16 MiB slack so partition is strictly larger than filesystem
         NEW_END_MB=$((P_START_MB + NEW_FS_MB + 16))
         prog 21 "Updating partition boundary for $SHRINK_PART..."
-        yes | parted ---pretend-input-tty "$TARGET_DISK" unit MiB resizepart "$PART_NUM" "${NEW_END_MB}MiB" >/dev/null 2>&1 || \
-            parted -s "$TARGET_DISK" unit MiB resizepart "$PART_NUM" "${NEW_END_MB}MiB" >/dev/null
+        (set +o pipefail; printf 'Yes\n' | parted ---pretend-input-tty "$TARGET_DISK" unit MiB resizepart "$PART_NUM" "${NEW_END_MB}MiB") >/dev/null 2>&1 || \
+            parted -s "$TARGET_DISK" unit MiB resizepart "$PART_NUM" "${NEW_END_MB}MiB"
         partprobe "$TARGET_DISK" 2>/dev/null || true
         udevadm settle 2>/dev/null || sleep 2
 
@@ -243,13 +270,28 @@ if [ "$INSTALL_MODE" = "alongside" ]; then
         CREATE_RECOVERY="0"
     fi
 
-    # Record existing partition list before creating new ones
+    # Record existing partition list & table type (GPT vs MBR/dos)
     BEFORE_PARTS=$(lsblk -lnpo NAME "$TARGET_DISK" | tail -n +2)
+    PT_TYPE=$(blkid -s PTTYPE -o value "$TARGET_DISK" 2>/dev/null || echo "gpt")
+    MKPART_EFI_NAME="PUNTA_EFI"
+    MKPART_REC_NAME="PUNTA_RECOVERY"
+    MKPART_ROOT_NAME="PUNTA_ROOT"
+    if [ "$PT_TYPE" = "dos" ]; then
+        MKPART_EFI_NAME="primary"
+        MKPART_REC_NAME="primary"
+        MKPART_ROOT_NAME="primary"
+        # MBR allows max 4 primary partitions; skip Recovery if >= 3 partitions already exist
+        _PCNT=$(printf '%s\n' "$BEFORE_PARTS" | grep -c . || echo 0)
+        if [ "$CREATE_RECOVERY" = "1" ] && [ "$_PCNT" -ge 3 ]; then
+            echo "WARN: MBR disk already has $_PCNT partitions; skipping Punta Recovery to fit root partition."
+            CREATE_RECOVERY="0"
+        fi
+    fi
 
     CUR_START="$FREE_START_MB"
     if [ -z "$EFI_PART" ] && [ -d /sys/firmware/efi ]; then
         EFI_END=$((CUR_START + 512))
-        parted -s "$TARGET_DISK" mkpart PUNTA_EFI fat32 "${CUR_START}MiB" "${EFI_END}MiB"
+        parted -s "$TARGET_DISK" mkpart "$MKPART_EFI_NAME" fat32 "${CUR_START}MiB" "${EFI_END}MiB"
         partprobe "$TARGET_DISK" 2>/dev/null || true
         udevadm settle 2>/dev/null || sleep 1
         EFI_PART=$(comm -13 <(printf '%s\n' "$BEFORE_PARTS" | sort) <(lsblk -lnpo NAME "$TARGET_DISK" | tail -n +2 | sort) | head -n1)
@@ -263,7 +305,7 @@ if [ "$INSTALL_MODE" = "alongside" ]; then
     if [ "$CREATE_RECOVERY" = "1" ]; then
         prog 23 "Creating 2 GB Punta Recovery and root partitions in free space..."
         REC_END=$((CUR_START + 2048))
-        parted -s "$TARGET_DISK" mkpart PUNTA_RECOVERY ext4 "${CUR_START}MiB" "${REC_END}MiB"
+        parted -s "$TARGET_DISK" mkpart "$MKPART_REC_NAME" ext4 "${CUR_START}MiB" "${REC_END}MiB"
         partprobe "$TARGET_DISK" 2>/dev/null || true
         udevadm settle 2>/dev/null || sleep 1
         REC_PART=$(comm -13 <(printf '%s\n' "$BEFORE_PARTS" | sort) <(lsblk -lnpo NAME "$TARGET_DISK" | tail -n +2 | sort) | head -n1)
@@ -271,7 +313,7 @@ if [ "$INSTALL_MODE" = "alongside" ]; then
         CUR_START="$REC_END"
     fi
 
-    parted -s "$TARGET_DISK" mkpart PUNTA_ROOT ext4 "${CUR_START}MiB" "${FREE_END_MB}MiB"
+    parted -s "$TARGET_DISK" mkpart "$MKPART_ROOT_NAME" ext4 "${CUR_START}MiB" "${FREE_END_MB}MiB"
     partprobe "$TARGET_DISK" 2>/dev/null || true
     udevadm settle 2>/dev/null || sleep 2
     ROOT_PART=$(comm -13 <(printf '%s\n' "$BEFORE_PARTS" | sort) <(lsblk -lnpo NAME "$TARGET_DISK" | tail -n +2 | sort) | head -n1)
@@ -418,11 +460,18 @@ cat > "$TARGET_MNT/etc/hosts" <<EOF
 EOF
 
 rm -f "$TARGET_MNT/etc/sudoers.d/90-os7-live"
+# Remove installer app from installed system (remains available in Live USB and Punta Recovery)
+rm -rf "$TARGET_MNT/Applications/OS7Installer.app" "$TARGET_MNT/usr/local/lib/GNUstep/Applications/OS7Installer.app"
 
 for d in dev dev/pts proc sys run; do
     mkdir -p "$TARGET_MNT/$d"
     mount --bind "/$d" "$TARGET_MNT/$d"
 done
+# Bind efivarfs so grub-install inside chroot can register PuntaOS in UEFI NVRAM BootOrder!
+if [ -d /sys/firmware/efi/efivars ]; then
+    mkdir -p "$TARGET_MNT/sys/firmware/efi/efivars"
+    mount --bind /sys/firmware/efi/efivars "$TARGET_MNT/sys/firmware/efi/efivars" 2>/dev/null || true
+fi
 
 chroot "$TARGET_MNT" /bin/bash -euo pipefail -c "
 mkdir -p /Users /home
@@ -430,7 +479,7 @@ if ! id -u '$USERNAME' >/dev/null 2>&1; then
     useradd -m -d '/Users/$USERNAME' -s /bin/bash -c '${FULL_NAME:-$USERNAME}' '$USERNAME'
 fi
 printf '%s:%s\n' '$USERNAME' '$PASSWORD' | chpasswd
-usermod -aG sudo,audio,video,bluetooth,netdev '$USERNAME' 2>/dev/null || true
+usermod -aG sudo,audio,video,bluetooth,netdev,plugdev,cdrom '$USERNAME' 2>/dev/null || true
 ln -sfn '/Users/$USERNAME' '/home/$USERNAME'
 mkdir -p '/Users/$USERNAME/Desktop' '/Users/$USERNAME/Documents' '/Users/$USERNAME/Downloads' '/Users/$USERNAME/GNUstep/Defaults'
 chown -R '$USERNAME:$USERNAME' '/Users/$USERNAME'
@@ -449,15 +498,75 @@ fi
 su - '$USERNAME' -c \"defaults write NSGlobalDomain OS7Language '$LANG_CODE' 2>/dev/null || true; defaults write NSGlobalDomain OS7KeyboardLayout '$KB_LAYOUT' 2>/dev/null || true\" || true
 "
 
-prog 88 "Installing GRUB2 bootloader, OS Prober, and Punta Recovery menu..."
-mkdir -p "$TARGET_MNT/etc/default"
+prog 88 "Installing GRUB2 bootloader, graphical Punta theme, and Recovery menu..."
+mkdir -p "$TARGET_MNT/etc/default" "$TARGET_MNT/boot/grub/themes/punta/icons"
+
+# Copy Punta icons into graphical GRUB theme if available
+for _ic in hdd.png usb_hdd.png; do
+    if [ -f "$TARGET_MNT/Library/Icons/png/64/$_ic" ]; then
+        cp -f "$TARGET_MNT/Library/Icons/png/64/$_ic" "$TARGET_MNT/boot/grub/themes/punta/icons/$_ic"
+    fi
+done
+[ -f "$TARGET_MNT/boot/grub/themes/punta/icons/hdd.png" ] && {
+    cp -f "$TARGET_MNT/boot/grub/themes/punta/icons/hdd.png" "$TARGET_MNT/boot/grub/themes/punta/icons/punta.png"
+    cp -f "$TARGET_MNT/boot/grub/themes/punta/icons/hdd.png" "$TARGET_MNT/boot/grub/themes/punta/icons/gnu-linux.png"
+    cp -f "$TARGET_MNT/boot/grub/themes/punta/icons/hdd.png" "$TARGET_MNT/boot/grub/themes/punta/icons/windows.png"
+}
+[ -f "$TARGET_MNT/boot/grub/themes/punta/icons/usb_hdd.png" ] && \
+    cp -f "$TARGET_MNT/boot/grub/themes/punta/icons/usb_hdd.png" "$TARGET_MNT/boot/grub/themes/punta/icons/recovery.png"
+
+cat > "$TARGET_MNT/boot/grub/themes/punta/theme.txt" <<'TEOF'
+title-text: ""
+desktop-color: "#223042"
+terminal-font: "Fixed Regular 13"
+
++ label {
+    top = 12%
+    left = 0%
+    width = 100%
+    align = "center"
+    text = "Punta OS — Startup Manager"
+    color = "#edf2f7"
+}
+
++ boot_menu {
+    left = 20%
+    top = 24%
+    width = 60%
+    height = 52%
+    item_color = "#cbd5e1"
+    selected_item_color = "#ffffff"
+    icon_width = 48
+    icon_height = 48
+    item_icon_space = 16
+    item_height = 56
+    item_padding = 8
+    item_spacing = 10
+    scrollbar = false
+}
+
++ label {
+    top = 84%
+    left = 0%
+    width = 100%
+    align = "center"
+    text = "Use Arrow Keys & Enter to boot  •  Esc / Shift opens this menu at startup"
+    color = "#94a3b8"
+}
+TEOF
+
 cat > "$TARGET_MNT/etc/default/grub" <<'GEOF'
 GRUB_DEFAULT=saved
 GRUB_SAVEDEFAULT=true
-GRUB_TIMEOUT=5
+GRUB_TIMEOUT_STYLE=hidden
+GRUB_TIMEOUT=0
+GRUB_RECORDFAIL_TIMEOUT=3
 GRUB_DISTRIBUTOR="Punta OS"
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
 GRUB_CMDLINE_LINUX=""
+GRUB_GFXMODE=1024x768x32,auto
+GRUB_GFXPAYLOAD_LINUX=keep
+GRUB_THEME="/boot/grub/themes/punta/theme.txt"
 GRUB_DISABLE_OS_PROBER=false
 GEOF
 
@@ -465,7 +574,7 @@ if [ -n "$REC_UUID" ]; then
     cat > "$TARGET_MNT/etc/grub.d/42_punta_recovery" <<REOF
 #!/bin/sh
 exec tail -n +3 \$0
-menuentry "Punta OS Recovery (Offline Reinstall & Repair)" --id punta-recovery {
+menuentry "Punta OS Recovery (Offline Reinstall & Repair)" --class recovery --id punta-recovery {
     insmod part_gpt
     insmod ext2
     search --no-floppy --fs-uuid --set=root $REC_UUID
@@ -484,9 +593,12 @@ if [ ! -f '/boot/initrd.img-$KVER' ] && command -v update-initramfs >/dev/null 2
 fi
 if [ -d /sys/firmware/efi ] && [ -n '$EFI_PART' ]; then
     grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=PuntaOS --recheck || true
-    if [ '$INSTALL_MODE' = 'erase' ]; then
-        grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --recheck || true
+    # Backup existing fallback BOOTX64.EFI if present, then install Punta GRUB as removable fallback
+    # so VirtualBox/stubborn UEFI firmwares boot Punta's GRUB (which chains Windows & other Linux via os-prober)
+    if [ -f /boot/efi/EFI/BOOT/BOOTX64.EFI ] && [ ! -f /boot/efi/EFI/BOOT/BOOTX64.EFI.pre-punta ]; then
+        cp -f /boot/efi/EFI/BOOT/BOOTX64.EFI /boot/efi/EFI/BOOT/BOOTX64.EFI.pre-punta 2>/dev/null || true
     fi
+    grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --recheck || true
 elif [ -d /usr/lib/grub/i386-pc ]; then
     grub-install --target=i386-pc --recheck '$TARGET_DISK' || true
 fi

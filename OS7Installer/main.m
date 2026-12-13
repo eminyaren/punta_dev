@@ -39,7 +39,8 @@ static NSString *instRunCap(NSString *cmd)
     NSMutableArray      *disks; /* @[ @{dev, desc} ] */
     NSPopUpButton       *modePopup;
     NSPopUpButton       *spacePopup;
-    NSMutableArray      *spaceOptions; /* @[ @{id, desc, maxGB, isFree} ] */
+    NSMutableArray      *spaceOptions; /* @[ @{id, mode, desc, maxGB, isFree} ] */
+    NSButton            *diskUtilBtn;
     NSTextField         *sizeLbl;
     NSSlider            *sizeSlider;
     NSButton            *recoveryChk;
@@ -65,6 +66,8 @@ static NSString *instRunCap(NSString *cmd)
 
     /* Step 5: Complete */
     NSTextField         *doneLbl;
+    NSScrollView        *failLogScroll;
+    NSTextView          *failLogView;
     NSButton            *rebootBtn;
 
     /* Saved choices */
@@ -235,23 +238,22 @@ static NSString *instRunCap(NSString *cmd)
     NSString *dev = [[disks objectAtIndex: (NSUInteger)di] objectForKey: @"dev"];
     NSString *qDev = os7ShellQuote(dev);
 
-    /* 1. Check largest unallocated free space >= 8 GB via parted */
+    /* 1. Check largest unallocated free space >= 8 GB via parted (use sudo -n in Live session) */
     NSString *freeMBStr = [instRunCap([NSString stringWithFormat:
-        @"parted -sm %@ unit MiB print free 2>/dev/null | awk -F: '$5~/^free/{gsub(/MiB/,\"\",$4); if($4+0>m)m=$4+0} END{printf \"%%d\", m}'",
-        qDev]) stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        @"(sudo -n parted -sm %@ unit MiB print free 2>/dev/null || parted -sm %@ unit MiB print free 2>/dev/null) | awk -F: '$5~/^free/{gsub(/MiB/,\"\",$4); if($4+0>m)m=$4+0} END{printf \"%%d\", m}'",
+        qDev, qDev]) stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSInteger freeGB = [freeMBStr integerValue] / 1024;
     if (freeGB >= 8) {
         NSString *desc = [NSString stringWithFormat: OS7L(@"FreeSpaceOptFmt", @"Unallocated Free Space (%ld GB) — Recommended"), (long)freeGB];
         [spaceOptions addObject: [NSDictionary dictionaryWithObjectsAndKeys:
-            @"FREE", @"id", desc, @"desc",
+            @"FREE", @"id", @"alongside", @"mode", desc, @"desc",
             [NSNumber numberWithInteger: freeGB], @"maxGB",
             [NSNumber numberWithBool: YES], @"isFree", nil]];
         [spacePopup addItemWithTitle: desc];
     }
 
-    /* 2. List shrinkable NTFS / ext4 partitions >= 16 GB */
     NSString *pOut = instRunCap([NSString stringWithFormat:
-        @"lsblk -bnpo NAME,SIZE,FSTYPE,TYPE %@ 2>/dev/null", qDev]);
+        @"lsblk -lbnpo NAME,SIZE,FSTYPE,TYPE %@ 2>/dev/null", qDev]);
     NSArray *lines = [pOut componentsSeparatedByString: @"\n"];
     NSUInteger i;
     for (i = 0; i < [lines count]; i++) {
@@ -270,23 +272,40 @@ static NSString *instRunCap(NSString *cmd)
         NSString *fs    = [[toks objectAtIndex: 2] lowercaseString];
         NSString *ptype = [toks objectAtIndex: 3];
         if (![ptype isEqualToString: @"part"]) continue;
-        if (!([fs isEqualToString: @"ntfs"] || [fs isEqualToString: @"ext4"])) continue;
         NSInteger totalGB = (NSInteger)(bytes / (1024LL * 1024LL * 1024LL));
-        if (totalGB < 18) continue;
-        NSInteger maxShrinkGB = totalGB - 8; /* Leave at least 8 GB for existing OS */
-        NSString *desc = [NSString stringWithFormat: @"%@ — %@ (%ld GB)", pName, [fs uppercaseString], (long)totalGB];
-        [spaceOptions addObject: [NSDictionary dictionaryWithObjectsAndKeys:
-            pName, @"id", desc, @"desc",
-            [NSNumber numberWithInteger: maxShrinkGB], @"maxGB",
-            [NSNumber numberWithBool: NO], @"isFree", nil]];
-        [spacePopup addItemWithTitle: desc];
+        if ([fs isEqualToString: @"ext4"] && totalGB >= 6) {
+            NSString *pDesc = [NSString stringWithFormat: OS7L(@"UsePartitionOptFmt", @"Use partition %@ directly — ext4 (%ld GB)"), pName, (long)totalGB];
+            [spaceOptions addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                pName, @"id", @"partition", @"mode", pDesc, @"desc",
+                [NSNumber numberWithInteger: totalGB], @"maxGB",
+                [NSNumber numberWithBool: YES], @"isFree", nil]];
+            [spacePopup addItemWithTitle: pDesc];
+        }
+        if (([fs isEqualToString: @"ntfs"] || [fs isEqualToString: @"ext4"]) && totalGB >= 18) {
+            NSInteger maxShrinkGB = totalGB - 8;
+            NSString *desc = [NSString stringWithFormat: @"%@ — %@ (%ld GB)", pName, [fs uppercaseString], (long)totalGB];
+            [spaceOptions addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                pName, @"id", @"alongside", @"mode", desc, @"desc",
+                [NSNumber numberWithInteger: maxShrinkGB], @"maxGB",
+                [NSNumber numberWithBool: NO], @"isFree", nil]];
+            [spacePopup addItemWithTitle: desc];
+        }
     }
 
     if ([spaceOptions count] == 0) {
-        [spacePopup addItemWithTitle: OS7L(@"NoAlongsideOption", @"None available (use Erase Disk)")];
-        [modePopup selectItemAtIndex: 1];
+        [spacePopup addItemWithTitle: OS7L(@"NoAlongsideOption", @"None available (open Disk Utility or use Erase Disk)")];
     }
     [self _syncAlongsideControls];
+}
+
+- (void) onOpenDiskUtility: (id)sender
+{
+    NSString *duBin = @"/Applications/OS7DiskUtility.app/OS7DiskUtility";
+    if ([[NSFileManager defaultManager] isExecutableFileAtPath: duBin]) {
+        [NSTask launchedTaskWithLaunchPath: duBin arguments: [NSArray array]];
+    } else {
+        [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp" arguments: [NSArray arrayWithObject: @"OS7DiskUtility"]];
+    }
 }
 
 - (void) onDiskChanged: (id)sender      { [self _scanSpacesForSelectedDisk]; }
@@ -403,13 +422,20 @@ static NSString *instRunCap(NSString *cmd)
 {
     isInstalling = NO;
     installSucceeded = [okNum boolValue];
+    NSString *fullLog = [logView string] ?: @"";
+    NSString *logFile = [os7RuntimeDir() stringByAppendingPathComponent: @"install.log"];
+    [fullLog writeToFile: logFile atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+
     if (installSucceeded) {
         [doneLbl setStringValue: OS7L(@"InstSuccessBody",
             @"Punta OS is ready to use!\n\nRemove your installation USB stick when the computer restarts. "
             @"If you enabled Punta Recovery, you can also select it anytime from System Settings → Startup Disk or the boot menu.")];
+        [failLogScroll setHidden: YES];
     } else {
         [doneLbl setStringValue: OS7L(@"InstFailBody",
             @"The installation did not finish cleanly. Please review the log and try again.")];
+        [failLogView setString: ([fullLog length] > 0 ? fullLog : @"(No output captured)")];
+        [failLogScroll setHidden: NO];
     }
     [self _showStep: 5];
 }
@@ -456,7 +482,11 @@ static NSString *instRunCap(NSString *cmd)
     NSMutableString *cfg = [NSMutableString string];
     [cfg appendFormat: @"INSTALL_MODE=%@\n", chosenMode ?: @"erase"];
     [cfg appendFormat: @"TARGET_DISK=%@\n", chosenDisk ?: @""];
-    [cfg appendFormat: @"SHRINK_PART=%@\n", chosenShrinkPart ?: @""];
+    if ([chosenMode isEqualToString: @"partition"]) {
+        [cfg appendFormat: @"TARGET_PART=%@\n", chosenShrinkPart ?: @""];
+    } else {
+        [cfg appendFormat: @"SHRINK_PART=%@\n", chosenShrinkPart ?: @""];
+    }
     [cfg appendFormat: @"PUNTA_SIZE_GB=%ld\n", (long)chosenSizeGB];
     [cfg appendFormat: @"CREATE_RECOVERY=%d\n", chosenRecovery ? 1 : 0];
     [cfg appendFormat: @"FULL_NAME=%@\n", chosenFullName ?: chosenUser];
@@ -527,6 +557,8 @@ static NSString *instRunCap(NSString *cmd)
                 return;
             }
             NSDictionary *opt = [spaceOptions objectAtIndex: (NSUInteger)si];
+            NSString *optMode = [opt objectForKey: @"mode"] ?: @"alongside";
+            [chosenMode release];       chosenMode = [optMode copy];
             [chosenShrinkPart release]; chosenShrinkPart = [[opt objectForKey: @"id"] copy];
             [chosenSpaceDesc release];  chosenSpaceDesc = [[opt objectForKey: @"desc"] copy];
             chosenSizeGB = [[opt objectForKey: @"isFree"] boolValue]
@@ -710,9 +742,14 @@ static NSString *instRunCap(NSString *cmd)
     [modePopup setTarget: self]; [modePopup setAction: @selector(onModeChanged:)];
     [v1 addSubview: modePopup];
 
-    spacePopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(8, 182, hostR.size.width - 16, 25) pullsDown: NO] autorelease];
+    spacePopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(8, 182, hostR.size.width - 156, 25) pullsDown: NO] autorelease];
     [spacePopup setTarget: self]; [spacePopup setAction: @selector(onSpaceChanged:)];
     [v1 addSubview: spacePopup];
+
+    diskUtilBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(hostR.size.width - 140, 182, 132, 25)] autorelease];
+    [diskUtilBtn setTitle: OS7L(@"OpenDiskUtility", @"Disk Utility...")];
+    [diskUtilBtn setTarget: self]; [diskUtilBtn setAction: @selector(onOpenDiskUtility:)];
+    [v1 addSubview: diskUtilBtn];
 
     sizeLbl = [self _label: @"" frame: NSMakeRect(8, 158, hostR.size.width - 16, 18) bold: NO size: 11.0];
     [v1 addSubview: sizeLbl];
@@ -819,10 +856,20 @@ static NSString *instRunCap(NSString *cmd)
 
     /* --- Step 5: Complete --- */
     NSView *v5 = [[[NSView alloc] initWithFrame: [contentHost bounds]] autorelease];
-    doneLbl = [self _label: @"" frame: NSMakeRect(16, 120, hostR.size.width - 32, 140) bold: NO size: 12.5];
+    doneLbl = [self _label: @"" frame: NSMakeRect(12, hostR.size.height - 86, hostR.size.width - 24, 76) bold: NO size: 12.0];
     [v5 addSubview: doneLbl];
 
-    rebootBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 60, 180, 30)] autorelease];
+    failLogScroll = [[[NSScrollView alloc] initWithFrame: NSMakeRect(12, 14, hostR.size.width - 24, hostR.size.height - 108)] autorelease];
+    [failLogScroll setHasVerticalScroller: YES];
+    [failLogScroll setBorderType: NSBezelBorder];
+    failLogView = [[[NSTextView alloc] initWithFrame: [[failLogScroll contentView] bounds]] autorelease];
+    [failLogView setEditable: NO];
+    [failLogView setFont: [NSFont userFixedPitchFontOfSize: 10.5]];
+    [failLogScroll setDocumentView: failLogView];
+    [failLogScroll setHidden: YES];
+    [v5 addSubview: failLogScroll];
+
+    rebootBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(12, 60, 180, 30)] autorelease];
     [rebootBtn setTitle: OS7L(@"RestartNow", @"Restart Now")];
     [rebootBtn setTarget: self];
     [rebootBtn setAction: @selector(onRebootNow:)];
@@ -847,6 +894,12 @@ static NSString *instRunCap(NSString *cmd)
     [nextBtn setTarget: self];
     [nextBtn setAction: @selector(onNext:)];
     [cv addSubview: nextBtn];
+
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver: self
+           selector: @selector(onRefreshDisks:)
+               name: @"PuntaDiskLayoutChanged"
+             object: nil];
 
     [self _showStep: 0];
     [win makeKeyAndOrderFront: nil];

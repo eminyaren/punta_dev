@@ -119,7 +119,7 @@ static NSString *os7ParseLsblkField(NSString *line, NSString *key)
     NSView *v1 = [t1 view];
 
     NSTextField *hdr = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 268, 460, 22)] autorelease];
-    [hdr setStringValue: @"OS7 Gemini System Overview"];
+    [hdr setStringValue: @"Punta OS System Overview"];
     [hdr setFont: [NSFont boldSystemFontOfSize: 13.0]];
     [hdr setBezeled: NO]; [hdr setDrawsBackground: NO]; [hdr setEditable: NO];
     [v1 addSubview: hdr];
@@ -141,14 +141,14 @@ static NSString *os7ParseLsblkField(NSString *line, NSString *key)
 
     NSTextField *info = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 174, 468, 86)] autorelease];
     [info setStringValue: [NSString stringWithFormat:
-        @"OS: OS7 Gemini (Debian 13 Trixie)\nKernel: %s\nCPU: %@\nMemory: %@\nRoot Disk (/): %@",
+        @"OS: Punta OS (Debian 13 Trixie)\nKernel: %s\nCPU: %@\nMemory: %@\nRoot Disk (/): %@",
         uts.release, ([cpu length] > 0 ? cpu : @"x86_64"), ram, diskStr]];
     [info setBezeled: YES]; [info setEditable: NO];
     [info setFont: [NSFont systemFontOfSize: 11.0]];
     [v1 addSubview: info];
 
     NSTextField *h2 = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 138, 460, 22)] autorelease];
-    [h2 setStringValue: @"Startup Applications (on OS7 Session Launch)"];
+    [h2 setStringValue: @"Startup Applications (on Punta Session Launch)"];
     [h2 setFont: [NSFont boldSystemFontOfSize: 13.0]];
     [h2 setBezeled: NO]; [h2 setDrawsBackground: NO]; [h2 setEditable: NO];
     [v1 addSubview: h2];
@@ -156,7 +156,7 @@ static NSString *os7ParseLsblkField(NSString *line, NSString *key)
     NSString *saved = capSys(@"defaults read NSGlobalDomain OS7StartupApps 2>/dev/null");
 
     cbWeb = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 108, 240, 22)] autorelease];
-    [cbWeb setButtonType: NSSwitchButton]; [cbWeb setTitle: @"Launch OS7Web Browser"];
+    [cbWeb setButtonType: NSSwitchButton]; [cbWeb setTitle: @"Launch Web Browser"];
     [cbWeb setState: ([saved rangeOfString: @"OS7Web"].location != NSNotFound ? NSOnState : NSOffState)];
     [cbWeb setTarget: self]; [cbWeb setAction: @selector(onToggleStartup:)];
     [v1 addSubview: cbWeb];

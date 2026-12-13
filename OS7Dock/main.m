@@ -1051,12 +1051,11 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
         [NSArray arrayWithObjects: @"GNUMail",           @"Mail",     nil],
         [NSArray arrayWithObjects: @"Cynthiune",         @"Music",    nil],
         [NSArray arrayWithObjects: @"EdenMath",          @"Calc",     nil],
-        [NSArray arrayWithObjects: @"ProjectCenter",     @"IDE",      nil],
-        [NSArray arrayWithObjects: @"Gorm",              @"Gorm",     nil],
         nil];
 
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray *searchDirs = [NSArray arrayWithObjects:
+        @"/Library/CoreServices",
         @"/Applications",
         @"/usr/local/lib/x86_64-linux-gnu/GNUstep/Applications",
         @"/usr/local/lib/GNUstep/Applications",

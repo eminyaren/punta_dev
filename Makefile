@@ -8,7 +8,7 @@ RUN_GS = bash -c 'set -e; [ -f $(GNUSTEP_SH) ] && . $(GNUSTEP_SH); $(1)'
 
 APPS := OS7MenuServer OS7Dock OS7Finder OS7Web OS7Greeter OS7Activity \
         OS7Notes OS7Terminal OS7Settings OS7Preview OS7Screenshot \
-        OS7Archive OS7Player OS7Software OS7Calendar
+        OS7Archive OS7Player OS7Software OS7Calendar OS7Installer OS7DiskUtility
 
 .PHONY: all wm auth theme apps panes install clean iso test help
 
@@ -52,7 +52,7 @@ test:
 
 help:
 	@echo "Punta OS Build Targets:"
-	@echo "  make all      - Build os7wm, OS7Auth, OS7Theme, all 15 apps, and 13 prefPanes"
+	@echo "  make all      - Build os7wm, OS7Auth, OS7Theme, all 17 apps, and 14 prefPanes"
 	@echo "  make wm       - Build os7wm only"
 	@echo "  make test     - Run automated verification and hygiene test suite"
 	@echo "  make install  - Run vm/install_os7.sh (root)"

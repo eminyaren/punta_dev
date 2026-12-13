@@ -56,10 +56,23 @@ cd "$SRC_ROOT/OS7Auth" && make clean && make && make install
 echo ">>> [2/5] OS7Theme derlenip kuruluyor..."
 cd "$SRC_ROOT/OS7Theme" && make clean && make && make install
 
-echo ">>> [3/5] OS7 Uygulamaları (MenuServer, Dock, Finder, Web, Greeter, Activity, Notes, Terminal, Settings, Preview, Screenshot, Archive, Player, Software, Calendar) /Applications altına kuruluyor..."
-mkdir -p /Applications /usr/local/lib/GNUstep/Applications
-for app in OS7MenuServer OS7Dock OS7Finder OS7Web OS7Greeter OS7Activity OS7Notes OS7Terminal OS7Settings OS7Preview OS7Screenshot OS7Archive OS7Player OS7Software OS7Calendar OS7Installer; do
-    echo "  -> $app"
+echo ">>> [3/5] Punta Temel Sistem Servisleri (/Library/CoreServices) ve Uygulamalar (/Applications) kuruluyor..."
+mkdir -p /Applications /Library/CoreServices /usr/local/lib/GNUstep/Applications
+for app in OS7MenuServer OS7Dock OS7Finder OS7Greeter; do
+    echo "  -> [CoreServices] $app"
+    cd "$SRC_ROOT/$app"
+    make clean
+    make
+    make GNUSTEP_INSTALLATION_DOMAIN=LOCAL GNUSTEP_LOCAL_APPS=/Library/CoreServices install
+    if [ ! -x "/Library/CoreServices/$app.app/$app" ]; then
+        echo "HATA: $app derlenemedi veya /Library/CoreServices/$app.app/$app kurulamadi!" >&2
+        exit 1
+    fi
+    rm -rf "/Applications/$app.app" "/usr/local/lib/GNUstep/Applications/$app.app" 2>/dev/null || true
+    ln -sfn "/Library/CoreServices/$app.app" "/usr/local/lib/GNUstep/Applications/$app.app"
+done
+for app in OS7Web OS7Activity OS7Notes OS7Terminal OS7Settings OS7Preview OS7Screenshot OS7Archive OS7Player OS7Software OS7Calendar OS7Installer OS7DiskUtility; do
+    echo "  -> [Applications] $app"
     cd "$SRC_ROOT/$app"
     make clean
     make
@@ -81,7 +94,9 @@ cd "$SRC_ROOT/OS7PrefPanes" && make clean && make && make install
 
 echo ">>> [4.5/5] Punta dizin düzeni (/Applications, /Library, /Users, /Volumes) oluşturuluyor..."
 mkdir -p /Applications /Library /Library/Preferences /Users /Volumes
-chmod 0755 /Library/Preferences /Users /Volumes 2>/dev/null || true
+chmod 0755 /Library/Preferences /Users 2>/dev/null || true
+chmod 1777 /Volumes 2>/dev/null || true
+ln -sfn / /Volumes/Punta 2>/dev/null || true
 if [ -f /etc/default/useradd ]; then
     sed -i 's|^#*HOME=.*|HOME=/Users|' /etc/default/useradd
 fi
@@ -90,7 +105,10 @@ for appdir in /usr/local/lib/GNUstep/Applications /usr/lib/GNUstep/Applications 
         for appbundle in "$appdir"/*.app; do
             [ -e "$appbundle" ] || continue
             bname=$(basename "$appbundle")
-            [ "$bname" = "SystemPreferences.app" ] && continue
+            case "$bname" in
+                SystemPreferences.app|GSSpeechServer.app|GSSpeechRecognitionServer.app|OS7Dock.app|OS7Finder.app|OS7Greeter.app|OS7MenuServer.app)
+                    continue ;;
+            esac
             [ -e "/Applications/$bname" ] || ln -sfn "$appbundle" "/Applications/$bname"
         done
     fi
@@ -325,7 +343,26 @@ wireplumber.profiles = {
   }
 }
 WPEOF
-usermod -aG audio,video,bluetooth,netdev "$OS7_USER" 2>/dev/null || true
+usermod -aG audio,video,bluetooth,netdev,plugdev,cdrom "$OS7_USER" 2>/dev/null || true
+
+# Polkit kuralı: os7-dm (logind seat olmadan) oturumlarında USB / CD-ROM otomatik bağlama (udisks2)
+mkdir -p /etc/polkit-1/rules.d
+cat > /etc/polkit-1/rules.d/50-punta-udisks.rules <<'PEOF'
+polkit.addRule(function(action, subject) {
+    if ((action.id == "org.freedesktop.udisks2.filesystem-mount" ||
+         action.id == "org.freedesktop.udisks2.filesystem-mount-system" ||
+         action.id == "org.freedesktop.udisks2.filesystem-mount-other-seat" ||
+         action.id == "org.freedesktop.udisks2.filesystem-unmount-others" ||
+         action.id == "org.freedesktop.udisks2.eject-media" ||
+         action.id == "org.freedesktop.udisks2.eject-media-other-seat" ||
+         action.id == "org.freedesktop.udisks2.power-off-drive" ||
+         action.id == "org.freedesktop.udisks2.power-off-drive-other-seat") &&
+        (subject.isInGroup("plugdev") || subject.isInGroup("sudo") || subject.isInGroup("cdrom"))) {
+        return polkit.Result.YES;
+    }
+});
+PEOF
+chmod 644 /etc/polkit-1/rules.d/50-punta-udisks.rules
 
 echo "============================================================"
 echo "  Punta OS Kalıcı Kurulum Tamamlandı!"

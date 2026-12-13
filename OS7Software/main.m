@@ -82,7 +82,7 @@
 {
     NSUInteger cnt = [updates count];
     if (cnt == 0) {
-        [headlineLabel setStringValue: @"OS7 Gemini is up to date"];
+        [headlineLabel setStringValue: OS7L(@"PuntaUpToDate", @"Punta OS is up to date")];
         [subLabel setStringValue: @"Base system components and GNUstep runtime are current."];
         [updateBtn setEnabled: NO];
         [listScroll setHidden: YES];
@@ -239,7 +239,7 @@
     NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"OS7Software"] autorelease];
     [appMenu addItemWithTitle: @"Info Panel..." action: @selector(orderFrontStandardInfoPanel:) keyEquivalent: @""];
     [appMenu addItem: [NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle: @"Quit OS7Software" action: @selector(terminate:) keyEquivalent: @"q"];
+    [appMenu addItemWithTitle: [NSString stringWithFormat: OS7L(@"QuitAppFmt", @"Quit %@"), OS7L(@"Software", @"Software")] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
 
     NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];

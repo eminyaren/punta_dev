@@ -517,7 +517,7 @@ static NSColor *colorFromUInt(unsigned int c)
                   styleMask: NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask
                     backing: NSBackingStoreBuffered
                       defer: NO];
-    [win setTitle: @"OS7 Terminal"];
+    [win setTitle: @"Terminal"];
     [win setDelegate: self];
 
     NSView *cv = [win contentView];
@@ -728,7 +728,7 @@ static NSColor *colorFromUInt(unsigned int c)
     NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"OS7Terminal"] autorelease];
     [appMenu addItemWithTitle: @"Info Panel..." action: @selector(orderFrontStandardAboutPanel:) keyEquivalent: @""];
     [appMenu addItem: [NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle: @"Quit OS7Terminal" action: @selector(terminate:) keyEquivalent: @"q"];
+    [appMenu addItemWithTitle: [NSString stringWithFormat: OS7L(@"QuitAppFmt", @"Quit %@"), @"Terminal"] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
 
     NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];

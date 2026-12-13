@@ -158,7 +158,7 @@
 
     NSTextField *scList = [[[NSTextField alloc] initWithFrame: NSMakeRect(18, 24, 424, 210)] autorelease];
     [scList setStringValue:
-        @"Global OS7 Gemini Shortcuts:\n\n"
+        @"Global Punta OS Shortcuts:\n\n"
         @"  Alt + Tab            Switch between open windows\n"
         @"  Ctrl + Alt + L       Lock Screen immediately\n"
         @"  Alt + Q              Quit active application\n"

@@ -404,7 +404,7 @@ static NSString *os7FmtTime(double secs)
         mpvBin = @"/usr/local/bin/mpv";
     }
     if (!mpvBin) {
-        [mainWin setTitle: @"OS7Player — mpv not found (sudo apt install mpv)"];
+        [mainWin setTitle: [NSString stringWithFormat: @"%@ — mpv not found", OS7L(@"Player", @"Player")]];
         return;
     }
 
@@ -459,7 +459,7 @@ static NSString *os7FmtTime(double secs)
     [self sendMpvCmd: @"{ \"command\": [\"set_property\", \"pause\", false] }" expectReply: NO];
     isPaused = NO;
     [playBtn setKind: OS7IconPause];
-    [mainWin setTitle: [NSString stringWithFormat: @"OS7Player — %@", [path lastPathComponent]]];
+    [mainWin setTitle: [NSString stringWithFormat: @"%@ — %@", OS7L(@"Player", @"Player"), [path lastPathComponent]]];
 }
 
 - (void) onOpen: (id)sender
@@ -565,7 +565,7 @@ static NSString *os7FmtTime(double secs)
     NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"OS7Player"] autorelease];
     [appMenu addItemWithTitle: @"Info Panel..." action: @selector(orderFrontStandardInfoPanel:) keyEquivalent: @""];
     [appMenu addItem: [NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle: @"Quit OS7Player" action: @selector(terminate:) keyEquivalent: @"q"];
+    [appMenu addItemWithTitle: [NSString stringWithFormat: OS7L(@"QuitAppFmt", @"Quit %@"), OS7L(@"Player", @"Player")] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
 
     NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];
@@ -609,7 +609,7 @@ static NSString *os7FmtTime(double secs)
                   styleMask: NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask
                     backing: NSBackingStoreBuffered
                       defer: NO];
-    [mainWin setTitle: @"OS7Player"];
+    [mainWin setTitle: OS7L(@"Player", @"Player")];
     [mainWin setReleasedWhenClosed: NO];
     [mainWin setMinSize: NSMakeSize(400, 260)];
     [mainWin setDelegate: (id)self];

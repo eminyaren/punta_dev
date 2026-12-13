@@ -1386,34 +1386,83 @@ static void os7ShowPuntaInfoPanel(NSDictionary *options)
 - (void) _ensureStandardHideItemsInMenu: (NSMenu *)mainMenu appName: (NSString *)appName
 {
     if (!mainMenu || [mainMenu numberOfItems] == 0) return;
+    /* Remove any duplicate leading app menu item BEFORE serialization so snapshot indices match 1:1 */
+    if ([mainMenu numberOfItems] >= 2) {
+        NSMenuItem *m0 = [mainMenu itemAtIndex: 0];
+        NSMenuItem *m1 = [mainMenu itemAtIndex: 1];
+        if ([os7FriendlyAppName([m0 title]) isEqualToString: os7FriendlyAppName([m1 title])]) {
+            if (![m0 hasSubmenu] || [[m0 submenu] numberOfItems] == 0) {
+                [mainMenu removeItemAtIndex: 0];
+            } else {
+                [mainMenu removeItemAtIndex: 1];
+            }
+        }
+    }
     NSMenuItem *first = [mainMenu itemAtIndex: 0];
     if (![first hasSubmenu]) return;
     NSMenu *sub = [first submenu];
     NSArray *items = [sub itemArray];
     NSUInteger i;
+    NSString *dispName = os7FriendlyAppName(appName);
+    BOOL hasAbout = NO, hasHide = NO, hasQuit = NO;
     for (i = 0; i < [items count]; i++) {
-        if (sel_isEqual([[items objectAtIndex: i] action], @selector(hide:))) {
-            return;
+        NSMenuItem *it = [items objectAtIndex: i];
+        SEL act = [it action];
+        if (sel_isEqual(act, @selector(orderFrontStandardAboutPanel:)) ||
+            sel_isEqual(act, @selector(orderFrontStandardInfoPanel:)) ||
+            sel_isEqual(act, @selector(actionAbout:))) {
+            hasAbout = YES;
+        }
+        if (sel_isEqual(act, @selector(hide:))) hasHide = YES;
+        if (sel_isEqual(act, @selector(terminate:))) hasQuit = YES;
+    }
+
+    if (!hasAbout) {
+        NSMenuItem *aboutItem = [[[NSMenuItem alloc] initWithTitle: [NSString stringWithFormat: OS7L(@"AboutAppFmt", @"About %@"), dispName]
+                                                            action: @selector(orderFrontStandardAboutPanel:)
+                                                     keyEquivalent: @""] autorelease];
+        [aboutItem setTarget: NSApp];
+        [sub insertItem: [NSMenuItem separatorItem] atIndex: 0];
+        [sub insertItem: aboutItem atIndex: 0];
+        items = [sub itemArray];
+    }
+
+    if (!hasHide) {
+        NSInteger insIdx = (NSInteger)[items count];
+        for (i = 0; i < [items count]; i++) {
+            if (sel_isEqual([[items objectAtIndex: i] action], @selector(terminate:))) {
+                insIdx = (NSInteger)i;
+                break;
+            }
+        }
+        NSMenuItem *hideItem = [[[NSMenuItem alloc] initWithTitle: [NSString stringWithFormat: OS7L(@"HideAppFmt", @"Hide %@"), dispName]
+                                                           action: @selector(hide:)
+                                                    keyEquivalent: @"h"] autorelease];
+        [hideItem setTarget: NSApp];
+        NSMenuItem *hideOthers = [[[NSMenuItem alloc] initWithTitle: OS7L(@"HideOthers", @"Hide Others")
+                                                             action: @selector(hideOtherApplications:)
+                                                      keyEquivalent: @""] autorelease];
+        [hideOthers setTarget: NSApp];
+        NSMenuItem *showAll = [[[NSMenuItem alloc] initWithTitle: OS7L(@"ShowAll", @"Show All")
+                                                          action: @selector(unhideAllApplications:)
+                                                   keyEquivalent: @""] autorelease];
+        [showAll setTarget: NSApp];
+        [sub insertItem: [NSMenuItem separatorItem] atIndex: insIdx];
+        [sub insertItem: showAll atIndex: insIdx];
+        [sub insertItem: hideOthers atIndex: insIdx];
+        [sub insertItem: hideItem atIndex: insIdx];
+        if (insIdx > 0 && ![[sub itemAtIndex: insIdx - 1] isSeparatorItem]) {
+            [sub insertItem: [NSMenuItem separatorItem] atIndex: insIdx];
         }
     }
-    NSInteger insIdx = (NSInteger)[items count];
-    for (i = 0; i < [items count]; i++) {
-        if (sel_isEqual([[items objectAtIndex: i] action], @selector(terminate:))) {
-            insIdx = (NSInteger)i;
-            break;
-        }
+
+    if (!hasQuit && ![appName isEqualToString: @"OS7Finder"]) {
+        NSMenuItem *quitItem = [[[NSMenuItem alloc] initWithTitle: [NSString stringWithFormat: OS7L(@"QuitAppFmt", @"Quit %@"), dispName]
+                                                           action: @selector(terminate:)
+                                                    keyEquivalent: @"q"] autorelease];
+        [quitItem setTarget: NSApp];
+        [sub addItem: quitItem];
     }
-    NSMenuItem *hideItem = [[[NSMenuItem alloc] initWithTitle: [NSString stringWithFormat: @"Hide %@", appName]
-                                                       action: @selector(hide:)
-                                                keyEquivalent: @""] autorelease];
-    [hideItem setTarget: NSApp];
-    NSMenuItem *hideOthers = [[[NSMenuItem alloc] initWithTitle: @"Hide Others"
-                                                         action: @selector(hideOtherApplications:)
-                                                  keyEquivalent: @""] autorelease];
-    [hideOthers setTarget: NSApp];
-    [sub insertItem: [NSMenuItem separatorItem] atIndex: insIdx];
-    [sub insertItem: hideOthers atIndex: insIdx];
-    [sub insertItem: hideItem atIndex: insIdx];
 }
 
 - (void) exportCurrentMenu

@@ -203,7 +203,7 @@ _launch_app() {
     local app="$1"
     local log="$2"
     local bin=""
-    for _d in /Applications /usr/local/lib/GNUstep/Applications /usr/lib/GNUstep/Applications; do
+    for _d in /Library/CoreServices /Applications /usr/local/lib/GNUstep/Applications /usr/lib/GNUstep/Applications; do
         if [ -x "$_d/$app.app/$app" ]; then
             bin="$_d/$app.app/$app"
             break

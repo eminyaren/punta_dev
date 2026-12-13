@@ -73,7 +73,7 @@ static NSString *capArch(NSString *cmd, int *exitCode)
     }
 
     [tableView reloadData];
-    [window setTitle: [NSString stringWithFormat: @"%@ — OS7Archive", [path lastPathComponent]]];
+    [window setTitle: [NSString stringWithFormat: @"%@ — %@", [path lastPathComponent], OS7L(@"Archive", @"Archive")]];
     [statusLabel setStringValue: [NSString stringWithFormat: @"%@  (%lu item(s))",
         [path lastPathComponent], (unsigned long)[entries count]]];
     [window makeKeyAndOrderFront: nil];
@@ -249,7 +249,7 @@ static NSString *capArch(NSString *cmd, int *exitCode)
                                            backing: NSBackingStoreBuffered
                                              defer: NO];
     [window setReleasedWhenClosed: NO];
-    [window setTitle: @"OS7Archive"];
+    [window setTitle: OS7L(@"Archive", @"Archive")];
 
     NSView *cv = [window contentView];
     NSView *bar = [[[NSView alloc] initWithFrame: NSMakeRect(0, 400, 660, 40)] autorelease];
@@ -344,7 +344,7 @@ int main(int argc, const char **argv)
     [appMenu addItemWithTitle: @"Open Archive..." action: @selector(onOpen:) keyEquivalent: @"o"];
     [appMenu addItemWithTitle: @"Create Archive..." action: @selector(onCreateArchive:) keyEquivalent: @"n"];
     [appMenu addItem: [NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle: @"Quit OS7Archive" action: @selector(terminate:) keyEquivalent: @"q"];
+    [appMenu addItemWithTitle: [NSString stringWithFormat: OS7L(@"QuitAppFmt", @"Quit %@"), OS7L(@"Archive", @"Archive")] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
     [mainMenu addItem: appItem];
     [app setMainMenu: mainMenu];

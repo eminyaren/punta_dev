@@ -958,8 +958,10 @@ static void os7HideDragGhost(void)
             NSString *tp = [NSHomeDirectory() stringByAppendingPathComponent: @".local/share/Trash/files"];
             NSArray *tc = [[NSFileManager defaultManager] directoryContentsAtPath: tp];
             sbIcon = os7LoadIconForSize((tc && [tc count] > 0) ? @"trash_full" : @"trash", 48.0);
-        } else if ([kind isEqualToString: @"disk"]) {
-            sbIcon = os7LoadIconForSize(([sbPath isEqualToString: @"/"] ? @"hdd" : @"usb_hdd"), 48.0);
+        } else if ([kind isEqualToString: @"disk"] || [kind isEqualToString: @"optical"]) {
+            NSString *vIcon = os7VolumeIconNameForPath(sbPath);
+            if (!vIcon) vIcon = [sbPath isEqualToString: @"/"] ? @"hdd" : @"usb_hdd";
+            sbIcon = os7LoadIconForSize(vIcon, 48.0);
         } else if ([kind isEqualToString: @"share"]) {
             sbIcon = os7LoadIconForSize(@"nas", 48.0);
         } else {
@@ -1246,18 +1248,22 @@ static NSString *computeMountsSignature(void)
         [fixed insertObject: [NSArray arrayWithObjects: @"OS7 Share", @"/mnt/os7share", @"share", nil] atIndex: 2];
     }
 
-    /* Takılı USB / çıkarılabilir veya ek diskleri /proc/mounts üzerinden algıla */
+    /* Takılı USB / çıkarılabilir, optik (CD/DVD) veya ek diskleri /proc/mounts üzerinden algıla */
     NSString *mounts = computeMountsSignature();
     NSArray *mLines = [mounts componentsSeparatedByString: @"\n"];
     for (i = 0; i < [mLines count]; i++) {
         NSArray *cols = [[mLines objectAtIndex: i] componentsSeparatedByString: @" "];
-        if ([cols count] < 2) continue;
-        NSString *mp = [cols objectAtIndex: 1];
+        if ([cols count] < 3) continue;
+        NSString *dev = [cols objectAtIndex: 0];
+        NSString *mp  = [cols objectAtIndex: 1];
+        NSString *fs  = [[cols objectAtIndex: 2] lowercaseString];
         if (([mp hasPrefix: @"/Volumes/"] || [mp hasPrefix: @"/media/"] || [mp hasPrefix: @"/run/media/"] || [mp hasPrefix: @"/mnt/"]) &&
             ![mp isEqualToString: @"/mnt/os7share"]) {
             NSString *lbl = [mp lastPathComponent];
             if ([lbl length] == 0) lbl = @"Volume";
-            [fixed insertObject: [NSArray arrayWithObjects: lbl, mp, @"disk", nil] atIndex: 1];
+            BOOL isOptical = ([dev hasPrefix: @"/dev/sr"] || [dev hasPrefix: @"/dev/cdrom"] ||
+                              [fs isEqualToString: @"iso9660"] || [fs isEqualToString: @"udf"]);
+            [fixed insertObject: [NSArray arrayWithObjects: lbl, mp, (isOptical ? @"optical" : @"disk"), nil] atIndex: 1];
         }
     }
 
@@ -1304,8 +1310,14 @@ static NSString *computeMountsSignature(void)
         NSString *tp = [NSHomeDirectory() stringByAppendingPathComponent: @".local/share/Trash/files"];
         NSArray *tc = [[NSFileManager defaultManager] directoryContentsAtPath: tp];
         customIcon = os7LoadIconForSize((tc && [tc count] > 0) ? @"trash_full" : @"trash", 96.0);
+    } else if ([k isEqualToString: @"optical"]) {
+        customIcon = os7LoadIconForSize(@"cd_rom", 96.0);
+        if (!customIcon) customIcon = os7LoadIconForSize(@"cdrom", 96.0);
+        if (!customIcon) customIcon = os7LoadIconForSize(@"optical", 96.0);
+        if (!customIcon) customIcon = os7LoadIconForSize(@"dvd", 96.0);
     } else if ([k isEqualToString: @"disk"]) {
-        customIcon = os7LoadIconForSize(([path isEqualToString: @"/"] ? @"hdd" : @"usb_hdd"), 96.0);
+        NSString *vIcon = os7VolumeIconNameForPath(path);
+        customIcon = os7LoadIconForSize((vIcon ? vIcon : ([path isEqualToString: @"/"] ? @"hdd" : @"usb_hdd")), 96.0);
     } else if ([k isEqualToString: @"share"]) {
         customIcon = os7LoadIconForSize(@"nas", 96.0);
     } else if ([k isEqualToString: @"home"] || [k isEqualToString: @"folder"] || [k isEqualToString: @"apps"]) {
@@ -1327,6 +1339,41 @@ static NSString *computeMountsSignature(void)
         return;
     }
     CGFloat ox = r.origin.x, oy = r.origin.y;
+    if ([kind isEqualToString: @"optical"]) {
+        /* Glossy 3D Platinum Optical CD/DVD Disc */
+        CGFloat side = MIN(r.size.width, r.size.height) - 4.0;
+        CGFloat dx = r.origin.x + (r.size.width - side) * 0.5;
+        CGFloat dy = r.origin.y + (r.size.height - side) * 0.5;
+        NSRect discR = NSMakeRect(dx, dy, side, side);
+        /* Drop shadow */
+        [[NSColor colorWithCalibratedWhite: 0.0 alpha: 0.24] setFill];
+        [[NSBezierPath bezierPathWithOvalInRect: NSOffsetRect(discR, 2.0, -2.0)] fill];
+        /* Metallic silver disc */
+        [[NSColor colorWithCalibratedRed: 0.84 green: 0.87 blue: 0.92 alpha: 1.0] setFill];
+        NSBezierPath *outer = [NSBezierPath bezierPathWithOvalInRect: discR];
+        [outer fill];
+        /* Subtle iridescent sheen wedges */
+        [[NSColor colorWithCalibratedRed: 0.68 green: 0.82 blue: 0.98 alpha: 0.45] setFill];
+        [[NSBezierPath bezierPathWithOvalInRect: NSInsetRect(discR, side * 0.10, side * 0.10)] fill];
+        [[NSColor colorWithCalibratedRed: 0.92 green: 0.94 blue: 0.98 alpha: 0.65] setFill];
+        [[NSBezierPath bezierPathWithOvalInRect: NSInsetRect(discR, side * 0.22, side * 0.22)] fill];
+        /* Outer border */
+        [[NSColor colorWithCalibratedWhite: 0.32 alpha: 1.0] setStroke];
+        [outer setLineWidth: 1.2];
+        [outer stroke];
+        /* Inner hub ring + center hole */
+        NSRect hubR = NSInsetRect(discR, side * 0.34, side * 0.34);
+        [[NSColor colorWithCalibratedWhite: 0.72 alpha: 0.9] setFill];
+        [[NSBezierPath bezierPathWithOvalInRect: hubR] fill];
+        [[NSColor colorWithCalibratedWhite: 0.40 alpha: 1.0] setStroke];
+        [[NSBezierPath bezierPathWithOvalInRect: hubR] stroke];
+        NSRect holeR = NSInsetRect(discR, side * 0.42, side * 0.42);
+        [[NSColor colorWithCalibratedRed: 0.29 green: 0.41 blue: 0.52 alpha: 1.0] setFill];
+        [[NSBezierPath bezierPathWithOvalInRect: holeR] fill];
+        [[NSColor colorWithCalibratedWhite: 0.28 alpha: 1.0] setStroke];
+        [[NSBezierPath bezierPathWithOvalInRect: holeR] stroke];
+        return;
+    }
     if ([kind isEqualToString: @"disk"] || [kind isEqualToString: @"share"]) {
         /* 3D Platinum Disk / Share */
         [[NSColor colorWithCalibratedWhite: 0.0 alpha: 0.22] set];
@@ -3002,6 +3049,7 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
             }
             [self drawMiniIconForEntry: it inRect: NSMakeRect(cx + 22.0, cy + 6.0, 68.0, 68.0)];
             NSString *nm = [it objectForKey: @"name"];
+            if ([[nm lowercaseString] hasSuffix: @".app"]) nm = os7FriendlyAppName(nm);
             os7DrawWrappedLabel(nm, NSMakeRect(cx + 3.0, cy + 76.0, 106.0, 38.0), (sel ? selAttrs : textAttrs), 13.0, YES);
         }
     } else if (viewMode == 1) {
@@ -5433,18 +5481,22 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 
 - (void) setupMenu
 {
-    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"OS7Finder"] autorelease];
+    NSString *lhName = OS7L(@"Lighthouse", @"Lighthouse");
+    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: lhName] autorelease];
 
-    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"OS7Finder" action: NULL keyEquivalent: @""];
-    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"OS7Finder"] autorelease];
+    NSMenuItem *appItem = [mainMenu addItemWithTitle: lhName action: NULL keyEquivalent: @""];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: lhName] autorelease];
 
-    NSMenuItem *infoItem = [appMenu addItemWithTitle: @"Info" action: NULL keyEquivalent: @""];
+    [[appMenu addItemWithTitle: [NSString stringWithFormat: OS7L(@"AboutAppFmt", @"About %@"), lhName]
+                        action: @selector(actionAbout:)
+                 keyEquivalent: @""] setTarget: self];
     [appMenu addItem: [NSMenuItem separatorItem]];
-    [[appMenu addItemWithTitle: @"Empty Trash..." action: @selector(actionEmptyTrashGlobal:) keyEquivalent: @""] setTarget: self];
-    NSMenu *infoMenu = [[[NSMenu alloc] initWithTitle: @"Info"] autorelease];
-    [[infoMenu addItemWithTitle: @"Info Panel..." action: @selector(actionAbout:) keyEquivalent: @""] setTarget: self];
-    [[infoMenu addItemWithTitle: @"Preferences..." action: @selector(desktopChangeBackground) keyEquivalent: @""] setTarget: self];
-    [appMenu setSubmenu: infoMenu forItem: infoItem];
+    [[appMenu addItemWithTitle: OS7L(@"Preferences...", @"Preferences...")
+                        action: @selector(desktopChangeBackground)
+                 keyEquivalent: @","] setTarget: self];
+    [[appMenu addItemWithTitle: OS7L(@"Empty Trash...", @"Empty Trash...")
+                        action: @selector(actionEmptyTrashGlobal:)
+                 keyEquivalent: @""] setTarget: self];
 
     [mainMenu setSubmenu: appMenu forItem: appItem];
 

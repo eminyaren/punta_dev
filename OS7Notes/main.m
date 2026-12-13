@@ -604,7 +604,7 @@ static OS7ThemePalette os7PaletteForTheme(OS7NotesTheme t)
 
     NSString *p = [t objectForKey: @"path"];
     NSString *ttl = [t objectForKey: @"title"];
-    [win setTitle: [NSString stringWithFormat: @"OS7 Notes — %@", ttl]];
+    [win setTitle: [NSString stringWithFormat: @"%@ — %@", OS7L(@"Notes", @"Notes"), ttl]];
     [pathLabel setStringValue: (p ? p : @"Untitled")];
     [self applySyntaxHighlight];
     [self rebuildTabBar];
@@ -678,7 +678,7 @@ static OS7ThemePalette os7PaletteForTheme(OS7NotesTheme t)
                   styleMask: NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask
                     backing: NSBackingStoreBuffered
                       defer: NO];
-    [win setTitle: @"OS7 Notes — Untitled"];
+    [win setTitle: [NSString stringWithFormat: @"%@ — %@", OS7L(@"Notes", @"Notes"), OS7L(@"Untitled", @"Untitled")]];
     [win setReleasedWhenClosed: NO];
     [win setDelegate: self];
 
@@ -881,7 +881,7 @@ static OS7ThemePalette os7PaletteForTheme(OS7NotesTheme t)
         if (!p || [p length] == 0) return NO;
         [t setObject: p forKey: @"path"];
         [t setObject: [p lastPathComponent] forKey: @"title"];
-        [win setTitle: [NSString stringWithFormat: @"OS7 Notes — %@", [p lastPathComponent]]];
+        [win setTitle: [NSString stringWithFormat: @"%@ — %@", OS7L(@"Notes", @"Notes"), [p lastPathComponent]]];
         [pathLabel setStringValue: p];
     }
     NSString *txt = [t objectForKey: @"text"] ? [t objectForKey: @"text"] : @"";
@@ -1000,7 +1000,7 @@ static OS7ThemePalette os7PaletteForTheme(OS7NotesTheme t)
         NSString *p = [sp filename];
         [t setObject: p forKey: @"path"];
         [t setObject: [p lastPathComponent] forKey: @"title"];
-        [win setTitle: [NSString stringWithFormat: @"OS7 Notes — %@", [p lastPathComponent]]];
+        [win setTitle: [NSString stringWithFormat: @"%@ — %@", OS7L(@"Notes", @"Notes"), [p lastPathComponent]]];
         [pathLabel setStringValue: p];
         [self onSave: nil];
         [self applySyntaxHighlight];

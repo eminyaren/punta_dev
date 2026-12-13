@@ -266,7 +266,7 @@ static void os7_prev_segv(int sig)
 
     [canvas setImage: img];
     [canvas setRotationDeg: 0];
-    [window setTitle: [NSString stringWithFormat: @"%@ — OS7Preview", [path lastPathComponent]]];
+    [window setTitle: [NSString stringWithFormat: @"%@ — %@", [path lastPathComponent], OS7L(@"Preview", @"Preview")]];
     [self onFit: nil];
     [window makeKeyAndOrderFront: nil];
     [NSApp activateIgnoringOtherApps: YES];
@@ -407,7 +407,7 @@ static void os7_prev_segv(int sig)
                                            backing: NSBackingStoreBuffered
                                              defer: NO];
     [window setReleasedWhenClosed: NO];
-    [window setTitle: @"OS7Preview"];
+    [window setTitle: OS7L(@"Preview", @"Preview")];
     [window setDelegate: (id<NSWindowDelegate>)self];
 
     NSView *cv = [window contentView];
@@ -516,7 +516,7 @@ int main(int argc, const char **argv)
     [appMenu addItemWithTitle: @"Open..." action: @selector(onOpen:) keyEquivalent: @"o"];
     [appMenu addItemWithTitle: @"Print..." action: @selector(onPrint:) keyEquivalent: @"p"];
     [appMenu addItem: [NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle: @"Quit OS7Preview" action: @selector(terminate:) keyEquivalent: @"q"];
+    [appMenu addItemWithTitle: [NSString stringWithFormat: OS7L(@"QuitAppFmt", @"Quit %@"), OS7L(@"Preview", @"Preview")] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
     [mainMenu addItem: appItem];
     [app setMainMenu: mainMenu];

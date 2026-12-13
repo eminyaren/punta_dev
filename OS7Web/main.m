@@ -1942,7 +1942,7 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
     [appMenu setSubmenu: searchEngineMenu forItem: engItem];
     [appMenu addItemWithTitle: @"Settings..." action: @selector(actionShowSettings:) keyEquivalent: @","];
     [appMenu addItem: [NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle: @"Quit OS7Web" action: @selector(terminate:) keyEquivalent: @"q"];
+    [appMenu addItemWithTitle: [NSString stringWithFormat: OS7L(@"QuitAppFmt", @"Quit %@"), @"Web"] action: @selector(terminate:) keyEquivalent: @"q"];
     [mainMenu setSubmenu: appMenu forItem: appItem];
 
     /* File */
@@ -2043,7 +2043,7 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
     if (muteBtn) {
         [muteBtn setTitle: ([wv isMuted] ? @"Muted" : @"Sound")];
     }
-    [win setTitle: [NSString stringWithFormat: @"%@%@ - OS7Web",
+    [win setTitle: [NSString stringWithFormat: @"%@%@ — Web",
         ([wv isPrivate] ? @"[Private] " : @""),
         (title ? title : @"OS7Web")]];
     [bookmarkBtn setTitle: [self isURIBookmarked: uri] ? @"★" : @"☆"];
@@ -2196,7 +2196,7 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
                              NSMiniaturizableWindowMask | NSResizableWindowMask
                     backing: NSBackingStoreBuffered
                       defer: NO];
-    [win setTitle: @"OS7Web"];
+    [win setTitle: @"Web"];
     [win setMinSize: NSMakeSize(560.0, 360.0)];
     [win setAcceptsMouseMovedEvents: YES];
     [win setReleasedWhenClosed: YES];
@@ -2351,7 +2351,7 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
 
 - (void) webViewDownloadStatus: (NSString *)statusText
 {
-    [win setTitle: [NSString stringWithFormat: @"%@ - OS7Web", statusText]];
+    [win setTitle: [NSString stringWithFormat: @"%@ — Web", statusText]];
 }
 
 - (void) webViewDownloadStarted
@@ -2631,7 +2631,7 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
                       styleMask: NSTitledWindowMask | NSClosableWindowMask | NSResizableWindowMask
                         backing: NSBackingStoreBuffered
                           defer: NO];
-        [consoleWin setTitle: @"Developer JS Console — OS7Web"];
+        [consoleWin setTitle: @"Developer JS Console — Web"];
         NSView *cv = [consoleWin contentView];
         NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 34, 600, 306)] autorelease];
         [sv setHasVerticalScroller: YES];
@@ -2687,7 +2687,7 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
                       styleMask: NSTitledWindowMask | NSClosableWindowMask | NSResizableWindowMask
                         backing: NSBackingStoreBuffered
                           defer: NO];
-        [historyWin setTitle: @"History — OS7Web"];
+        [historyWin setTitle: @"History — Web"];
         NSView *cv = [historyWin contentView];
         historyFilterField = [[NSTextField alloc] initWithFrame: NSMakeRect(10, 386, 480, 22)];
         [historyFilterField setDelegate: self];
@@ -2780,7 +2780,7 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
                       styleMask: NSTitledWindowMask | NSClosableWindowMask
                         backing: NSBackingStoreBuffered
                           defer: NO];
-        [settingsWin setTitle: @"Settings — OS7Web"];
+        [settingsWin setTitle: @"Settings — Web"];
         NSView *cv = [settingsWin contentView];
 
         NSTabView *tv = [[[NSTabView alloc] initWithFrame: NSMakeRect(12, 46, sw - 24, sh - 58)] autorelease];
@@ -2948,7 +2948,7 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
                       styleMask: NSTitledWindowMask | NSClosableWindowMask | NSResizableWindowMask
                         backing: NSBackingStoreBuffered
                           defer: NO];
-        [downloadsWin setTitle: @"Downloads — OS7Web"];
+        [downloadsWin setTitle: @"Downloads — Web"];
         [downloadsWin setReleasedWhenClosed: YES];
         [downloadsWin setDelegate: self];
         NSView *cv = [downloadsWin contentView];
@@ -3016,7 +3016,7 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
                       styleMask: NSTitledWindowMask | NSClosableWindowMask | NSResizableWindowMask
                         backing: NSBackingStoreBuffered
                           defer: NO];
-        [bmWin setTitle: @"Bookmarks Manager — OS7Web"];
+        [bmWin setTitle: @"Bookmarks Manager — Web"];
         [bmWin setReleasedWhenClosed: YES];
         [bmWin setDelegate: self];
         NSView *cv = [bmWin contentView];

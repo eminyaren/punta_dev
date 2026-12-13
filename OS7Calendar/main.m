@@ -303,7 +303,7 @@ static int os7WeekdayMonFirst(int y, int m, int day)
     NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"OS7Calendar"] autorelease];
     [appMenu addItemWithTitle: @"Info Panel..." action: @selector(orderFrontStandardInfoPanel:) keyEquivalent: @""];
     [appMenu addItem: [NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle: @"Quit OS7Calendar" action: @selector(terminate:) keyEquivalent: @"q"];
+    [appMenu addItemWithTitle: [NSString stringWithFormat: OS7L(@"QuitAppFmt", @"Quit %@"), OS7L(@"Calendar", @"Calendar")] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
 
     NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];
@@ -333,7 +333,7 @@ static int os7WeekdayMonFirst(int y, int m, int day)
                   styleMask: NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask
                     backing: NSBackingStoreBuffered
                       defer: NO];
-    [mainWin setTitle: @"OS7Calendar"];
+    [mainWin setTitle: OS7L(@"Calendar", @"Calendar")];
     [mainWin setReleasedWhenClosed: NO];
     NSView *cv = [mainWin contentView];
 

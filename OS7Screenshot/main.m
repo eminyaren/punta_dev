@@ -575,7 +575,7 @@ static NSImage *os7CaptureX11Rect(Display *xdpy, Window root, int rx, int ry, in
                                          styleMask: NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask
                                            backing: NSBackingStoreBuffered
                                              defer: NO];
-    [window setTitle: @"OS7Screenshot"];
+    [window setTitle: OS7L(@"Screenshot", @"Screenshot")];
     [window setReleasedWhenClosed: NO];
     [window setDelegate: self];
 
@@ -721,7 +721,7 @@ int main(int argc, const char **argv)
     [appMenu addItemWithTitle: @"Select Region..." action: @selector(onCaptureRegion:) keyEquivalent: @""];
     [appMenu addItemWithTitle: @"Save..." action: @selector(onSave:) keyEquivalent: @"s"];
     [appMenu addItem: [NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle: @"Quit OS7Screenshot" action: @selector(terminate:) keyEquivalent: @"q"];
+    [appMenu addItemWithTitle: [NSString stringWithFormat: OS7L(@"QuitAppFmt", @"Quit %@"), OS7L(@"Screenshot", @"Screenshot")] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
     [mainMenu addItem: appItem];
     [app setMainMenu: mainMenu];

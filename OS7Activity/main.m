@@ -172,7 +172,7 @@ static NSString *capAct(NSString *cmd)
     NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"OS7Activity"] autorelease];
     [appMenu addItemWithTitle: @"Info Panel..." action: @selector(orderFrontStandardAboutPanel:) keyEquivalent: @""];
     [appMenu addItem: [NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle: @"Quit OS7Activity" action: @selector(terminate:) keyEquivalent: @"q"];
+    [appMenu addItemWithTitle: [NSString stringWithFormat: OS7L(@"QuitAppFmt", @"Quit %@"), OS7L(@"Activity", @"Activity")] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
 
     NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];
@@ -195,7 +195,7 @@ static NSString *capAct(NSString *cmd)
                   styleMask: NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask
                     backing: NSBackingStoreBuffered
                       defer: NO];
-    [win setTitle: @"OS7 Activity Monitor & Force Quit"];
+    [win setTitle: OS7L(@"ActivityMonitorTitle", @"Activity Monitor")];
     [win setReleasedWhenClosed: NO];
 
     NSView *cv = [win contentView];
