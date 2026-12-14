@@ -51,17 +51,17 @@ while true; do
             sleep 0.05
         done
 
-        if [ -x /Library/CoreServices/OS7Greeter.app/OS7Greeter ]; then
-            GREETER_BIN="/Library/CoreServices/OS7Greeter.app/OS7Greeter"
-        elif [ -x /Applications/OS7Greeter.app/OS7Greeter ]; then
-            GREETER_BIN="/Applications/OS7Greeter.app/OS7Greeter"
+        if [ -x /Library/CoreServices/Greeter.app/Greeter ]; then
+            GREETER_BIN="/Library/CoreServices/Greeter.app/Greeter"
+        elif [ -x /Applications/Greeter.app/Greeter ]; then
+            GREETER_BIN="/Applications/Greeter.app/Greeter"
         else
-            GREETER_BIN=$(command -v OS7Greeter 2>/dev/null || find -L /Library/CoreServices /Applications /usr/local/lib*/GNUstep /usr/lib*/GNUstep /usr/GNUstep /root/GNUstep -name OS7Greeter -type f -perm -111 2>/dev/null | head -n1)
+            GREETER_BIN=$(command -v Greeter 2>/dev/null || find -L /Library/CoreServices /Applications /usr/local/lib*/GNUstep /usr/lib*/GNUstep /usr/GNUstep /root/GNUstep -name Greeter -type f -perm -111 2>/dev/null | head -n1)
         fi
         if [ -n "$GREETER_BIN" ]; then
-            "$GREETER_BIN" >/tmp/os7greeter.log 2>&1
+            "$GREETER_BIN" >/tmp/greeter.log 2>&1
         else
-            openapp OS7Greeter >/tmp/os7greeter.log 2>&1
+            openapp Greeter >/tmp/greeter.log 2>&1
         fi
 
         kill "$DM_WM_PID" 2>/dev/null || true

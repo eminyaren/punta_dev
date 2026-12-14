@@ -594,4 +594,20 @@
   "ApplyChangesBtn" = "Değişiklikleri Uygula";
   "ApplyingChangesStatus" = "Bölüm tablosu değişiklikleri diske yazılıyor...";
   "ChangesAppliedOK" = "Tüm bölüm değişiklikleri başarıyla uygulandı.";
+  "OpenMedia" = "Medya Aç...";
+  "Playback" = "Oynatma";
+  "PlayPause" = "Oynat / Duraklat";
+  "Stop" = "Durdur";
+  "Rewind10s" = "10 sn Geri Sar";
+  "Forward10s" = "10 sn İleri Sar";
+  "ToggleFullscreen" = "Tam Ekran";
+  "Clean Up Desktop" = "Masaüstünü Düzenle";
+  "Clean Up Icons" = "Simgeleri Düzenle";
+  "ClearNotifications" = "Bildirimleri Temizle";
+  "TimeZone" = "Saat Dilimi:";
+  "Appearance & Desktop" = "Görünüm ve Masaüstü";
+  "Eject" = "Çıkar";
+  "Connect to Server..." = "Sunucuya Bağlan...";
+  "Connect" = "Bağlan";
+  "ConnectServerPrompt" = "Sunucu adresini girin (ör. smb://sunucu/paylaşım veya sftp://kullanıcı@sunucu/yol):";
 }

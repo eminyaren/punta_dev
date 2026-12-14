@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import "../OS7Kit/OS7Kit.h"
 #import "../OS7Kit/OS7Screen.h"
 #import "../OS7Kit/OS7Localize.h"
 #import <objc/runtime.h>
@@ -154,7 +155,8 @@ static void os7DrawMiniFolder(NSRect r, BOOL isDisk)
             sel ? [NSFont boldSystemFontOfSize: 11.5] : [NSFont systemFontOfSize: 11.5], NSFontAttributeName,
             sel ? [NSColor whiteColor] : [NSColor colorWithCalibratedWhite: 0.14 alpha: 1.0], NSForegroundColorAttributeName,
             nil];
-        [name drawAtPoint: NSMakePoint(14, y + 4) withAttributes: attrs];
+        NSString *dispName = os7TruncateMiddle(name, MAX(30.0, b.size.width - 46.0), attrs);
+        [dispName drawAtPoint: NSMakePoint(14, y + 4) withAttributes: attrs];
         os7DrawMiniFolder(NSMakeRect(b.size.width - 26, y + 5, 14, 14), isDisk);
         y += 26.0;
     }

@@ -33,6 +33,7 @@ shadow-offset-x = -12;
 shadow-offset-y = -10;
 shadow-opacity = 0.55;
 shadow-exclude = [
+    "class_g = 'MenuServer'",
     "class_g = 'OS7MenuServer'",
     "name = 'OS7Desktop'",
     "x = 0 && y = 0 && width >= 1000 && height >= 700",
@@ -58,9 +59,11 @@ cd "$SRC_ROOT/OS7Theme" && make clean && make && make install
 
 echo ">>> [3/5] Punta Temel Sistem Servisleri (/Library/CoreServices) ve Uygulamalar (/Applications) kuruluyor..."
 mkdir -p /Applications /Library/CoreServices /usr/local/lib/GNUstep/Applications
-for app in OS7MenuServer OS7Dock OS7Finder OS7Greeter; do
-    echo "  -> [CoreServices] $app"
-    cd "$SRC_ROOT/$app"
+for pair in OS7MenuServer:MenuServer OS7Dock:Dock OS7Finder:Lighthouse OS7Greeter:Greeter; do
+    src_dir="${pair%%:*}"
+    app="${pair##*:}"
+    echo "  -> [CoreServices] $app ($src_dir)"
+    cd "$SRC_ROOT/$src_dir"
     make clean
     make
     make GNUSTEP_INSTALLATION_DOMAIN=LOCAL GNUSTEP_LOCAL_APPS=/Library/CoreServices install
@@ -68,12 +71,17 @@ for app in OS7MenuServer OS7Dock OS7Finder OS7Greeter; do
         echo "HATA: $app derlenemedi veya /Library/CoreServices/$app.app/$app kurulamadi!" >&2
         exit 1
     fi
-    rm -rf "/Applications/$app.app" "/usr/local/lib/GNUstep/Applications/$app.app" 2>/dev/null || true
+    rm -rf "/Applications/$src_dir.app" "/Applications/$app.app" \
+           "/Library/CoreServices/$src_dir.app" \
+           "/usr/local/lib/GNUstep/Applications/$src_dir.app" \
+           "/usr/local/lib/GNUstep/Applications/$app.app" 2>/dev/null || true
     ln -sfn "/Library/CoreServices/$app.app" "/usr/local/lib/GNUstep/Applications/$app.app"
 done
-for app in OS7Web OS7Activity OS7Notes OS7Terminal OS7Settings OS7Preview OS7Screenshot OS7Archive OS7Player OS7Software OS7Calendar OS7Installer OS7DiskUtility; do
-    echo "  -> [Applications] $app"
-    cd "$SRC_ROOT/$app"
+for pair in OS7Web:Web OS7Activity:Activity OS7Notes:Notes OS7Terminal:Terminal OS7Settings:Settings OS7Preview:Preview OS7Screenshot:Screenshot OS7Archive:Archive OS7Player:Player OS7Software:Software OS7Calendar:Calendar OS7Installer:Installer OS7DiskUtility:DiskUtility; do
+    src_dir="${pair%%:*}"
+    app="${pair##*:}"
+    echo "  -> [Applications] $app ($src_dir)"
+    cd "$SRC_ROOT/$src_dir"
     make clean
     make
     make GNUSTEP_INSTALLATION_DOMAIN=LOCAL GNUSTEP_LOCAL_APPS=/Applications install
@@ -81,7 +89,9 @@ for app in OS7Web OS7Activity OS7Notes OS7Terminal OS7Settings OS7Preview OS7Scr
         echo "HATA: $app derlenemedi veya /Applications/$app.app/$app kurulamadi!" >&2
         exit 1
     fi
-    rm -rf "/usr/local/lib/GNUstep/Applications/$app.app" 2>/dev/null || true
+    rm -rf "/Applications/$src_dir.app" \
+           "/usr/local/lib/GNUstep/Applications/$src_dir.app" \
+           "/usr/local/lib/GNUstep/Applications/$app.app" 2>/dev/null || true
     ln -sfn "/Applications/$app.app" "/usr/local/lib/GNUstep/Applications/$app.app"
 done
 if [ -f "$SRC_ROOT/OS7Installer/punta-install-backend" ]; then
@@ -106,7 +116,7 @@ for appdir in /usr/local/lib/GNUstep/Applications /usr/lib/GNUstep/Applications 
             [ -e "$appbundle" ] || continue
             bname=$(basename "$appbundle")
             case "$bname" in
-                SystemPreferences.app|GSSpeechServer.app|GSSpeechRecognitionServer.app|OS7Dock.app|OS7Finder.app|OS7Greeter.app|OS7MenuServer.app)
+                SystemPreferences.app|GSSpeechServer.app|GSSpeechRecognitionServer.app|Dock.app|Lighthouse.app|Greeter.app|MenuServer.app|OS7Dock.app|OS7Finder.app|OS7Greeter.app|OS7MenuServer.app)
                     continue ;;
             esac
             [ -e "/Applications/$bname" ] || ln -sfn "$appbundle" "/Applications/$bname"

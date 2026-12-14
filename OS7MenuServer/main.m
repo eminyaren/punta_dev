@@ -1472,17 +1472,17 @@ static void os7SetBacklightPct(int pct)
         [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"About Punta...", @"About Punta..."), @"title", @"about", @"sysAction", nil],
         [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Punta Search...", @"Search..."), @"title", @"spotlight", @"sysAction", @"Ctrl+Space", @"shortcut", nil],
         [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil],
-        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"System Settings...", @"System Settings..."), @"title", @"OS7Settings", @"launchApp", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"System Settings...", @"System Settings..."), @"title", @"Settings", @"launchApp", nil],
         [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Bar & Clock Settings...", @"Bar & Clock Settings..."), @"title", @"barSettings", @"sysAction", nil],
-        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Software Update...", @"Software Update..."), @"title", @"OS7Software", @"launchApp", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Software Update...", @"Software Update..."), @"title", @"Software", @"launchApp", nil],
         [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil],
-        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Screenshot & Annotate", @"Screenshot & Annotate"), @"title", @"OS7Screenshot", @"launchApp", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Screenshot & Annotate", @"Screenshot & Annotate"), @"title", @"Screenshot", @"launchApp", nil],
         [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Take Screenshot", @"Take Screenshot"), @"title", @"screenshot", @"sysAction", nil],
         [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Take Region Screenshot...", @"Take Region Screenshot..."), @"title", @"screenshotRegion", @"sysAction", nil],
         [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Take Screenshot (3s Delay)", @"Take Screenshot (3s Delay)"), @"title", @"screenshotDelay", @"sysAction", nil],
         [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil],
         [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Clipboard History...", @"Clipboard History..."), @"title", @"clipHistory", @"sysAction", nil],
-        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Force Quit / Activity...", @"Force Quit / Activity..."), @"title", @"OS7Activity", @"launchApp", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Force Quit / Activity...", @"Force Quit / Activity..."), @"title", @"Activity", @"launchApp", nil],
         [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil],
         [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Lock Screen", @"Lock Screen"), @"title", @"lockScreen", @"sysAction", @"Ctrl+Alt+L", @"shortcut", nil],
         [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Log Out...", @"Log Out..."), @"title", @"logoutConfirm", @"sysAction", nil],
@@ -1509,7 +1509,7 @@ static void os7SetBacklightPct(int pct)
         [NSDictionary dictionaryWithObjectsAndKeys:
             [NSString stringWithFormat: @"%@%@", (dnd ? @"✓ " : @"   "), OS7L(@"Do Not Disturb", @"Do Not Disturb")], @"title", @"toggleDND", @"sysAction", nil],
         [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil],
-        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Open Calendar...", @"Open Calendar..."), @"title", @"OS7Calendar", @"launchApp", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Open Calendar...", @"Open Calendar..."), @"title", @"Calendar", @"launchApp", nil],
         [NSDictionary dictionaryWithObjectsAndKeys: OS7L(@"Date & Time Settings...", @"Date & Time Settings..."), @"title", @"openSettingsDateTime", @"sysAction", nil],
         nil];
     if (notifHistory && [notifHistory count] > 0) {
@@ -1523,7 +1523,8 @@ static void os7SetBacklightPct(int pct)
             if ([nt length] > 58) nt = [[nt substringToIndex: 58] stringByAppendingString: @"..."];
             [arr addObject: [NSDictionary dictionaryWithObjectsAndKeys: nt, @"title", nil]];
         }
-        [arr addObject: [NSDictionary dictionaryWithObjectsAndKeys: @"Clear Notifications", @"title", @"clearNotifs", @"sysAction", nil]];
+        [arr addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+            OS7L(@"ClearNotifications", @"Clear Notifications"), @"title", @"clearNotifs", @"sysAction", nil]];
     }
     return arr;
 }
@@ -1722,17 +1723,17 @@ static void os7SetBacklightPct(int pct)
 - (void) _openSettingsPane: (NSString *)pane
 {
     [self closeDropdownsFromLevel: 0];
-    if (system("pgrep -x OS7Settings >/dev/null 2>&1") == 0) {
+    if (system("pgrep -x Settings >/dev/null 2>&1") == 0) {
         [[NSDistributedNotificationCenter defaultCenter]
             postNotificationName: @"OS7ActivateApp"
-                          object: @"OS7Settings"];
+                          object: @"Settings"];
         if (pane && [pane length] > 0) {
             [self _postOpenSettingsPane: pane];
         }
     } else {
         NSArray *launchArgs = (pane && [pane length] > 0)
-            ? [NSArray arrayWithObjects: @"OS7Settings", pane, nil]
-            : [NSArray arrayWithObject: @"OS7Settings"];
+            ? [NSArray arrayWithObjects: @"Settings", pane, nil]
+            : [NSArray arrayWithObject: @"Settings"];
         [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
                                  arguments: launchArgs];
         if (pane && [pane length] > 0) {
@@ -2423,8 +2424,10 @@ static void os7SetBacklightPct(int pct)
     NSString *launchApp = [item objectForKey: @"launchApp"];
     if (launchApp) {
         NSString *pName = [[launchApp lastPathComponent] stringByDeletingPathExtension];
-        BOOL singleInstance = ([pName isEqualToString: @"OS7Settings"] ||
+        BOOL singleInstance = ([pName isEqualToString: @"Settings"] ||
                                [pName isEqualToString: @"SystemPreferences"] ||
+                               [pName isEqualToString: @"Lighthouse"] ||
+                               [pName isEqualToString: @"OS7Settings"] ||
                                [pName isEqualToString: @"OS7Finder"]);
         if (singleInstance) {
             NSString *chk = [NSString stringWithFormat: @"pgrep -u $(id -u) -x '%@' >/dev/null 2>&1", pName];
@@ -2532,7 +2535,7 @@ static void os7SetBacklightPct(int pct)
         [self showToastTitle: @"Screenshot Saved"
                      message: [NSString stringWithUTF8String: fname]];
         [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
-                                 arguments: [NSArray arrayWithObjects: @"OS7Screenshot", outPath, nil]];
+                                 arguments: [NSArray arrayWithObjects: @"Screenshot", outPath, nil]];
     }
 }
 
@@ -2863,13 +2866,16 @@ static NSArray *os7OpenUserAppList(void)
                 if (ch.res_name) XFree(ch.res_name);
                 if (ch.res_class) XFree(ch.res_class);
                 if (cname && [cname length] > 0 &&
+                    ![cname isEqualToString: @"MenuServer"] &&
+                    ![cname isEqualToString: @"Dock"] &&
+                    ![cname isEqualToString: @"Lighthouse"] &&
+                    ![cname isEqualToString: @"Settings"] &&
+                    ![cname isEqualToString: @"Activity"] &&
+                    ![cname isEqualToString: @"Software"] &&
+                    ![cname isEqualToString: @"Calendar"] &&
                     ![cname isEqualToString: @"OS7MenuServer"] &&
                     ![cname isEqualToString: @"OS7Dock"] &&
                     ![cname isEqualToString: @"OS7Finder"] &&
-                    ![cname isEqualToString: @"OS7Settings"] &&
-                    ![cname isEqualToString: @"OS7Activity"] &&
-                    ![cname isEqualToString: @"OS7Software"] &&
-                    ![cname isEqualToString: @"OS7Calendar"] &&
                     ![cname isEqualToString: @"os7wm"] &&
                     ![cname isEqualToString: @"GNUstep"] &&
                     ![seen containsObject: cname]) {
@@ -2884,8 +2890,8 @@ static NSArray *os7OpenUserAppList(void)
 
     /* Fallback: yalnızca kaydedilmemiş çalışma barındırabilecek kullanıcı uygulamalarını kontrol et */
     NSArray *knownApps = [NSArray arrayWithObjects:
-        @"OS7Notes", @"OS7Screenshot", @"OS7Web", @"OS7Terminal",
-        @"OS7Preview", @"OS7Archive", nil];
+        @"Notes", @"Screenshot", @"Web", @"Terminal",
+        @"Preview", @"Archive", nil];
     NSUInteger k;
     uid_t uid = getuid();
     for (k = 0; k < [knownApps count]; k++) {
@@ -2928,11 +2934,14 @@ static void os7SendGracefulCloseToApps(void)
                 NSString *cname = (rname && [rname length] > 0) ? rname : rcls;
                 if (ch.res_name) XFree(ch.res_name);
                 if (ch.res_class) XFree(ch.res_class);
-                if (cname && ![cname isEqualToString: @"OS7MenuServer"] &&
+                if (cname && ![cname isEqualToString: @"MenuServer"] &&
+                    ![cname isEqualToString: @"Dock"] &&
+                    ![cname isEqualToString: @"Lighthouse"] &&
+                    ![cname isEqualToString: @"Notes"] &&
+                    ![cname isEqualToString: @"Screenshot"] &&
+                    ![cname isEqualToString: @"OS7MenuServer"] &&
                     ![cname isEqualToString: @"OS7Dock"] &&
                     ![cname isEqualToString: @"OS7Finder"] &&
-                    ![cname isEqualToString: @"OS7Notes"] &&
-                    ![cname isEqualToString: @"OS7Screenshot"] &&
                     ![cname isEqualToString: @"os7wm"] &&
                     ![cname isEqualToString: @"GNUstep"]) {
                     isUserApp = YES;
@@ -3338,6 +3347,11 @@ static int gActiveToastCount = 0;
     if ([[NSUserDefaults standardUserDefaults] boolForKey: @"OS7DoNotDisturb"]) {
         return;
     }
+    /* Tam ekranda otomatik Rahatsız Etme (Auto-DND): geçmişe kaydedildi, popup bastırılır */
+    NSString *fsFlag = [os7RuntimeDir() stringByAppendingPathComponent: @"fullscreen_active"];
+    if ([[NSFileManager defaultManager] fileExistsAtPath: fsFlag]) {
+        return;
+    }
 
     NSRect sr = os7LiveScreenFrame();
     CGFloat w = 290.0, h = 60.0;
@@ -3728,7 +3742,7 @@ static int gActiveToastCount = 0;
 
 - (void) _onCloseAllMenus: (NSNotification *)notif
 {
-    if ([[notif object] isEqualToString: @"OS7MenuServer"]) return;
+    if ([[notif object] isEqualToString: @"MenuServer"] || [[notif object] isEqualToString: @"OS7MenuServer"]) return;
     [self closeDropdownsFromLevel: 0];
 }
 
@@ -3841,7 +3855,9 @@ static int os7MenuIgnoreX11Err(Display *d, XErrorEvent *e)
 
     lastWin = activeWin;
     if (!procName || [procName length] == 0) return;
-    if ([procName isEqualToString: @"OS7MenuServer"] ||
+    if ([procName isEqualToString: @"MenuServer"] ||
+        [procName isEqualToString: @"Dock"] ||
+        [procName isEqualToString: @"OS7MenuServer"] ||
         [procName isEqualToString: @"OS7Dock"] ||
         [procName isEqualToString: @"os7wm"] ||
         [procName isEqualToString: @"picom"]) {
@@ -4007,7 +4023,7 @@ static int os7MenuIgnoreX11Err(Display *d, XErrorEvent *e)
 
     /* 2. Sistem Ayarları Panelleri (/Library/PreferencePanes) */
     NSArray *panes = [fm directoryContentsAtPath: @"/Library/PreferencePanes"];
-    NSImage *prefIco = [[NSWorkspace sharedWorkspace] iconForFile: @"/Applications/OS7Settings.app"];
+    NSImage *prefIco = [[NSWorkspace sharedWorkspace] iconForFile: @"/Applications/Settings.app"];
     if (!prefIco || [[prefIco representations] count] == 0) prefIco = nil;
     NSUInteger pi;
     for (pi = 0; pi < [panes count]; pi++) {

@@ -32,6 +32,7 @@ static NSString *instRunCap(NSString *cmd)
     /* Step 0: Welcome */
     NSPopUpButton       *langPopup;
     NSPopUpButton       *kbPopup;
+    NSPopUpButton       *tzPopup;
     NSTextField         *sysInfoLbl;
 
     /* Step 1: Disk & Recovery */
@@ -73,6 +74,7 @@ static NSString *instRunCap(NSString *cmd)
     /* Saved choices */
     NSString            *chosenLang;
     NSString            *chosenKb;
+    NSString            *chosenTz;
     NSString            *chosenMode;      /* @"alongside" or @"erase" */
     NSString            *chosenDisk;
     NSString            *chosenDiskDesc;
@@ -300,11 +302,11 @@ static NSString *instRunCap(NSString *cmd)
 
 - (void) onOpenDiskUtility: (id)sender
 {
-    NSString *duBin = @"/Applications/OS7DiskUtility.app/OS7DiskUtility";
+    NSString *duBin = @"/Applications/DiskUtility.app/DiskUtility";
     if ([[NSFileManager defaultManager] isExecutableFileAtPath: duBin]) {
         [NSTask launchedTaskWithLaunchPath: duBin arguments: [NSArray array]];
     } else {
-        [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp" arguments: [NSArray arrayWithObject: @"OS7DiskUtility"]];
+        [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp" arguments: [NSArray arrayWithObject: @"DiskUtility"]];
     }
 }
 
@@ -495,6 +497,7 @@ static NSString *instRunCap(NSString *cmd)
     [cfg appendFormat: @"HOSTNAME=%@\n", chosenHost ?: @"punta"];
     [cfg appendFormat: @"LANG_CODE=%@\n", chosenLang ?: @"tr"];
     [cfg appendFormat: @"KB_LAYOUT=%@\n", chosenKb ?: @"tr"];
+    [cfg appendFormat: @"TIMEZONE=%@\n", chosenTz ?: @"Europe/Istanbul"];
     [cfg appendFormat: @"AUTOLOGIN=%d\n", chosenAutoLogin ? 1 : 0];
 
     [cfg writeToFile: cfgPath atomically: YES encoding: NSUTF8StringEncoding error: NULL];
@@ -532,6 +535,8 @@ static NSString *instRunCap(NSString *cmd)
         NSInteger ki = [kbPopup indexOfSelectedItem];
         [chosenKb release];
         chosenKb = [(ki >= 0 && ki < (NSInteger)[kbs count] ? [kbs objectAtIndex: ki] : @"tr") retain];
+        [chosenTz release];
+        chosenTz = [([tzPopup titleOfSelectedItem] ?: @"Europe/Istanbul") copy];
         [self _scanDisks];
         [self _showStep: 1];
     } else if (curStep == 1) {
@@ -623,14 +628,14 @@ static NSString *instRunCap(NSString *cmd)
             @"%@: %@\n"
             @"%@: %@ (%@)\n"
             @"%@: %@\n"
-            @"%@: %@ / %@\n\n"
+            @"%@: %@ / %@ (%@)\n\n"
             @"%@",
             OS7L(@"InstallMode", @"Install Mode"), modeLine,
             OS7L(@"TargetDisk", @"Target Disk"), chosenDiskDesc,
             OS7L(@"PuntaRecovery", @"Punta Recovery"), recStr,
             OS7L(@"UserAccount", @"User Account"), chosenFullName, chosenUser,
             OS7L(@"ComputerName", @"Computer Name"), chosenHost,
-            OS7L(@"LanguageKeyboard", @"Language / Keyboard"), chosenLang, chosenKb,
+            OS7L(@"LanguageKeyboard", @"Language / Keyboard"), chosenLang, chosenKb, chosenTz ?: @"Europe/Istanbul",
             warnLine];
         [summaryText setString: sum];
         [self _showStep: 3];
@@ -710,15 +715,26 @@ static NSString *instRunCap(NSString *cmd)
         frame: NSMakeRect(8, 160, hostR.size.width - 16, 130) bold: NO size: 12.0];
     [v0 addSubview: sysInfoLbl];
 
-    [v0 addSubview: [self _label: OS7L(@"SystemLanguage", @"System Language:") frame: NSMakeRect(8, 108, 160, 22) bold: YES size: 12.0]];
-    langPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(176, 104, 220, 26) pullsDown: NO] autorelease];
+    [v0 addSubview: [self _label: OS7L(@"SystemLanguage", @"System Language:") frame: NSMakeRect(8, 124, 160, 22) bold: YES size: 12.0]];
+    langPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(176, 120, 240, 26) pullsDown: NO] autorelease];
     [langPopup addItemsWithTitles: [NSArray arrayWithObjects: @"Türkçe", @"English", nil]];
     [v0 addSubview: langPopup];
 
-    [v0 addSubview: [self _label: OS7L(@"KeyboardLayout", @"Keyboard Layout:") frame: NSMakeRect(8, 66, 160, 22) bold: YES size: 12.0]];
-    kbPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(176, 62, 220, 26) pullsDown: NO] autorelease];
+    [v0 addSubview: [self _label: OS7L(@"KeyboardLayout", @"Keyboard Layout:") frame: NSMakeRect(8, 84, 160, 22) bold: YES size: 12.0]];
+    kbPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(176, 80, 240, 26) pullsDown: NO] autorelease];
     [kbPopup addItemsWithTitles: [NSArray arrayWithObjects: @"Turkish Q (tr)", @"English US (us)", @"German (de)", @"French (fr)", nil]];
     [v0 addSubview: kbPopup];
+
+    [v0 addSubview: [self _label: OS7L(@"TimeZone", @"Time Zone:") frame: NSMakeRect(8, 44, 160, 22) bold: YES size: 12.0]];
+    tzPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(176, 40, 240, 26) pullsDown: NO] autorelease];
+    [tzPopup addItemsWithTitles: [NSArray arrayWithObjects:
+        @"Europe/Istanbul", @"UTC", @"Europe/London", @"Europe/Berlin", @"Europe/Paris",
+        @"Europe/Amsterdam", @"Europe/Rome", @"Europe/Madrid", @"Europe/Athens", @"Europe/Moscow",
+        @"Asia/Baku", @"Asia/Dubai", @"Asia/Riyadh", @"Asia/Tokyo", @"Asia/Seoul",
+        @"Asia/Shanghai", @"Asia/Singapore", @"America/New_York", @"America/Chicago",
+        @"America/Denver", @"America/Los_Angeles", @"America/Toronto", @"America/Sao_Paulo",
+        @"Australia/Sydney", nil]];
+    [v0 addSubview: tzPopup];
     [contentHost addSubview: v0];
 
     /* --- Step 1: Disk, Dual-Boot Mode & Recovery --- */

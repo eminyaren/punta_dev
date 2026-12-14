@@ -566,7 +566,7 @@ void handle_event(XEvent *ev) {
             KeySym ks = XLookupKeysym(&ev->xkey, 0);
             if ((ev->xkey.state & Mod1Mask) && ks == XK_Return) {
                 if (fork() == 0) {
-                    execlp("openapp", "openapp", "OS7Terminal", NULL);
+                    execlp("openapp", "openapp", "Terminal", NULL);
                     execlp("xterm", "xterm", "-title", "Terminal", NULL);
                     _exit(1);
                 }

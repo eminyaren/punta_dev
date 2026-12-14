@@ -540,14 +540,14 @@ static NSString *categoryForPaneLabel(NSString *label, NSString *bundleName)
     [bar setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
     [cv addSubview: bar];
 
-    showAllBtn = [[OS7SetFlatButton alloc] initWithFrame: NSMakeRect(12, 10, 88, 26)];
+    showAllBtn = [[OS7SetFlatButton alloc] initWithFrame: NSMakeRect(12, 10, 116, 26)];
     [showAllBtn setTitle: OS7L(@"< Show All", @"< Show All")];
     [showAllBtn setTarget: self];
     [showAllBtn setAction: @selector(showAll:)];
     [showAllBtn setEnabled: NO];
     [bar addSubview: showAllBtn];
 
-    titleLabel = [[NSTextField alloc] initWithFrame: NSMakeRect(108, 12, 280, 20)];
+    titleLabel = [[NSTextField alloc] initWithFrame: NSMakeRect(136, 12, 260, 20)];
     [titleLabel setStringValue: OS7L(@"System Settings", @"System Settings")];
     [titleLabel setFont: [NSFont boldSystemFontOfSize: 13.5]];
     [titleLabel setBezeled: NO];
@@ -643,9 +643,10 @@ int main(int argc, const char **argv)
     os7InstallCrashLogger(@"OS7Settings");
     NSApplication *app = [NSApplication sharedApplication];
 
+    NSString *appTitle = OS7L(@"Settings", @"Settings");
     NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"MainMenu"] autorelease];
-    NSMenuItem *appItem = [[[NSMenuItem alloc] initWithTitle: @"OS7Settings" action: NULL keyEquivalent: @""] autorelease];
-    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"OS7Settings"] autorelease];
+    NSMenuItem *appItem = [[[NSMenuItem alloc] initWithTitle: appTitle action: NULL keyEquivalent: @""] autorelease];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: appTitle] autorelease];
     [appMenu addItemWithTitle: @"Show All" action: @selector(showAll:) keyEquivalent: @"a"];
     [appMenu addItem: [NSMenuItem separatorItem]];
     [appMenu addItemWithTitle: @"Quit System Settings" action: @selector(terminate:) keyEquivalent: @"q"];

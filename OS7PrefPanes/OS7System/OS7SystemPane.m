@@ -157,7 +157,7 @@ static NSString *os7ParseLsblkField(NSString *line, NSString *key)
 
     cbWeb = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 108, 240, 22)] autorelease];
     [cbWeb setButtonType: NSSwitchButton]; [cbWeb setTitle: @"Launch Web Browser"];
-    [cbWeb setState: ([saved rangeOfString: @"OS7Web"].location != NSNotFound ? NSOnState : NSOffState)];
+    [cbWeb setState: ([saved rangeOfString: @"Web"].location != NSNotFound ? NSOnState : NSOffState)];
     [cbWeb setTarget: self]; [cbWeb setAction: @selector(onToggleStartup:)];
     [v1 addSubview: cbWeb];
 
@@ -169,7 +169,7 @@ static NSString *os7ParseLsblkField(NSString *line, NSString *key)
 
     cbPrefs = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 56, 240, 22)] autorelease];
     [cbPrefs setButtonType: NSSwitchButton]; [cbPrefs setTitle: @"Launch System Settings"];
-    [cbPrefs setState: (([saved rangeOfString: @"OS7Settings"].location != NSNotFound || [saved rangeOfString: @"SystemPreferences"].location != NSNotFound) ? NSOnState : NSOffState)];
+    [cbPrefs setState: (([saved rangeOfString: @"Settings"].location != NSNotFound || [saved rangeOfString: @"SystemPreferences"].location != NSNotFound) ? NSOnState : NSOffState)];
     [cbPrefs setTarget: self]; [cbPrefs setAction: @selector(onToggleStartup:)];
     [v1 addSubview: cbPrefs];
     [tabs addTabViewItem: t1];
@@ -334,9 +334,9 @@ static NSString *os7ParseLsblkField(NSString *line, NSString *key)
 - (void) onToggleStartup: (id)sender
 {
     NSMutableArray *list = [NSMutableArray array];
-    if ([cbWeb state] == NSOnState)   [list addObject: @"OS7Web"];
-    if ([cbTerm state] == NSOnState)  [list addObject: @"OS7Terminal"];
-    if ([cbPrefs state] == NSOnState) [list addObject: @"OS7Settings"];
+    if ([cbWeb state] == NSOnState)   [list addObject: @"Web"];
+    if ([cbTerm state] == NSOnState)  [list addObject: @"Terminal"];
+    if ([cbPrefs state] == NSOnState) [list addObject: @"Settings"];
     NSString *joined = [list componentsJoinedByString: @","];
     NSString *cmd = [NSString stringWithFormat: @"defaults write NSGlobalDomain OS7StartupApps '%@' >/dev/null 2>&1", joined];
     system([cmd UTF8String]);

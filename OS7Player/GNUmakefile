@@ -1,7 +1,8 @@
 include $(GNUSTEP_MAKEFILES)/common.make
 
-APP_NAME = OS7Player
-OS7Player_OBJC_FILES = main.m
-OS7Player_RESOURCE_FILES = OS7PlayerInfo.plist OS7Player.tiff
+APP_NAME = Player
+Player_OBJC_FILES = main.m
+Player_RESOURCE_FILES = PlayerInfo.plist OS7Player.tiff
+Player_GUI_LIBS += -lX11
 
 include $(GNUSTEP_MAKEFILES)/application.make

@@ -1,5 +1,5 @@
 {
-    ApplicationName = "OS7Screenshot";
+    ApplicationName = "Screenshot";
     ApplicationDescription = "OS7 Gemini Screenshot & Annotation";
     NSExecutable = "OS7Screenshot";
     NSIcon = "OS7Screenshot.tiff";

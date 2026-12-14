@@ -1,5 +1,5 @@
 {
-    ApplicationName = "OS7Settings";
+    ApplicationName = "Settings";
     ApplicationDescription = "OS7 Gemini System Settings";
     NSExecutable = "OS7Settings";
     NSIcon = "OS7Settings.tiff";

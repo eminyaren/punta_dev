@@ -855,10 +855,14 @@ static void os7ShowPuntaInfoPanel(NSDictionary *options)
     NSString *dispName = [options objectForKey: @"ApplicationName"];
     if (!dispName || [dispName length] == 0) dispName = [info objectForKey: @"ApplicationName"];
     if (!dispName || [dispName length] == 0) dispName = proc;
-    if ([dispName isEqualToString: @"OS7Finder"] || [proc isEqualToString: @"OS7Finder"]) {
+    if ([dispName isEqualToString: @"Lighthouse"] || [proc isEqualToString: @"Lighthouse"] ||
+        [dispName isEqualToString: @"OS7Finder"] || [proc isEqualToString: @"OS7Finder"]) {
         dispName = OS7L(@"Lighthouse", @"Lighthouse");
-    } else if ([dispName isEqualToString: @"OS7Settings"] || [proc isEqualToString: @"OS7Settings"]) {
+    } else if ([dispName isEqualToString: @"Settings"] || [proc isEqualToString: @"Settings"] ||
+               [dispName isEqualToString: @"OS7Settings"] || [proc isEqualToString: @"OS7Settings"]) {
         dispName = OS7L(@"System Settings", @"System Settings");
+    } else {
+        dispName = os7FriendlyAppName(dispName);
     }
 
     NSString *desc = [options objectForKey: @"ApplicationDescription"];
@@ -871,9 +875,11 @@ static void os7ShowPuntaInfoPanel(NSDictionary *options)
 
     NSImage *icon = nil;
     NSFileManager *fm = [NSFileManager defaultManager];
-    if ([proc isEqualToString: @"OS7Finder"] && [fm fileExistsAtPath: @"/Library/Icons/96x96/file_manager.png"]) {
+    if (([proc isEqualToString: @"Lighthouse"] || [proc isEqualToString: @"OS7Finder"]) &&
+        [fm fileExistsAtPath: @"/Library/Icons/96x96/file_manager.png"]) {
         icon = [[[NSImage alloc] initWithContentsOfFile: @"/Library/Icons/96x96/file_manager.png"] autorelease];
-    } else if ([proc isEqualToString: @"OS7Settings"] && [fm fileExistsAtPath: @"/Library/Icons/96x96/settings.png"]) {
+    } else if (([proc isEqualToString: @"Settings"] || [proc isEqualToString: @"OS7Settings"]) &&
+               [fm fileExistsAtPath: @"/Library/Icons/96x96/settings.png"]) {
         icon = [[[NSImage alloc] initWithContentsOfFile: @"/Library/Icons/96x96/settings.png"] autorelease];
     }
     if (!icon) {
@@ -961,7 +967,9 @@ static void os7ShowPuntaInfoPanel(NSDictionary *options)
     [super activate];
 
     NSString *procName = [[NSProcessInfo processInfo] processName];
-    isMenuClient = !([procName isEqualToString: @"OS7MenuServer"] ||
+    isMenuClient = !([procName isEqualToString: @"MenuServer"] ||
+                     [procName isEqualToString: @"Dock"] ||
+                     [procName isEqualToString: @"OS7MenuServer"] ||
                      [procName isEqualToString: @"OS7Dock"]);
 
     [[NSUserDefaults standardUserDefaults]
@@ -1109,7 +1117,11 @@ static void os7ShowPuntaInfoPanel(NSDictionary *options)
                  object: nil];
 
         /* Global sürükle-bırak için pencere koordinatlarını paylaş ve bırakılan dosyayı aç */
-        if (![procName isEqualToString: @"OS7Finder"] &&
+        if (![procName isEqualToString: @"Lighthouse"] &&
+            ![procName isEqualToString: @"Dock"] &&
+            ![procName isEqualToString: @"MenuServer"] &&
+            ![procName isEqualToString: @"Greeter"] &&
+            ![procName isEqualToString: @"OS7Finder"] &&
             ![procName isEqualToString: @"OS7Dock"] &&
             ![procName isEqualToString: @"OS7MenuServer"] &&
             ![procName isEqualToString: @"OS7Greeter"]) {
@@ -1456,7 +1468,7 @@ static void os7ShowPuntaInfoPanel(NSDictionary *options)
         }
     }
 
-    if (!hasQuit && ![appName isEqualToString: @"OS7Finder"]) {
+    if (!hasQuit && ![appName isEqualToString: @"Lighthouse"] && ![appName isEqualToString: @"OS7Finder"]) {
         NSMenuItem *quitItem = [[[NSMenuItem alloc] initWithTitle: [NSString stringWithFormat: OS7L(@"QuitAppFmt", @"Quit %@"), dispName]
                                                            action: @selector(terminate:)
                                                     keyEquivalent: @"q"] autorelease];

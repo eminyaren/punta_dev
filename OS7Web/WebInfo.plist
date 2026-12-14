@@ -1,5 +1,5 @@
 {
-    ApplicationName = "OS7Web";
+    ApplicationName = "Web";
     ApplicationDescription = "OS7 Gemini Native GNUstep Web Browser (WPE WebKit)";
     NSPrincipalClass = "NSApplication";
     NSExecutable = "OS7Web";

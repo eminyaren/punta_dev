@@ -423,7 +423,7 @@ static void os7ActivateXWindow(unsigned long wid)
                                      iconY,
                                      iconSize,
                                      iconSize);
-        if ([[item procName] isEqualToString: @"OS7Web"]) {
+        if ([[item procName] isEqualToString: @"Web"] || [[item procName] isEqualToString: @"OS7Web"]) {
             CGFloat s = iconSize / 36.0;
             CGFloat ox = iconRect.origin.x;
             CGFloat oy = iconRect.origin.y;
@@ -562,9 +562,9 @@ static DockItem *os7DockItemFromSender(id obj)
 
 - (void) onContextOpenTrash: (id)sender
 {
-    if (system("pgrep -x OS7Finder >/dev/null 2>&1") != 0) {
-        NSString *finTarget = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"OS7Finder"];
-        if (!finTarget) finTarget = @"/Applications/OS7Finder.app";
+    if (system("pgrep -x Lighthouse >/dev/null 2>&1") != 0) {
+        NSString *finTarget = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"Lighthouse"];
+        if (!finTarget) finTarget = @"/Library/CoreServices/Lighthouse.app";
         [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
                                  arguments: [NSArray arrayWithObject: finTarget]];
     }
@@ -641,7 +641,7 @@ static DockItem *os7DockItemFromSender(id obj)
                 NSMenuItem *mi = [m addItemWithTitle: OS7L(@"Bring to Front", @"Bring to Front") action: @selector(onContextBringToFront:) keyEquivalent: @""];
                 [mi setTarget: self]; [mi setRepresentedObject: item];
             }
-            if (![pName isEqualToString: @"OS7Settings"] && ![pName isEqualToString: @"SystemPreferences"]) {
+            if (![pName isEqualToString: @"Settings"] && ![pName isEqualToString: @"OS7Settings"] && ![pName isEqualToString: @"SystemPreferences"]) {
                 NSMenuItem *mi = [m addItemWithTitle: OS7L(@"New Window", @"New Window") action: @selector(onContextNewWindow:) keyEquivalent: @""];
                 [mi setTarget: self]; [mi setRepresentedObject: item];
             }
@@ -669,7 +669,7 @@ static DockItem *os7DockItemFromSender(id obj)
     if (ctxWin) { [ctxWin orderOut: nil]; }
     [[NSDistributedNotificationCenter defaultCenter]
         postNotificationName: @"OS7CloseAllMenus"
-                      object: @"OS7Dock"];
+                      object: @"Dock"];
     NSPoint pt = [self convertPoint: [event locationInWindow] fromView: nil];
     pressedIndex = [self indexAtPoint: pt];
     dragDownPt = pt;
@@ -819,9 +819,9 @@ static DockItem *os7DockItemFromSender(id obj)
         NSString *pName = [item procName];
         NSString *target = [item appName];
         if ([pName isEqualToString: @"OS7Trash"]) {
-            if (system("pgrep -x OS7Finder >/dev/null 2>&1") != 0) {
-                NSString *finTarget = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"OS7Finder"];
-                if (!finTarget) finTarget = @"/Applications/OS7Finder.app";
+            if (system("pgrep -x Lighthouse >/dev/null 2>&1") != 0) {
+                NSString *finTarget = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"Lighthouse"];
+                if (!finTarget) finTarget = @"/Library/CoreServices/Lighthouse.app";
                 [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
                                          arguments: [NSArray arrayWithObject: finTarget]];
             }
@@ -1001,9 +1001,9 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
     NSImage *src = nil;
     if (appPath) {
         NSString *bn = [[appPath lastPathComponent] stringByDeletingPathExtension];
-        if ([bn isEqualToString: @"OS7Finder"]) {
+        if ([bn isEqualToString: @"Lighthouse"] || [bn isEqualToString: @"OS7Finder"]) {
             src = os7LoadIconForSize(@"file_manager", 96.0);
-        } else if ([bn isEqualToString: @"OS7Settings"]) {
+        } else if ([bn isEqualToString: @"Settings"] || [bn isEqualToString: @"OS7Settings"]) {
             src = os7LoadIconForSize(@"settings", 96.0);
         }
         if (src) return src;
@@ -1044,10 +1044,10 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
 
     /* Küratörlü yerel uygulama listesi: [UygulamaAdı, GörünenAd] */
     NSArray *candidates = [NSArray arrayWithObjects:
-        [NSArray arrayWithObjects: @"OS7Finder",         OS7L(@"Lighthouse", @"Lighthouse"), nil],
-        [NSArray arrayWithObjects: @"OS7Web",            @"Web",      nil],
-        [NSArray arrayWithObjects: @"OS7Terminal",       @"Terminal", nil],
-        [NSArray arrayWithObjects: @"OS7Settings",       OS7L(@"Settings", @"Settings"), nil],
+        [NSArray arrayWithObjects: @"Lighthouse",        OS7L(@"Lighthouse", @"Lighthouse"), nil],
+        [NSArray arrayWithObjects: @"Web",               @"Web",      nil],
+        [NSArray arrayWithObjects: @"Terminal",          @"Terminal", nil],
+        [NSArray arrayWithObjects: @"Settings",          OS7L(@"Settings", @"Settings"), nil],
         [NSArray arrayWithObjects: @"GNUMail",           @"Mail",     nil],
         [NSArray arrayWithObjects: @"Cynthiune",         @"Music",    nil],
         [NSArray arrayWithObjects: @"EdenMath",          @"Calc",     nil],
@@ -1094,8 +1094,10 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
                 }
             }
         }
-        if (path == nil && ([name isEqualToString: @"OS7Web"] || [name isEqualToString: @"OS7Finder"])) {
-            NSString *localPath = [NSString stringWithFormat: @"/Applications/%@.app", name];
+        if (path == nil && ([name isEqualToString: @"Web"] || [name isEqualToString: @"Lighthouse"])) {
+            NSString *localPath = [name isEqualToString: @"Lighthouse"]
+                ? @"/Library/CoreServices/Lighthouse.app"
+                : [NSString stringWithFormat: @"/Applications/%@.app", name];
             if ([fm fileExistsAtPath: localPath]) {
                 path = localPath;
             }
@@ -1103,9 +1105,9 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
 
         if (path != nil) {
             NSImage *icon = nil;
-            if ([name isEqualToString: @"OS7Web"]) {
+            if ([name isEqualToString: @"Web"]) {
                 icon = nil;
-            } else if ([name isEqualToString: @"OS7Finder"] && gwIconPath) {
+            } else if ([name isEqualToString: @"Lighthouse"] && gwIconPath) {
                 icon = loadUncachedBitmapIcon(gwIconPath, ws);
             } else {
                 icon = loadUncachedBitmapIcon(path, ws);
@@ -1192,7 +1194,7 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
         [NSHomeDirectory() stringByAppendingPathComponent: @"GNUstep/Applications"],
         nil];
     NSSet *ignoreProcs = [NSSet setWithObjects:
-        @"OS7MenuServer", @"OS7Dock", @"OS7Greeter", @"os7wm", @"gdnc", @"gpbs", @"lxpolkit", nil];
+        @"MenuServer", @"Dock", @"Greeter", @"OS7MenuServer", @"OS7Dock", @"OS7Greeter", @"os7wm", @"gdnc", @"gpbs", @"lxpolkit", nil];
 
     FILE *pfp = popen("ps -u $(id -u) -o comm= 2>/dev/null", "r");
     if (pfp) {
@@ -1374,16 +1376,16 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
 
 - (void) dockDidRequestSettings
 {
-    if (system("pgrep -x OS7Settings >/dev/null 2>&1") == 0) {
+    if (system("pgrep -x Settings >/dev/null 2>&1") == 0) {
         [[NSDistributedNotificationCenter defaultCenter]
             postNotificationName: @"OS7ActivateApp"
-                          object: @"OS7Settings"];
+                          object: @"Settings"];
         [[NSDistributedNotificationCenter defaultCenter]
             postNotificationName: @"OS7OpenSettingsPane"
                           object: @"DesktopUI"];
     } else {
         [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
-                                 arguments: [NSArray arrayWithObjects: @"OS7Settings", @"DesktopUI", nil]];
+                                 arguments: [NSArray arrayWithObjects: @"Settings", @"DesktopUI", nil]];
     }
 }
 
@@ -1566,7 +1568,7 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
 
 - (void) _onCloseAllMenus: (NSNotification *)notif
 {
-    if ([[notif object] isEqualToString: @"OS7Dock"]) return;
+    if ([[notif object] isEqualToString: @"Dock"] || [[notif object] isEqualToString: @"OS7Dock"]) return;
     [dockView closeContextMenu];
 }
 

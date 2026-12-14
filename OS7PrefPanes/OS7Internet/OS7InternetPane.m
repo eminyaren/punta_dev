@@ -92,7 +92,7 @@ static NSString *resolveDesktopIcon(NSString *iconName)
             NSString *appPath = [dir stringByAppendingPathComponent: item];
             NSBundle *b = [NSBundle bundleWithPath: appPath];
             NSDictionary *info = [b infoDictionary];
-            BOOL isBrowser = [appName isEqualToString: @"OS7Web"];
+            BOOL isBrowser = ([appName isEqualToString: @"Web"] || [appName isEqualToString: @"OS7Web"]);
 
             if (!isBrowser && info) {
                 NSArray *urlTypes = [info objectForKey: @"CFBundleURLTypes"];
@@ -253,7 +253,7 @@ static NSString *resolveDesktopIcon(NSString *iconName)
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [ud synchronize];
     NSString *cur = [ud stringForKey: @"OS7DefaultBrowser"];
-    if (!cur || [cur length] == 0) cur = @"OS7Web";
+    if (!cur || [cur length] == 0) cur = @"Web";
 
     NSInteger selIdx = 0;
     for (i = 0; i < [browsers count]; i++) {
@@ -294,13 +294,13 @@ static NSString *resolveDesktopIcon(NSString *iconName)
     if ([kind isEqualToString: @"desktop"]) {
         capNet([NSString stringWithFormat: @"xdg-settings set default-web-browser '%@' >/dev/null 2>&1", bid]);
         capNet([NSString stringWithFormat: @"xdg-mime default '%@' x-scheme-handler/http x-scheme-handler/https >/dev/null 2>&1", bid]);
-    } else if ([bid isEqualToString: @"OS7Web"]) {
+    } else if ([bid isEqualToString: @"Web"] || [bid isEqualToString: @"OS7Web"]) {
         NSString *appDir = [NSHomeDirectory() stringByAppendingPathComponent: @".local/share/applications"];
         [[NSFileManager defaultManager] createDirectoryAtPath: appDir withIntermediateDirectories: YES attributes: nil error: NULL];
-        NSString *deskPath = [appDir stringByAppendingPathComponent: @"os7web.desktop"];
-        NSString *desk = @"[Desktop Entry]\nType=Application\nName=OS7Web\nExec=openapp OS7Web %u\nCategories=Network;WebBrowser;\nMimeType=x-scheme-handler/http;x-scheme-handler/https;\n";
+        NSString *deskPath = [appDir stringByAppendingPathComponent: @"punta-web.desktop"];
+        NSString *desk = @"[Desktop Entry]\nType=Application\nName=Web\nExec=openapp Web %u\nCategories=Network;WebBrowser;\nMimeType=x-scheme-handler/http;x-scheme-handler/https;\n";
         [desk writeToFile: deskPath atomically: YES encoding: NSUTF8StringEncoding error: NULL];
-        capNet(@"xdg-mime default os7web.desktop x-scheme-handler/http x-scheme-handler/https >/dev/null 2>&1");
+        capNet(@"xdg-mime default punta-web.desktop x-scheme-handler/http x-scheme-handler/https >/dev/null 2>&1");
     }
 
     [self _syncSelectedIcon];

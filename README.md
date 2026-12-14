@@ -5,8 +5,8 @@
 > [!IMPORTANT]
 > **Mimari Prensip (Çekirdek Bağımsızlığı & Punta Dizin Hiyerarşisi):**
 > Linux bu sistemde yalnızca üzerine inşa edilen alt/çekirdek katmanıdır. Bu nedenle tüm Punta uygulamaları ve servisleri dağıtıma özgü yollar yerine **Punta sistem hiyerarşisini** kullanır:
-> - `/Applications` — Kullanıcı uygulamaları (`.app` paketleri)
-> - `/Library/CoreServices` — Çekirdek masaüstü servisleri (`OS7Finder`, `OS7Dock`, `OS7MenuServer`, `OS7Greeter`)
+> - `/Applications` — Kullanıcı uygulamaları (kanonik Punta `.app` paketleri: `Web.app`, `Notes.app`, `Terminal.app`, `Settings.app`, `DiskUtility.app`, `Player.app`, `Preview.app`, `Activity.app`, `Archive.app`, `Calendar.app`, `Screenshot.app`, `Software.app`, Live ortamda `Installer.app` — arayüzde `OS7Localization` üzerinden seçili dile göre maskelenir)
+> - `/Library/CoreServices` — Çekirdek masaüstü servisleri (`Lighthouse.app`, `Dock.app`, `MenuServer.app`, `Greeter.app`)
 > - `/Library/PreferencePanes` — Sistem Ayarları modülleri (14 `.prefPane`)
 > - `/Library/Themes` — Sistem teması (`OS7Theme`)
 > - `/Library/Icons` — Çoklu boyutlu Punta ikon seti (`48x48`, `96x96`, `192x192`, `brand`)
@@ -66,10 +66,9 @@
 ---
 
 ## Yol Haritası (Sıradaki Adımlar)
-- **Gerçek Donanım GPU & Video Doğrulaması:** Kurulu sistemde (NVIDIA / AMD RX580) ekran sürücüleri, kompozitör (`picom --backend glx`) ve `OS7Web` YouTube oynatma kararlılığının sınanması.
+- **Gerçek Donanım GPU & Video Doğrulaması:** Kurulu sistemde (NVIDIA / AMD RX580) ekran sürücüleri, kompozitör (`picom --backend glx`) ve `Web` tarayıcı YouTube oynatma kararlılığının sınanması.
 - **Küçük Boy İkonlar (`16x16`, `24x24`):** Araç çubuğu, liste ve kenar çubuğu için tamamlayıcı küçük boy Punta simge seti.
-- **İleri Dosya Motoru & Masaüstü Olgunlaştırma:** Harici disk yerel `.Trash-<UID>` izolasyonu, büyük dizinlerde sanal görünüm, pencereye bağlı modal paneller (`Sheets`) ve Bildirim Merkezi geçmiş çekmecesi.
-- **Geliştirici Ekosistemi:** `Gorm` için `OS7Kit` bileşen paleti ve SDK dokümantasyonu.
+- **Çoklu Dil & Geliştirici Ekosistemi:** Ek dil tabloları (`de`/`fr`/`ru`), `Gorm` için `OS7Kit` bileşen paleti ve SDK dokümantasyonu.
 
 ---
 

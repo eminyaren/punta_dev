@@ -104,6 +104,37 @@ static inline void os7InstallCrashLogger(NSString *appName)
     signal(SIGFPE,  os7SignalCrashHandler);
 }
 
+static inline NSString *os7TruncateMiddle(NSString *text, CGFloat maxWidth, NSDictionary *attrs)
+{
+    if (!text || [text length] == 0 || maxWidth <= 12.0) return text ?: @"";
+    if ([text sizeWithAttributes: attrs].width <= maxWidth) return text;
+    NSString *ell = @"...";
+    if ([ell sizeWithAttributes: attrs].width >= maxWidth) return ell;
+
+    NSUInteger len = [text length];
+    NSUInteger lo = 2, hi = (len > 1) ? (len - 1) : 1;
+    NSString *best = ell;
+    while (lo <= hi) {
+        NSUInteger mid = (lo + hi) / 2;
+        NSUInteger rightLen = mid / 3;
+        if (rightLen < 4 && mid >= 6) rightLen = 4;
+        if (rightLen >= mid) rightLen = mid / 2;
+        NSUInteger leftLen = mid - rightLen;
+        NSString *cand = [NSString stringWithFormat: @"%@%@%@",
+            [text substringToIndex: leftLen],
+            ell,
+            [text substringFromIndex: (len - rightLen)]];
+        if ([cand sizeWithAttributes: attrs].width <= maxWidth) {
+            best = cand;
+            lo = mid + 1;
+        } else {
+            if (mid == 0) break;
+            hi = mid - 1;
+        }
+    }
+    return best;
+}
+
 static inline BOOL os7IsHiddenSystemEntryInDir(NSString *dirPath, NSString *name)
 {
     if (!dirPath || !name) return NO;
@@ -213,6 +244,77 @@ static inline void os7TrashDirsForSourcePath(NSString *srcPath, NSString **outFi
     }
     if (outFilesDir) *outFilesDir = defFiles;
     if (outInfoDir)  *outInfoDir  = defInfo;
+}
+
+static inline NSArray *os7AllTrashFilesDirs(void)
+{
+    NSMutableArray *dirs = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    NSString *defFiles = os7TrashFilesDir();
+    if (defFiles) {
+        [dirs addObject: defFiles];
+        [seen addObject: defFiles];
+    }
+    NSString *mountsTxt = [NSString stringWithContentsOfFile: @"/proc/mounts"
+                                                    encoding: NSUTF8StringEncoding
+                                                       error: NULL];
+    if (mountsTxt) {
+        NSString *uidDir = [NSString stringWithFormat: @".Trash-%d", (int)getuid()];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSArray *lines = [mountsTxt componentsSeparatedByString: @"\n"];
+        NSUInteger i;
+        for (i = 0; i < [lines count]; i++) {
+            NSArray *cols = [[lines objectAtIndex: i] componentsSeparatedByString: @" "];
+            if ([cols count] < 2) continue;
+            NSString *mp = [[cols objectAtIndex: 1]
+                stringByReplacingOccurrencesOfString: @"\\040" withString: @" "];
+            if ([mp isEqualToString: @"/"] || [mp hasPrefix: @"/proc"] || [mp hasPrefix: @"/sys"] ||
+                [mp hasPrefix: @"/dev"] || [mp hasPrefix: @"/run/live"]) continue;
+            NSString *extFiles = [[mp stringByAppendingPathComponent: uidDir] stringByAppendingPathComponent: @"files"];
+            BOOL isDir = NO;
+            if (![seen containsObject: extFiles] && [fm fileExistsAtPath: extFiles isDirectory: &isDir] && isDir) {
+                [seen addObject: extFiles];
+                [dirs addObject: extFiles];
+            }
+        }
+    }
+    return dirs;
+}
+
+static inline NSArray *os7AllTrashItemPaths(void)
+{
+    NSMutableArray *res = [NSMutableArray array];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *dirs = os7AllTrashFilesDirs();
+    NSUInteger d, i;
+    for (d = 0; d < [dirs count]; d++) {
+        NSString *dir = [dirs objectAtIndex: d];
+        NSArray *list = [fm directoryContentsAtPath: dir];
+        for (i = 0; i < [list count]; i++) {
+            NSString *fn = [list objectAtIndex: i];
+            if ([fn isEqualToString: @"."] || [fn isEqualToString: @".."]) continue;
+            [res addObject: [dir stringByAppendingPathComponent: fn]];
+        }
+    }
+    return res;
+}
+
+static inline void os7EmptyAllTrashes(void)
+{
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *dirs = os7AllTrashFilesDirs();
+    NSUInteger d, i;
+    for (d = 0; d < [dirs count]; d++) {
+        NSString *filesDir = [dirs objectAtIndex: d];
+        NSString *infoDir = [[filesDir stringByDeletingLastPathComponent] stringByAppendingPathComponent: @"info"];
+        NSArray *list = [fm directoryContentsAtPath: filesDir];
+        for (i = 0; i < [list count]; i++) {
+            NSString *fn = [list objectAtIndex: i];
+            if ([fn isEqualToString: @"."] || [fn isEqualToString: @".."]) continue;
+            [fm removeFileAtPath: [filesDir stringByAppendingPathComponent: fn] handler: nil];
+            [fm removeFileAtPath: [infoDir stringByAppendingPathComponent: [fn stringByAppendingString: @".trashinfo"]] handler: nil];
+        }
+    }
 }
 
 static inline BOOL os7TrashPutBackItem(NSString *trashItemPath, NSString **outRestoredPath)

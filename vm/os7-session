@@ -62,7 +62,7 @@ if [ "$(_nsg_val OS7DefaultsV2)" != "YES" ]; then
     defaults write NSGlobalDomain NSMenuInterfaceStyle NSMacintoshInterfaceStyle 2>/dev/null || true
     defaults write NSGlobalDomain NSScrollViewInterfaceStyle NSWindows95InterfaceStyle 2>/dev/null || true
     defaults write NSGlobalDomain GSSuppressAppIcon YES 2>/dev/null || true
-    defaults write NSGlobalDomain GSWorkspaceApplication OS7Finder 2>/dev/null || true
+    defaults write NSGlobalDomain GSWorkspaceApplication Lighthouse 2>/dev/null || true
     defaults write NSGlobalDomain GSFirstCommandKey Control_L 2>/dev/null || true
     defaults write NSGlobalDomain GSSecondCommandKey Control_R 2>/dev/null || true
     defaults write NSGlobalDomain GSFirstControlKey Alt_L 2>/dev/null || true
@@ -216,9 +216,9 @@ _launch_app() {
     fi
 }
 
-_launch_app OS7MenuServer "$LOG_DIR/os7menuserver.log"
-_launch_app OS7Dock "$LOG_DIR/os7dock.log"
-_launch_app OS7Finder "$LOG_DIR/os7finder.log"
+_launch_app MenuServer "$LOG_DIR/menuserver.log"
+_launch_app Dock "$LOG_DIR/dock.log"
+_launch_app Lighthouse "$LOG_DIR/lighthouse.log"
 [ -x /usr/local/bin/os7-automount ] && /usr/local/bin/os7-automount >"$LOG_DIR/os7automount.log" 2>&1 &
 if [ -x /usr/local/bin/punta-polkit-agent ] && ! pgrep -u "$UID_NUM" -x punta-polkit-agent >/dev/null 2>&1; then
     /usr/local/bin/punta-polkit-agent >"$LOG_DIR/punta-polkit-agent.log" 2>&1 &
@@ -227,7 +227,7 @@ fi
 # Masaüstü çizildikten sonra X11/picom ilk kareyi tıklama beklemeden yenilesin
 (
     for _i in $(seq 1 40); do
-        pgrep -u "$UID_NUM" -x OS7Finder >/dev/null 2>&1 && break
+        pgrep -u "$UID_NUM" -x Lighthouse >/dev/null 2>&1 && break
         sleep 0.05
     done
     sleep 0.3
@@ -274,13 +274,13 @@ fi
 # Oturum Gözetim Döngüsü
 while kill -0 "$WM_PID" 2>/dev/null; do
     sleep 2
-    if ! pgrep -u "$UID_NUM" -x OS7MenuServer >/dev/null 2>&1; then
-        openapp OS7MenuServer >"$LOG_DIR/os7menuserver.log" 2>&1 &
+    if ! pgrep -u "$UID_NUM" -x MenuServer >/dev/null 2>&1; then
+        _launch_app MenuServer "$LOG_DIR/menuserver.log"
     fi
-    if ! pgrep -u "$UID_NUM" -x OS7Dock >/dev/null 2>&1; then
-        openapp OS7Dock >"$LOG_DIR/os7dock.log" 2>&1 &
+    if ! pgrep -u "$UID_NUM" -x Dock >/dev/null 2>&1; then
+        _launch_app Dock "$LOG_DIR/dock.log"
     fi
-    if ! pgrep -u "$UID_NUM" -x OS7Finder >/dev/null 2>&1; then
-        openapp OS7Finder >"$LOG_DIR/os7finder.log" 2>&1 &
+    if ! pgrep -u "$UID_NUM" -x Lighthouse >/dev/null 2>&1; then
+        _launch_app Lighthouse "$LOG_DIR/lighthouse.log"
     fi
 done

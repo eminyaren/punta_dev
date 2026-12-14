@@ -67,8 +67,26 @@ static NSMutableArray       *gDownloads           = nil;
 - (void) webViewShortcutAction: (NSString *)actName arg: (NSInteger)arg;
 @end
 
+typedef struct {
+    OS7WebView *view;
+    struct wpe_view_backend_exportable_fdo *exportable;
+} OS7WpeBridge;
+
+static void os7_wpe_bridge_destroy(gpointer data)
+{
+    OS7WpeBridge *br = (OS7WpeBridge *)data;
+    if (!br) return;
+    br->view = nil;
+    if (br->exportable) {
+        wpe_view_backend_exportable_fdo_destroy(br->exportable);
+        br->exportable = NULL;
+    }
+    free(br);
+}
+
 @interface OS7WebView : NSView
 {
+    OS7WpeBridge *wpeBridge;
     struct wpe_view_backend_exportable_fdo *exportable;
     struct wpe_view_backend *wpeBackend;
     WebKitWebView *webView;
@@ -151,8 +169,15 @@ static NSMutableArray       *gDownloads           = nil;
 /* WPE / WebKit C Geri Çağrıları */
 static void on_export_shm_buffer(void *data, struct wpe_fdo_shm_exported_buffer *buffer)
 {
-    OS7WebView *view = (OS7WebView *)data;
-    [view updateFrameFromShm: buffer];
+    OS7WpeBridge *br = (OS7WpeBridge *)data;
+    if (!br) return;
+    if (!br->view) {
+        if (br->exportable && buffer) {
+            wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(br->exportable, buffer);
+        }
+        return;
+    }
+    [br->view updateFrameFromShm: buffer];
 }
 
 static void on_uri_changed(GObject *obj, GParamSpec *pspec, gpointer user_data)
@@ -604,7 +629,10 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
         .export_shm_buffer      = on_export_shm_buffer,
     };
 
-    exportable = wpe_view_backend_exportable_fdo_create(&client, self, w, h);
+    wpeBridge = (OS7WpeBridge *)calloc(1, sizeof(OS7WpeBridge));
+    wpeBridge->view = self;
+    exportable = wpe_view_backend_exportable_fdo_create(&client, wpeBridge, w, h);
+    wpeBridge->exportable = exportable;
     wpeBackend = wpe_view_backend_exportable_fdo_get_view_backend(exportable);
 
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
@@ -624,7 +652,9 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
         "user-agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15 OS7Web/1.0",
         NULL);
 
-    WebKitWebViewBackend *wkBackend = webkit_web_view_backend_new(wpeBackend, NULL, NULL);
+    /* Transfer ownership of wpeBridge/exportable to WebKitWebViewBackend so WPE destroys it
+     * safely only after all pending IPC / SHM buffer callbacks finish. */
+    WebKitWebViewBackend *wkBackend = webkit_web_view_backend_new(wpeBackend, os7_wpe_bridge_destroy, wpeBridge);
     WebKitNetworkSession *sess = isPrivate ? getEphemeralNetworkSession() : getSharedNetworkSession();
     WebKitWebContext *ctx = getSharedWebContext();
     WebKitUserContentManager *ucm = getSharedUserContentManager();
@@ -748,17 +778,24 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     tabActive = NO;
     frameCompletePending = NO;
     [NSObject cancelPreviousPerformRequestsWithTarget: self];
+    /* Detach self from SHM export bridge FIRST so late GLib frames cannot touch a freed view. */
+    if (wpeBridge) {
+        wpeBridge->view = nil;
+    }
     if (webView) {
         WebKitFindController *fc = webkit_web_view_get_find_controller(webView);
         if (fc) g_signal_handlers_disconnect_by_data(fc, self);
         g_signal_handlers_disconnect_by_data(webView, self);
         webkit_web_view_stop_loading(webView);
-        webkit_web_view_terminate_web_process(webView);
         g_object_unref(webView);
         webView = NULL;
-    }
-    if (exportable) {
-        wpe_view_backend_exportable_fdo_destroy(exportable);
+        /* Owned by WebKitWebViewBackend via os7_wpe_bridge_destroy */
+        exportable = NULL;
+        wpeBackend = NULL;
+        wpeBridge = NULL;
+    } else if (wpeBridge) {
+        os7_wpe_bridge_destroy(wpeBridge);
+        wpeBridge = NULL;
         exportable = NULL;
         wpeBackend = NULL;
     }
@@ -1031,7 +1068,7 @@ static void on_js_source_done(GObject *src, GAsyncResult *res, gpointer user_dat
         g_object_unref(val);
     }
     if (err) g_error_free(err);
-    if (view && view->delegate) {
+    if (view && !view->isShutDown && view->delegate) {
         [view->delegate webView: view didFinishSourceHTML: html action: act];
     }
     [ctx release];
@@ -1063,14 +1100,16 @@ static void on_js_eval_done(GObject *src, GAsyncResult *res, gpointer user_data)
         }
         g_object_unref(val);
     }
-    if (view && view->delegate) {
+    if (view && !view->isShutDown && view->delegate) {
         [view->delegate webView: view didReceiveConsoleLog: outStr];
     }
+    [view release];
 }
 
 - (void) evalJavaScript: (NSString *)js
 {
     if (!webView || !js || [js length] == 0) return;
+    [self retain];
     webkit_web_view_evaluate_javascript(webView, [js UTF8String], -1, NULL, NULL, NULL, on_js_eval_done, self);
 }
 
@@ -2089,18 +2128,24 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
 - (void) closeTabAtIndex: (NSUInteger)idx
 {
     if ([tabs count] <= 1 || idx >= [tabs count]) return;
-    OS7WebView *wv = [tabs objectAtIndex: idx];
+    OS7WebView *wv = [[[tabs objectAtIndex: idx] retain] autorelease];
     NSString *u = [wv currentURI];
     if (![wv isPrivate] && u && [u length] > 0) {
         [closedTabURLs addObject: u];
         if ([closedTabURLs count] > 20) [closedTabURLs removeObjectAtIndex: 0];
     }
+    if ([win firstResponder] == wv) {
+        [win makeFirstResponder: nil];
+    }
+    [wv setDelegate: nil];
     [wv findFinish];
     [wv removeFromSuperview];
     [wv shutdown];
     [tabs removeObjectAtIndex: idx];
 
-    if (activeTabIndex >= [tabs count]) {
+    if (idx < activeTabIndex && activeTabIndex > 0) {
+        activeTabIndex--;
+    } else if (activeTabIndex >= [tabs count]) {
         activeTabIndex = [tabs count] - 1;
     }
     [self selectTabAtIndex: activeTabIndex];

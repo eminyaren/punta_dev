@@ -72,22 +72,25 @@ static inline NSString *os7FriendlyAppName(NSString *raw)
     NSString *base = [[raw lowercaseString] hasSuffix: @".app"]
         ? [raw substringToIndex: [raw length] - 4]
         : raw;
-    if ([base isEqualToString: @"OS7Finder"] || [base isEqualToString: @"Lighthouse"]) return OS7L(@"Lighthouse", @"Lighthouse");
-    if ([base isEqualToString: @"OS7Settings"])   return OS7L(@"Settings", @"Settings");
-    if ([base isEqualToString: @"OS7Terminal"])   return @"Terminal";
-    if ([base isEqualToString: @"OS7Web"])        return @"Web";
-    if ([base isEqualToString: @"OS7Notes"])      return OS7L(@"Notes", @"Notes");
-    if ([base isEqualToString: @"OS7Calendar"])   return OS7L(@"Calendar", @"Calendar");
-    if ([base isEqualToString: @"OS7Preview"])    return OS7L(@"Preview", @"Preview");
-    if ([base isEqualToString: @"OS7Archive"])    return OS7L(@"Archive", @"Archive");
-    if ([base isEqualToString: @"OS7Player"])     return OS7L(@"Player", @"Player");
-    if ([base isEqualToString: @"OS7Activity"])   return OS7L(@"Activity", @"Activity");
-    if ([base isEqualToString: @"OS7Software"])   return OS7L(@"Software", @"Software");
-    if ([base isEqualToString: @"OS7Screenshot"]) return OS7L(@"Screenshot", @"Screenshot");
-    if ([base isEqualToString: @"OS7Installer"])  return OS7L(@"PuntaInstallerTitle", @"Install Punta OS");
-    if ([base isEqualToString: @"OS7DiskUtility"]) return OS7L(@"DiskUtilityTitle", @"Disk Utility");
+    /* Backwards-compat strip for any legacy OS7-prefixed identifier */
+    if ([base hasPrefix: @"OS7"] && [base length] > 3 && ![base isEqualToString: @"OS7Auth"]) {
+        base = [base substringFromIndex: 3];
+    }
+    if ([base isEqualToString: @"Finder"] || [base isEqualToString: @"Lighthouse"]) return OS7L(@"Lighthouse", @"Lighthouse");
+    if ([base isEqualToString: @"Settings"])    return OS7L(@"Settings", @"Settings");
+    if ([base isEqualToString: @"Terminal"])    return @"Terminal";
+    if ([base isEqualToString: @"Web"])         return @"Web";
+    if ([base isEqualToString: @"Notes"])       return OS7L(@"Notes", @"Notes");
+    if ([base isEqualToString: @"Calendar"])    return OS7L(@"Calendar", @"Calendar");
+    if ([base isEqualToString: @"Preview"])     return OS7L(@"Preview", @"Preview");
+    if ([base isEqualToString: @"Archive"])     return OS7L(@"Archive", @"Archive");
+    if ([base isEqualToString: @"Player"])      return OS7L(@"Player", @"Player");
+    if ([base isEqualToString: @"Activity"])    return OS7L(@"Activity", @"Activity");
+    if ([base isEqualToString: @"Software"])    return OS7L(@"Software", @"Software");
+    if ([base isEqualToString: @"Screenshot"])  return OS7L(@"Screenshot", @"Screenshot");
+    if ([base isEqualToString: @"Installer"])   return OS7L(@"PuntaInstallerTitle", @"Install Punta OS");
+    if ([base isEqualToString: @"DiskUtility"]) return OS7L(@"DiskUtilityTitle", @"Disk Utility");
     if ([base isEqualToString: @"os7-askpass"] || [base isEqualToString: @"OS7Auth"]) return OS7L(@"Authentication", @"Authentication");
-    if ([base hasPrefix: @"OS7"] && [base length] > 3) return [base substringFromIndex: 3];
     return base;
 }
 

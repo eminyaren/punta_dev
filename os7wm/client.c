@@ -1,4 +1,7 @@
 #include "os7wm.h"
+#include <sys/stat.h>
+
+static void update_fullscreen_state_file(void);
 
 Client *clients = NULL;
 Client *focused_client = NULL;
@@ -123,8 +126,8 @@ static bool is_dock_bar_window(Window w, const XWindowAttributes *wa) {
     bool is_dock_cls = false;
     XClassHint ch;
     if (XGetClassHint(dpy, w, &ch)) {
-        if ((ch.res_name && strstr(ch.res_name, "OS7Dock")) ||
-            (ch.res_class && strstr(ch.res_class, "OS7Dock"))) {
+        if ((ch.res_name && (strcmp(ch.res_name, "Dock") == 0 || strstr(ch.res_name, "OS7Dock"))) ||
+            (ch.res_class && (strcmp(ch.res_class, "Dock") == 0 || strstr(ch.res_class, "OS7Dock")))) {
             is_dock_cls = true;
         }
         if (ch.res_name) XFree(ch.res_name);
@@ -169,8 +172,8 @@ void client_manage(Window w) {
         XClassHint ch;
         bool is_menu_server = false;
         if (XGetClassHint(dpy, w, &ch)) {
-            if ((ch.res_name && strstr(ch.res_name, "OS7MenuServer")) ||
-                (ch.res_class && strstr(ch.res_class, "OS7MenuServer"))) {
+            if ((ch.res_name && (strcmp(ch.res_name, "MenuServer") == 0 || strstr(ch.res_name, "OS7MenuServer"))) ||
+                (ch.res_class && (strcmp(ch.res_class, "MenuServer") == 0 || strstr(ch.res_class, "OS7MenuServer")))) {
                 is_menu_server = true;
             }
             if (ch.res_name) XFree(ch.res_name);
@@ -409,6 +412,24 @@ void client_manage(Window w) {
     }
     c->transient_for = None;
     XGetTransientForHint(dpy, c->win, &c->transient_for);
+    if (c->transient_for != None) {
+        Client *parent = client_from_window(c->transient_for);
+        if (parent) {
+            int pmx = 0, pmy = 0, pmw = 0, pmh = 0;
+            bool p_prim = true;
+            get_monitor_for_point(parent->x + parent->w / 2, parent->y + parent->h / 2,
+                                  &pmx, &pmy, &pmw, &pmh, &p_prim);
+            int tx = parent->x + (parent->w - c->w) / 2;
+            int ty = parent->y + TITLEBAR_HEIGHT + 20;
+            if (tx < pmx + 8) tx = pmx + 8;
+            if (tx + fw > pmx + pmw - 8) tx = pmx + pmw - fw - 8;
+            if (ty < pmy + (p_prim ? 28 : 8)) ty = pmy + (p_prim ? 28 : 8);
+            if (ty + fh > pmy + pmh - 8) ty = pmy + pmh - fh - 8;
+            c->x = tx;
+            c->y = ty;
+            XMoveWindow(dpy, c->frame, c->x, c->y);
+        }
+    }
 
     /* İstemci penceresini çerçeve içine tam oturt */
     XResizeWindow(dpy, c->win, c->w, c->h);
@@ -472,6 +493,9 @@ static void send_take_focus(Window w) {
 
 void client_unmanage(Client *c, bool window_alive) {
     if (!c) return;
+    bool was_fs = c->is_fullscreen;
+    c->is_fullscreen = false;
+    if (was_fs) update_fullscreen_state_file();
 
     bool was_focused = (focused_client == c);
     char closed_cls[128] = {0};
@@ -744,6 +768,28 @@ void client_toggle_maximize(Client *c) {
     }
 }
 
+static void update_fullscreen_state_file(void) {
+    bool any_fs = false;
+    for (Client *it = clients; it; it = it->next) {
+        if (it->is_fullscreen) { any_fs = true; break; }
+    }
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    char dir[256], path[320];
+    if (rt && rt[0]) {
+        snprintf(dir, sizeof(dir), "%s/punta", rt);
+    } else {
+        snprintf(dir, sizeof(dir), "/tmp/punta-rt-%d", (int)getuid());
+    }
+    snprintf(path, sizeof(path), "%s/fullscreen_active", dir);
+    if (any_fs) {
+        mkdir(dir, 0700);
+        FILE *f = fopen(path, "w");
+        if (f) { fputs("1\n", f); fclose(f); }
+    } else {
+        unlink(path);
+    }
+}
+
 void client_set_fullscreen(Client *c, bool fs) {
     if (!c || c->is_fullscreen == fs) return;
     int mx = 0, my = 0, mw = 0, mh = 0;
@@ -783,7 +829,10 @@ void client_set_fullscreen(Client *c, bool fs) {
         }
         XDeleteProperty(dpy, c->win, net_wm_state);
         render_frame(c);
+        if (dock_win != None) XRaiseWindow(dpy, dock_win);
+        if (menu_server_win != None) XRaiseWindow(dpy, menu_server_win);
     }
+    update_fullscreen_state_file();
     send_configure_notify(c);
 }
 

@@ -1,5 +1,5 @@
 {
-    ApplicationName = "OS7Player";
+    ApplicationName = "Player";
     ApplicationDescription = "OS7 Gemini Audio & Video Player";
     NSExecutable = "OS7Player";
     NSIcon = "OS7Player.tiff";

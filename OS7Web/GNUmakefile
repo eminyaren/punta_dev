@@ -1,8 +1,8 @@
 include $(GNUSTEP_MAKEFILES)/common.make
 
-APP_NAME = OS7Web
-OS7Web_OBJC_FILES = main.m
-OS7Web_RESOURCE_FILES = OS7WebInfo.plist OS7Web.tiff
+APP_NAME = Web
+Web_OBJC_FILES = main.m
+Web_RESOURCE_FILES = WebInfo.plist OS7Web.tiff
 
 WPE_CFLAGS = $(shell pkg-config --cflags wpe-webkit-2.0) \
              $(shell pkg-config --cflags wpebackend-fdo-1.0) \

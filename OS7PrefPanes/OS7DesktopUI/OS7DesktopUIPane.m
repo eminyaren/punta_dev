@@ -30,8 +30,8 @@ static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
     NSTabView *tabs = [[[NSTabView alloc] initWithFrame: NSMakeRect(12, 12, 476, 296)] autorelease];
 
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    NSDictionary *dockDom = [ud persistentDomainForName: @"OS7Dock"];
-    NSDictionary *barDom  = [ud persistentDomainForName: @"OS7MenuServer"];
+    NSDictionary *dockDom = [ud persistentDomainForName: @"Dock"];
+    NSDictionary *barDom  = [ud persistentDomainForName: @"MenuServer"];
 
     /* Tab 1: Dock & Windows */
     NSTabViewItem *t1 = [[[NSTabViewItem alloc] initWithIdentifier: @"dock"] autorelease];
@@ -116,7 +116,7 @@ static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
 {
     NSString *key = [sender alternateTitle];
     if (!key) return;
-    writeBoolDef(@"OS7MenuServer", key, ([sender state] == NSOnState));
+    writeBoolDef(@"MenuServer", key, ([sender state] == NSOnState));
     [[NSDistributedNotificationCenter defaultCenter]
         postNotificationName: @"OS7BarSettingsChanged" object: nil];
 }
@@ -125,7 +125,7 @@ static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
 {
     int sz = [sizeSlider intValue];
     [sizeLabel setStringValue: [NSString stringWithFormat: @"Dock Icon Size: %d px", sz]];
-    NSString *cmd = [NSString stringWithFormat: @"defaults write OS7Dock DockIconSize %d >/dev/null 2>&1", sz];
+    NSString *cmd = [NSString stringWithFormat: @"defaults write Dock DockIconSize %d >/dev/null 2>&1", sz];
     system([cmd UTF8String]);
     [[NSDistributedNotificationCenter defaultCenter]
         postNotificationName: @"OS7DockSettingsChanged"
@@ -134,14 +134,14 @@ static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
 
 - (void) onDockAutoHide: (id)sender
 {
-    writeBoolDef(@"OS7Dock", @"DockAutoHide", ([sender state] == NSOnState));
+    writeBoolDef(@"Dock", @"DockAutoHide", ([sender state] == NSOnState));
     [[NSDistributedNotificationCenter defaultCenter]
         postNotificationName: @"OS7DockSettingsChanged" object: nil];
 }
 
 - (void) onDockLabels: (id)sender
 {
-    writeBoolDef(@"OS7Dock", @"DockHideLabels", ([sender state] == NSOnState));
+    writeBoolDef(@"Dock", @"DockHideLabels", ([sender state] == NSOnState));
     [[NSDistributedNotificationCenter defaultCenter]
         postNotificationName: @"OS7DockSettingsChanged" object: nil];
 }

@@ -595,4 +595,20 @@
   "ApplyChangesBtn" = "Apply Changes";
   "ApplyingChangesStatus" = "Applying partition table changes to disk...";
   "ChangesAppliedOK" = "All partition changes applied cleanly.";
+  "OpenMedia" = "Open Media...";
+  "Playback" = "Playback";
+  "PlayPause" = "Play / Pause";
+  "Stop" = "Stop";
+  "Rewind10s" = "Rewind 10s";
+  "Forward10s" = "Forward 10s";
+  "ToggleFullscreen" = "Toggle Fullscreen";
+  "Clean Up Desktop" = "Clean Up Desktop";
+  "Clean Up Icons" = "Clean Up Icons";
+  "ClearNotifications" = "Clear Notifications";
+  "TimeZone" = "Time Zone:";
+  "Appearance & Desktop" = "Appearance & Desktop";
+  "Eject" = "Eject";
+  "Connect to Server..." = "Connect to Server...";
+  "Connect" = "Connect";
+  "ConnectServerPrompt" = "Enter a server address (e.g. smb://server/share or sftp://user@host/path):";
 }

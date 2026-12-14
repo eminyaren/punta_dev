@@ -1,5 +1,5 @@
 {
-    ApplicationName = "OS7Activity";
+    ApplicationName = "Activity";
     ApplicationDescription = "OS7 Gemini System Monitor & Force Quit";
     NSExecutable = "OS7Activity";
     NSIcon = "OS7Activity.tiff";

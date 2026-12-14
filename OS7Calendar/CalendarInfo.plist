@@ -1,5 +1,5 @@
 {
-    ApplicationName = "OS7Calendar";
+    ApplicationName = "Calendar";
     ApplicationDescription = "OS7 Gemini Calendar";
     NSExecutable = "OS7Calendar";
     NSIcon = "OS7Calendar.tiff";

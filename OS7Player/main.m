@@ -1,11 +1,77 @@
 #import <AppKit/AppKit.h>
 #import "../OS7Kit/OS7Kit.h"
 #import <GNUstepGUI/GSDisplayServer.h>
+#include <X11/Xlib.h>
+#include <X11/Xatom.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
+
+static int gX11ProbeErr = 0;
+static int os7X11IgnoreErr(Display *d, XErrorEvent *e) { (void)d; (void)e; gX11ProbeErr = 1; return 0; }
+
+static BOOL os7IsValidX11Window(Display *dpy, Window w)
+{
+    if (!dpy || w == None || w > 0xFFFFFFFFUL) return NO;
+    XWindowAttributes attr;
+    gX11ProbeErr = 0;
+    int (*oldHandler)(Display *, XErrorEvent *) = XSetErrorHandler(os7X11IgnoreErr);
+    Status st = XGetWindowAttributes(dpy, w, &attr);
+    XSync(dpy, False);
+    XSetErrorHandler(oldHandler);
+    return (st != 0 && gX11ProbeErr == 0);
+}
+
+static Window os7FindWindowByPidRecursive(Display *dpy, Window parent, Atom pidAtom, unsigned long targetPid)
+{
+    Window rootRet = None, parentRet = None, *children = NULL;
+    unsigned int nchild = 0;
+    if (!XQueryTree(dpy, parent, &rootRet, &parentRet, &children, &nchild)) return None;
+    Window found = None;
+    unsigned int i;
+    for (i = 0; i < nchild && found == None; i++) {
+        Atom actualType = None;
+        int actualFmt = 0;
+        unsigned long nitems = 0, bytesAfter = 0;
+        unsigned char *prop = NULL;
+        if (XGetWindowProperty(dpy, children[i], pidAtom, 0, 1, False, XA_CARDINAL,
+                               &actualType, &actualFmt, &nitems, &bytesAfter, &prop) == Success && prop) {
+            unsigned long wpid = *(unsigned long *)prop;
+            XFree(prop);
+            if (wpid == targetPid) {
+                XWindowAttributes a;
+                if (XGetWindowAttributes(dpy, children[i], &a) && a.width >= 200 && a.height >= 150) {
+                    found = children[i];
+                    break;
+                }
+            }
+        }
+        found = os7FindWindowByPidRecursive(dpy, children[i], pidAtom, targetPid);
+    }
+    if (children) XFree(children);
+    return found;
+}
+
+static Window os7ResolveX11Window(Display *dpy, NSWindow *nsWin)
+{
+    if (!dpy || !nsWin) return None;
+    NSInteger wn = [nsWin windowNumber];
+    if (wn > 0 && os7IsValidX11Window(dpy, (Window)wn)) {
+        return (Window)wn;
+    }
+    void *dev = [GSCurrentServer() windowDevice: (int)wn];
+    if (dev) {
+        Window cand = (Window)(uintptr_t)dev;
+        if (os7IsValidX11Window(dpy, cand)) return cand;
+    }
+    Atom pidAtom = XInternAtom(dpy, "_NET_WM_PID", True);
+    if (pidAtom != None) {
+        return os7FindWindowByPidRecursive(dpy, DefaultRootWindow(dpy), pidAtom, (unsigned long)getpid());
+    }
+    return None;
+}
 
 static NSColor *os7PlayerAccentColor(void)
 {
@@ -286,7 +352,8 @@ typedef enum {
 @interface OS7PlayerApp : NSObject <NSApplicationDelegate>
 {
     NSWindow        *mainWin;
-    NSWindow        *videoWin;
+    Display         *xDpy;
+    Window           videoXid;
     OS7StageView    *stageView;
     OS7FlatBar      *seekBar;
     OS7FlatBar      *volBar;
@@ -341,6 +408,14 @@ static NSString *os7FmtTime(double secs)
     if (mpvTask && [mpvTask isRunning]) {
         [mpvTask terminate];
     }
+    if (xDpy) {
+        if (videoXid != None) {
+            XDestroyWindow(xDpy, videoXid);
+            videoXid = None;
+        }
+        XCloseDisplay(xDpy);
+        xDpy = NULL;
+    }
     unlink([ipcSockPath UTF8String]);
     RELEASE(mpvTask);
     RELEASE(ipcSockPath);
@@ -393,6 +468,25 @@ static NSString *os7FmtTime(double secs)
     return [sub doubleValue];
 }
 
+- (void) ensureVideoChildWindow
+{
+    if (!xDpy) {
+        xDpy = XOpenDisplay(NULL);
+    }
+    if (!xDpy || !mainWin) return;
+    if (videoXid != None && os7IsValidX11Window(xDpy, videoXid)) return;
+
+    Window parentXid = os7ResolveX11Window(xDpy, mainWin);
+    if (parentXid == None) return;
+
+    NSRect cr = [[mainWin contentView] bounds];
+    unsigned int vw = (cr.size.width > 100) ? (unsigned int)cr.size.width : 400;
+    unsigned int vh = (cr.size.height > 132) ? (unsigned int)(cr.size.height - 52) : 200;
+
+    videoXid = XCreateSimpleWindow(xDpy, parentXid, 0, 0, vw, vh, 0, 0, 0x181a1c);
+    XFlush(xDpy);
+}
+
 - (void) ensureMpvRunning
 {
     if (mpvTask && [mpvTask isRunning]) return;
@@ -408,8 +502,10 @@ static NSString *os7FmtTime(double secs)
         return;
     }
 
+    [self ensureVideoChildWindow];
+    if (videoXid == None) return;
+
     unlink([ipcSockPath UTF8String]);
-    unsigned long wid = (unsigned long)(uintptr_t)[GSCurrentServer() windowDevice: [videoWin windowNumber]];
 
     mpvTask = [[NSTask alloc] init];
     [mpvTask setLaunchPath: mpvBin];
@@ -418,10 +514,14 @@ static NSString *os7FmtTime(double secs)
         @"--no-terminal",
         @"--keep-open=yes",
         @"--force-window=yes",
+        @"--osc=no",
+        @"--osd-bar=no",
+        @"--osd-level=0",
+        @"--no-input-default-bindings",
         @"--vo=x11",
         @"--hwdec=no",
         @"--ao=pulse,pipewire,alsa",
-        [NSString stringWithFormat: @"--wid=%lu", wid],
+        [NSString stringWithFormat: @"--wid=%lu", (unsigned long)videoXid],
         [NSString stringWithFormat: @"--input-ipc-server=%@", ipcSockPath],
         nil]];
     [mpvTask launch];
@@ -435,13 +535,12 @@ static NSString *os7FmtTime(double secs)
 
 - (void) syncVideoWindowFrame
 {
-    if (!mainWin || !videoWin) return;
-    NSRect f = [mainWin frame];
-    NSRect cr = [NSWindow contentRectForFrameRect: f styleMask: [mainWin styleMask]];
-    NSRect vr = NSMakeRect(cr.origin.x, cr.origin.y + 52, cr.size.width, cr.size.height - 52);
-    if (vr.size.width < 100) vr.size.width = 100;
-    if (vr.size.height < 80) vr.size.height = 80;
-    [videoWin setFrame: vr display: YES];
+    if (!mainWin || !xDpy || videoXid == None) return;
+    NSRect cr = [[mainWin contentView] bounds];
+    unsigned int vw = (cr.size.width > 100) ? (unsigned int)cr.size.width : 100;
+    unsigned int vh = (cr.size.height > 132) ? (unsigned int)(cr.size.height - 52) : 80;
+    XMoveResizeWindow(xDpy, videoXid, 0, 0, vw, vh);
+    XFlush(xDpy);
 }
 
 - (void) openMediaFile: (NSString *)path
@@ -449,8 +548,12 @@ static NSString *os7FmtTime(double secs)
     if (!path || ![[NSFileManager defaultManager] fileExistsAtPath: path]) return;
     ASSIGN(currentFile, path);
     [stageView setShowBigPlay: NO];
-    [videoWin orderFront: nil];
-    [self syncVideoWindowFrame];
+    [self ensureVideoChildWindow];
+    if (xDpy && videoXid != None) {
+        [self syncVideoWindowFrame];
+        XMapRaised(xDpy, videoXid);
+        XFlush(xDpy);
+    }
     [self ensureMpvRunning];
 
     NSString *esc = [path stringByReplacingOccurrencesOfString: @"\\" withString: @"\\\\"];
@@ -492,7 +595,10 @@ static NSString *os7FmtTime(double secs)
     [playBtn setKind: OS7IconPlay];
     [seekBar setFraction: 0.0];
     [timeLabel setStringValue: @"00:00 / 00:00"];
-    [videoWin orderOut: nil];
+    if (xDpy && videoXid != None) {
+        XUnmapWindow(xDpy, videoXid);
+        XFlush(xDpy);
+    }
     [stageView setShowBigPlay: YES];
 }
 
@@ -532,10 +638,32 @@ static NSString *os7FmtTime(double secs)
 
 - (void) onFullscreen: (id)sender
 {
+    if (!xDpy) xDpy = XOpenDisplay(NULL);
+    Window mw = os7ResolveX11Window(xDpy, mainWin);
+    if (xDpy && mw != None) {
+        isFullscreen = !isFullscreen;
+        Atom wmState = XInternAtom(xDpy, "_NET_WM_STATE", False);
+        Atom fsAtom  = XInternAtom(xDpy, "_NET_WM_STATE_FULLSCREEN", False);
+        XEvent ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.xclient.type = ClientMessage;
+        ev.xclient.window = mw;
+        ev.xclient.message_type = wmState;
+        ev.xclient.format = 32;
+        ev.xclient.data.l[0] = isFullscreen ? 1 : 0; /* _NET_WM_STATE_ADD / REMOVE */
+        ev.xclient.data.l[1] = (long)fsAtom;
+        ev.xclient.data.l[2] = 0;
+        ev.xclient.data.l[3] = 1;
+        XSendEvent(xDpy, DefaultRootWindow(xDpy), False,
+                   SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+        XFlush(xDpy);
+        [self performSelector: @selector(syncVideoWindowFrame) withObject: nil afterDelay: 0.08];
+        return;
+    }
     if (!isFullscreen) {
         savedWinFrame = [mainWin frame];
-        NSRect sr = [[NSScreen mainScreen] frame];
-        [mainWin setFrame: NSMakeRect(0, 0, sr.size.width, sr.size.height - 24) display: YES];
+        NSRect sr = os7LiveScreenFrame();
+        [mainWin setFrame: NSMakeRect(sr.origin.x, sr.origin.y, sr.size.width, sr.size.height - 24) display: YES];
         isFullscreen = YES;
     } else {
         [mainWin setFrame: savedWinFrame display: YES];
@@ -559,31 +687,32 @@ static NSString *os7FmtTime(double secs)
 
 - (void) setupMenu
 {
-    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"OS7Player"] autorelease];
+    NSString *appTitle = OS7L(@"Player", @"Player");
+    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: appTitle] autorelease];
 
-    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"OS7Player" action: NULL keyEquivalent: @""];
-    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"OS7Player"] autorelease];
-    [appMenu addItemWithTitle: @"Info Panel..." action: @selector(orderFrontStandardInfoPanel:) keyEquivalent: @""];
+    NSMenuItem *appItem = [mainMenu addItemWithTitle: appTitle action: NULL keyEquivalent: @""];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: appTitle] autorelease];
+    [appMenu addItemWithTitle: OS7L(@"Info Panel...", @"Info Panel...") action: @selector(orderFrontStandardInfoPanel:) keyEquivalent: @""];
     [appMenu addItem: [NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle: [NSString stringWithFormat: OS7L(@"QuitAppFmt", @"Quit %@"), OS7L(@"Player", @"Player")] action: @selector(terminate:) keyEquivalent: @"q"];
+    [appMenu addItemWithTitle: [NSString stringWithFormat: OS7L(@"QuitAppFmt", @"Quit %@"), appTitle] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
 
-    NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];
-    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: @"File"] autorelease];
-    [[fileMenu addItemWithTitle: @"Open Media..." action: @selector(onOpen:) keyEquivalent: @"o"] setTarget: self];
+    NSMenuItem *fileItem = [mainMenu addItemWithTitle: OS7L(@"File", @"File") action: NULL keyEquivalent: @""];
+    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: OS7L(@"File", @"File")] autorelease];
+    [[fileMenu addItemWithTitle: OS7L(@"OpenMedia", @"Open Media...") action: @selector(onOpen:) keyEquivalent: @"o"] setTarget: self];
     [fileMenu addItem: [NSMenuItem separatorItem]];
-    [fileMenu addItemWithTitle: @"Close Window" action: @selector(performClose:) keyEquivalent: @"w"];
+    [fileMenu addItemWithTitle: OS7L(@"Close Window", @"Close Window") action: @selector(performClose:) keyEquivalent: @"w"];
     [fileItem setSubmenu: fileMenu];
 
-    NSMenuItem *playItem = [mainMenu addItemWithTitle: @"Playback" action: NULL keyEquivalent: @""];
-    NSMenu *playMenu = [[[NSMenu alloc] initWithTitle: @"Playback"] autorelease];
-    [[playMenu addItemWithTitle: @"Play / Pause" action: @selector(onPlayPause:) keyEquivalent: @" "] setTarget: self];
-    [[playMenu addItemWithTitle: @"Stop" action: @selector(onStop:) keyEquivalent: @""] setTarget: self];
-    [[playMenu addItemWithTitle: @"Rewind 10s" action: @selector(onRewind:) keyEquivalent: @""] setTarget: self];
-    [[playMenu addItemWithTitle: @"Forward 10s" action: @selector(onForward:) keyEquivalent: @""] setTarget: self];
+    NSMenuItem *playItem = [mainMenu addItemWithTitle: OS7L(@"Playback", @"Playback") action: NULL keyEquivalent: @""];
+    NSMenu *playMenu = [[[NSMenu alloc] initWithTitle: OS7L(@"Playback", @"Playback")] autorelease];
+    [[playMenu addItemWithTitle: OS7L(@"PlayPause", @"Play / Pause") action: @selector(onPlayPause:) keyEquivalent: @" "] setTarget: self];
+    [[playMenu addItemWithTitle: OS7L(@"Stop", @"Stop") action: @selector(onStop:) keyEquivalent: @""] setTarget: self];
+    [[playMenu addItemWithTitle: OS7L(@"Rewind10s", @"Rewind 10s") action: @selector(onRewind:) keyEquivalent: @""] setTarget: self];
+    [[playMenu addItemWithTitle: OS7L(@"Forward10s", @"Forward 10s") action: @selector(onForward:) keyEquivalent: @""] setTarget: self];
     [playMenu addItem: [NSMenuItem separatorItem]];
-    [[playMenu addItemWithTitle: @"Mute" action: @selector(onMute:) keyEquivalent: @"m"] setTarget: self];
-    [[playMenu addItemWithTitle: @"Toggle Fullscreen" action: @selector(onFullscreen:) keyEquivalent: @"f"] setTarget: self];
+    [[playMenu addItemWithTitle: OS7L(@"Mute", @"Mute") action: @selector(onMute:) keyEquivalent: @"m"] setTarget: self];
+    [[playMenu addItemWithTitle: OS7L(@"ToggleFullscreen", @"Toggle Fullscreen") action: @selector(onFullscreen:) keyEquivalent: @"f"] setTarget: self];
     [playItem setSubmenu: playMenu];
 
     [NSApp setMainMenu: mainMenu];
@@ -683,16 +812,8 @@ static NSString *os7FmtTime(double secs)
     [fsBtn setAutoresizingMask: NSViewMinXMargin | NSViewMaxYMargin];
     [cv addSubview: fsBtn];
 
-    videoWin = [[NSWindow alloc]
-        initWithContentRect: NSMakeRect(0, 0, 200, 150)
-                  styleMask: NSBorderlessWindowMask
-                    backing: NSBackingStoreBuffered
-                      defer: NO];
-    [videoWin setBackgroundColor: [NSColor colorWithCalibratedWhite: 0.08 alpha: 1.0]];
-    [mainWin addChildWindow: videoWin ordered: NSWindowAbove];
-    [videoWin orderOut: nil];
-
     [mainWin makeKeyAndOrderFront: nil];
+    [self ensureVideoChildWindow];
 
     pollTimer = [NSTimer scheduledTimerWithTimeInterval: 0.4
                                                  target: self

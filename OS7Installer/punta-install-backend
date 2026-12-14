@@ -37,6 +37,7 @@ PASSWORD=""
 HOSTNAME_VAL="punta"
 LANG_CODE="tr"
 KB_LAYOUT="tr"
+TIMEZONE_VAL="Europe/Istanbul"
 AUTOLOGIN="0"
 
 while IFS='=' read -r k v; do
@@ -54,6 +55,7 @@ while IFS='=' read -r k v; do
         HOSTNAME)        HOSTNAME_VAL="$v" ;;
         LANG_CODE)       LANG_CODE="$v" ;;
         KB_LAYOUT)       KB_LAYOUT="$v" ;;
+        TIMEZONE)        TIMEZONE_VAL="$v" ;;
         AUTOLOGIN)       AUTOLOGIN="$v" ;;
     esac
 done < "$CFG"
@@ -461,7 +463,8 @@ EOF
 
 rm -f "$TARGET_MNT/etc/sudoers.d/90-os7-live"
 # Remove installer app from installed system (remains available in Live USB and Punta Recovery)
-rm -rf "$TARGET_MNT/Applications/OS7Installer.app" "$TARGET_MNT/usr/local/lib/GNUstep/Applications/OS7Installer.app"
+rm -rf "$TARGET_MNT/Applications/Installer.app" "$TARGET_MNT/usr/local/lib/GNUstep/Applications/Installer.app" \
+       "$TARGET_MNT/Applications/OS7Installer.app" "$TARGET_MNT/usr/local/lib/GNUstep/Applications/OS7Installer.app"
 
 for d in dev dev/pts proc sys run; do
     mkdir -p "$TARGET_MNT/$d"
@@ -493,6 +496,11 @@ if [ '$AUTOLOGIN' = '1' ]; then
     printf '%s\n' '$USERNAME' > /etc/os7-autologin
 else
     rm -f /etc/os7-autologin
+fi
+
+if [ -n '$TIMEZONE_VAL' ] && [ -f \"/usr/share/zoneinfo/$TIMEZONE_VAL\" ]; then
+    printf '%s\n' '$TIMEZONE_VAL' > /etc/timezone
+    ln -sfn \"/usr/share/zoneinfo/$TIMEZONE_VAL\" /etc/localtime
 fi
 
 su - '$USERNAME' -c \"defaults write NSGlobalDomain OS7Language '$LANG_CODE' 2>/dev/null || true; defaults write NSGlobalDomain OS7KeyboardLayout '$KB_LAYOUT' 2>/dev/null || true\" || true

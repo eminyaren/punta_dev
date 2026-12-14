@@ -138,10 +138,10 @@ static NSImage *os7LoadBundleIcon(NSString *appPath)
 {
     if (!appPath) return nil;
     NSString *bn = [[appPath lastPathComponent] stringByDeletingPathExtension];
-    if ([bn isEqualToString: @"OS7Finder"]) {
+    if ([bn isEqualToString: @"Lighthouse"] || [bn isEqualToString: @"OS7Finder"]) {
         NSImage *im = os7LoadIconForSize(@"file_manager", 96.0);
         if (im) return im;
-    } else if ([bn isEqualToString: @"OS7Settings"]) {
+    } else if ([bn isEqualToString: @"Settings"] || [bn isEqualToString: @"OS7Settings"]) {
         NSImage *im = os7LoadIconForSize(@"settings", 96.0);
         if (im) return im;
     }
@@ -277,42 +277,7 @@ static BOOL os7MoveToTrashPath(NSString *src)
 
 static BOOL os7PutBackTrashItem(NSString *trashedPath)
 {
-    if (!trashedPath) return NO;
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *name = [trashedPath lastPathComponent];
-    NSString *infoDir  = [NSHomeDirectory() stringByAppendingPathComponent: @".local/share/Trash/info"];
-    NSString *infoPath = [infoDir stringByAppendingPathComponent: [name stringByAppendingString: @".trashinfo"]];
-    NSString *txt = [NSString stringWithContentsOfFile: infoPath encoding: NSUTF8StringEncoding error: nil];
-    NSString *origPath = nil;
-    if (txt) {
-        NSArray *lines = [txt componentsSeparatedByString: @"\n"];
-        NSUInteger i;
-        for (i = 0; i < [lines count]; i++) {
-            NSString *ln = [lines objectAtIndex: i];
-            if ([ln hasPrefix: @"Path="]) {
-                origPath = [[ln substringFromIndex: 5] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-                break;
-            }
-        }
-    }
-    if (!origPath || [origPath length] == 0) {
-        origPath = [[NSHomeDirectory() stringByAppendingPathComponent: @"Desktop"] stringByAppendingPathComponent: name];
-    }
-    NSString *parentDir = [origPath stringByDeletingLastPathComponent];
-    [fm createDirectoryAtPath: parentDir withIntermediateDirectories: YES attributes: nil error: NULL];
-
-    NSString *dst = origPath;
-    int n = 2;
-    while ([fm fileExistsAtPath: dst]) {
-        NSString *base = [[origPath lastPathComponent] stringByDeletingPathExtension];
-        NSString *ext  = [origPath pathExtension];
-        NSString *cand = ([ext length] > 0)
-            ? [NSString stringWithFormat: @"%@_restored_%d.%@", base, n++, ext]
-            : [NSString stringWithFormat: @"%@_restored_%d", [origPath lastPathComponent], n++];
-        dst = [parentDir stringByAppendingPathComponent: cand];
-    }
-    if ([fm movePath: trashedPath toPath: dst handler: nil]) {
-        [fm removeFileAtPath: infoPath handler: nil];
+    if (os7TrashPutBackItem(trashedPath, NULL)) {
         [[NSDistributedNotificationCenter defaultCenter] postNotificationName: @"OS7TrashChanged" object: nil];
         return YES;
     }
@@ -1012,28 +977,71 @@ static void os7HideDragGhost(void)
     gOS7DesktopFocused = NO;
     NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
     NSInteger idx = [self _indexAtLocalY: pt.y];
-    NSString *clickedFavPath = nil;
+    NSString *clickedPath = nil;
+    NSString *clickedKind = nil;
+    NSString *clickedLabel = nil;
     if (idx >= 0 && idx < (NSInteger)[places count]) {
         NSArray *entry = [places objectAtIndex: (NSUInteger)idx];
-        if ([entry count] >= 3 && [[entry objectAtIndex: 2] isEqualToString: @"fav"]) {
-            clickedFavPath = [entry objectAtIndex: 1];
+        if (![self _isSectionEntry: entry] && [entry count] >= 3) {
+            clickedLabel = [entry objectAtIndex: 0];
+            clickedPath  = [entry objectAtIndex: 1];
+            clickedKind  = [entry objectAtIndex: 2];
         }
     }
 
     NSMenu *m = [[[NSMenu alloc] initWithTitle: @"Sidebar"] autorelease];
+    if (clickedPath && [clickedPath length] > 0) {
+        NSMenuItem *oMi = [m addItemWithTitle: @"Open" action: @selector(onSideOpen:) keyEquivalent: @""];
+        [oMi setTarget: self]; [oMi setRepresentedObject: clickedPath];
+
+        NSMenuItem *iMi = [m addItemWithTitle: @"Get Info" action: @selector(onSideGetInfo:) keyEquivalent: @""];
+        [iMi setTarget: self]; [iMi setRepresentedObject: clickedPath];
+
+        if ([clickedKind isEqualToString: @"disk"] && ![clickedPath isEqualToString: @"/"]) {
+            NSString *ejTitle = [NSString stringWithFormat: @"%@ \"%@\"",
+                OS7L(@"Eject", @"Eject"), (clickedLabel ?: [clickedPath lastPathComponent])];
+            NSMenuItem *eMi = [m addItemWithTitle: ejTitle action: @selector(onSideEject:) keyEquivalent: @""];
+            [eMi setTarget: self]; [eMi setRepresentedObject: clickedPath];
+        } else if ([clickedKind isEqualToString: @"trash"]) {
+            NSMenuItem *tMi = [m addItemWithTitle: @"Empty Trash..." action: @selector(actionEmptyTrashGlobal:) keyEquivalent: @""];
+            [tMi setTarget: delegate];
+        }
+        [m addItem: [NSMenuItem separatorItem]];
+    }
+
     NSMenuItem *a1 = [m addItemWithTitle: @"Add Current Folder to Favorites" action: @selector(onSideAddCur:) keyEquivalent: @""];
     [a1 setTarget: self];
     NSMenuItem *a2 = [m addItemWithTitle: @"Choose Favorite Folder..." action: @selector(onSideChoose:) keyEquivalent: @""];
     [a2 setTarget: self];
-    if (clickedFavPath) {
+    if (clickedPath && [clickedKind isEqualToString: @"fav"]) {
         [m addItem: [NSMenuItem separatorItem]];
         NSMenuItem *a3 = [m addItemWithTitle: @"Remove from Favorites" action: @selector(onSideRem:) keyEquivalent: @""];
         [a3 setTarget: self];
-        [a3 setRepresentedObject: clickedFavPath];
+        [a3 setRepresentedObject: clickedPath];
     }
     [NSMenu popUpContextMenu: m withEvent: ev forView: self];
 }
 
+- (void) onSideOpen: (id)s
+{
+    NSString *p = [s representedObject];
+    if (p && delegate) [delegate sidebarDidSelectPath: p];
+}
+- (void) onSideGetInfo: (id)s
+{
+    NSString *p = [s representedObject];
+    if (p) os7ShowGetInfoForPath(p);
+}
+- (void) onSideEject: (id)s
+{
+    NSString *p = [s representedObject];
+    if (p && os7EjectMountPath(p)) {
+        [[NSDistributedNotificationCenter defaultCenter] postNotificationName: @"OS7DesktopReload" object: nil];
+        if (delegate && [delegate respondsToSelector: @selector(actionRefresh:)]) {
+            [delegate performSelector: @selector(actionRefresh:) withObject: nil];
+        }
+    }
+}
 - (void) onSideAddCur: (id)s  { if (delegate) [delegate sidebarAddCurrentToFavorites]; }
 - (void) onSideChoose: (id)s  { if (delegate) [delegate sidebarChooseFavoriteFolder]; }
 - (void) onSideRem: (id)s     { if (delegate) [delegate sidebarRemoveFavoritePath: [s representedObject]]; }
@@ -2883,6 +2891,10 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
         [colEntries addObject: os7LoadColumnEntries(fp)];
         [colSelections addObject: [NSNumber numberWithInteger: -1]];
     }
+    NSString *activeDir = (isDir && !isApp && fp) ? fp : [colPaths objectAtIndex: (NSUInteger)col];
+    if (activeDir && delegate && [delegate respondsToSelector: @selector(canvasDidChangeColumnPath:)]) {
+        [delegate performSelector: @selector(canvasDidChangeColumnPath:) withObject: activeDir];
+    }
     [self reloadData];
     /* Yeni açılan sütun veya önizleme sağda kalsın diye yatay kaydır */
     CGFloat targetRight = (CGFloat)[colEntries count] * 210.0 + ((isDir && !isApp) ? 0.0 : 230.0);
@@ -3021,10 +3033,20 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
         nil];
 
     if (viewMode == 0) {
-        /* Icon View (Büyük 68x68 Punta Simgeleri) */
+        /* Icon View (Büyük 68x68 Punta Simgeleri — O(visible) sanal çizim) */
         int cols = (int)((b.size.width - 16.0) / 120.0);
         if (cols < 1) cols = 1;
-        for (i = 0; i < cnt; i++) {
+        NSUInteger startIdx = 0, endIdx = cnt;
+        if ([customPos count] == 0 && cnt > 0) {
+            NSInteger firstRow = (NSInteger)floor((NSMinY(dirtyRect) - 12.0) / 124.0);
+            NSInteger lastRow  = (NSInteger)ceil((NSMaxY(dirtyRect) - 12.0) / 124.0);
+            if (firstRow < 0) firstRow = 0;
+            startIdx = (NSUInteger)firstRow * (NSUInteger)cols;
+            if (startIdx > cnt) startIdx = cnt;
+            NSUInteger calcEnd = (NSUInteger)(lastRow + 1) * (NSUInteger)cols;
+            if (calcEnd < endIdx) endIdx = calcEnd;
+        }
+        for (i = startIdx; i < endIdx; i++) {
             NSDictionary *it = [entries objectAtIndex: i];
             int col = (int)(i % (NSUInteger)cols);
             int row = (int)(i / (NSUInteger)cols);
@@ -3053,11 +3075,14 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
             os7DrawWrappedLabel(nm, NSMakeRect(cx + 3.0, cy + 76.0, 106.0, 38.0), (sel ? selAttrs : textAttrs), 13.0, YES);
         }
     } else if (viewMode == 1) {
-        /* List View */
-        for (i = 0; i < cnt; i++) {
+        /* List View — O(visible) sanal çizim */
+        NSInteger sRow = (NSInteger)floor((NSMinY(dirtyRect) - 4.0) / 24.0);
+        NSInteger eRow = (NSInteger)ceil((NSMaxY(dirtyRect) - 4.0) / 24.0) + 1;
+        if (sRow < 0) sRow = 0;
+        if (eRow < 0) eRow = 0;
+        if ((NSUInteger)eRow > cnt) eRow = (NSInteger)cnt;
+        for (i = (NSUInteger)sRow; i < (NSUInteger)eRow; i++) {
             CGFloat ry = 4.0 + i * 24.0;
-            if (ry + 24.0 < NSMinY(dirtyRect)) continue;
-            if (ry > NSMaxY(dirtyRect)) break;
             NSDictionary *it = [entries objectAtIndex: i];
             NSRect rr = NSMakeRect(0.0, ry, b.size.width, 24.0);
             BOOL sel = ((NSInteger)i == selectedIndex || [selectedIndices containsIndex: i]);
@@ -3069,8 +3094,11 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
                 NSRectFill(rr);
             }
             [self drawMiniIconForEntry: it inRect: NSMakeRect(10.0, ry + 3.0, 18.0, 18.0)];
-            [[it objectForKey: @"name"] drawAtPoint: NSMakePoint(34.0, ry + 4.0)
-                                    withAttributes: (sel ? selAttrs : textAttrs)];
+            NSDictionary *rowAttrs = sel ? selAttrs : textAttrs;
+            NSString *rawNm = [it objectForKey: @"name"];
+            if ([[rawNm lowercaseString] hasSuffix: @".app"]) rawNm = os7FriendlyAppName(rawNm);
+            NSString *dispName = os7TruncateMiddle(rawNm, MAX(40.0, b.size.width - 46.0), rowAttrs);
+            [dispName drawAtPoint: NSMakePoint(34.0, ry + 4.0) withAttributes: rowAttrs];
         }
     } else if (viewMode == 2) {
         /* Detailed List */
@@ -3090,10 +3118,14 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
         [(sc == 1 ? [@"Size" stringByAppendingString: arr] : @"Size") drawAtPoint: NSMakePoint(b.size.width - 230.0, 3.0) withAttributes: hdrAttrs];
         [(sc == 2 ? [@"Kind" stringByAppendingString: arr] : @"Kind") drawAtPoint: NSMakePoint(b.size.width - 135.0, 3.0) withAttributes: hdrAttrs];
 
-        for (i = 0; i < cnt; i++) {
+        CGFloat nameColW = MAX(40.0, (b.size.width - 242.0) - 34.0);
+        NSInteger sRow = (NSInteger)floor((NSMinY(dirtyRect) - 22.0) / 24.0);
+        NSInteger eRow = (NSInteger)ceil((NSMaxY(dirtyRect) - 22.0) / 24.0) + 1;
+        if (sRow < 0) sRow = 0;
+        if (eRow < 0) eRow = 0;
+        if ((NSUInteger)eRow > cnt) eRow = (NSInteger)cnt;
+        for (i = (NSUInteger)sRow; i < (NSUInteger)eRow; i++) {
             CGFloat ry = 22.0 + i * 24.0;
-            if (ry + 24.0 < NSMinY(dirtyRect)) continue;
-            if (ry > NSMaxY(dirtyRect)) break;
             NSDictionary *it = [entries objectAtIndex: i];
             NSRect rr = NSMakeRect(0.0, ry, b.size.width, 24.0);
             BOOL sel = ((NSInteger)i == selectedIndex || [selectedIndices containsIndex: i]);
@@ -3105,12 +3137,16 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
                 NSRectFill(rr);
             }
             [self drawMiniIconForEntry: it inRect: NSMakeRect(10.0, ry + 3.0, 18.0, 18.0)];
-            [[it objectForKey: @"name"] drawAtPoint: NSMakePoint(34.0, ry + 4.0)
-                                    withAttributes: (sel ? selAttrs : textAttrs)];
-            [[it objectForKey: @"sizeStr"] drawAtPoint: NSMakePoint(b.size.width - 230.0, ry + 4.0)
-                                       withAttributes: (sel ? selAttrs : smallAttrs)];
-            [[it objectForKey: @"typeStr"] drawAtPoint: NSMakePoint(b.size.width - 135.0, ry + 4.0)
-                                       withAttributes: (sel ? selAttrs : smallAttrs)];
+            NSDictionary *rowAttrs = sel ? selAttrs : textAttrs;
+            NSDictionary *metaAttrs = sel ? selAttrs : smallAttrs;
+            NSString *rawNm = [it objectForKey: @"name"];
+            if ([[rawNm lowercaseString] hasSuffix: @".app"]) rawNm = os7FriendlyAppName(rawNm);
+            NSString *dispName = os7TruncateMiddle(rawNm, nameColW, rowAttrs);
+            [dispName drawAtPoint: NSMakePoint(34.0, ry + 4.0) withAttributes: rowAttrs];
+            [os7TruncateMiddle([it objectForKey: @"sizeStr"], 86.0, metaAttrs)
+                drawAtPoint: NSMakePoint(b.size.width - 230.0, ry + 4.0) withAttributes: metaAttrs];
+            [os7TruncateMiddle([it objectForKey: @"typeStr"], 124.0, metaAttrs)
+                drawAtPoint: NSMakePoint(b.size.width - 135.0, ry + 4.0) withAttributes: metaAttrs];
         }
     } else if (viewMode == 3) {
         /* Column View (Miller Columns — Sütunlu Dolaşım) */
@@ -3126,10 +3162,13 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
             NSArray *list = [colEntries objectAtIndex: c];
             NSInteger sel = [[colSelections objectAtIndex: c] integerValue];
             NSUInteger r, rcnt = [list count];
-            for (r = 0; r < rcnt; r++) {
+            NSInteger sr = (NSInteger)floor((NSMinY(dirtyRect) - 4.0) / 24.0);
+            NSInteger er = (NSInteger)ceil((NSMaxY(dirtyRect) - 4.0) / 24.0) + 1;
+            if (sr < 0) sr = 0;
+            if (er < 0) er = 0;
+            if ((NSUInteger)er > rcnt) er = (NSInteger)rcnt;
+            for (r = (NSUInteger)sr; r < (NSUInteger)er; r++) {
                 CGFloat ry = 4.0 + (CGFloat)r * 24.0;
-                if (ry + 24.0 < NSMinY(dirtyRect)) continue;
-                if (ry > NSMaxY(dirtyRect)) break;
                 NSDictionary *it = [list objectAtIndex: r];
                 NSRect rr = NSMakeRect(ox + 2.0, ry, colW - 5.0, 23.0);
                 BOOL isSel = ((NSInteger)r == sel);
@@ -3142,9 +3181,10 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
                     NSRectFill(rr);
                 }
                 [self drawMiniIconForEntry: it inRect: NSMakeRect(ox + 6.0, ry + 3.0, 18.0, 18.0)];
-                NSString *nm = [it objectForKey: @"name"];
-                if ([nm length] > 22) nm = [[nm substringToIndex: 20] stringByAppendingString: @".."];
                 NSDictionary *rowAttrs = (isSel && (NSInteger)c == activeCol) ? selAttrs : textAttrs;
+                NSString *rawNm = [it objectForKey: @"name"];
+                if ([[rawNm lowercaseString] hasSuffix: @".app"]) rawNm = os7FriendlyAppName(rawNm);
+                NSString *nm = os7TruncateMiddle(rawNm, colW - 48.0, rowAttrs);
                 [nm drawAtPoint: NSMakePoint(ox + 28.0, ry + 4.0) withAttributes: rowAttrs];
                 if ([[it objectForKey: @"isDir"] boolValue] && ![[it objectForKey: @"isApp"] boolValue]) {
                     NSBezierPath *tri = [NSBezierPath bezierPath];
@@ -3178,22 +3218,26 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
                 [NSFont boldSystemFontOfSize: 12.5], NSFontAttributeName,
                 [NSColor colorWithCalibratedRed: 0.12 green: 0.12 blue: 0.16 alpha: 1.0], NSForegroundColorAttributeName,
                 nil];
+            NSRect titleBox = NSMakeRect(px + 12.0, 128.0, pw - 24.0, 48.0);
+            [NSGraphicsContext saveGraphicsState];
+            [NSBezierPath clipRect: titleBox];
             os7DrawWrappedLabel([prevIt objectForKey: @"name"],
-                                NSMakeRect(px + 12.0, 128.0, pw - 24.0, 36.0),
+                                titleBox,
                                 boldAttrs, 15.0, YES);
+            [NSGraphicsContext restoreGraphicsState];
 
             [[NSColor colorWithCalibratedRed: 0.82 green: 0.83 blue: 0.87 alpha: 1.0] set];
-            NSRectFill(NSMakeRect(px + 16.0, 170.0, pw - 32.0, 1.0));
+            NSRectFill(NSMakeRect(px + 16.0, 184.0, pw - 32.0, 1.0));
 
             NSString *tp = [prevIt objectForKey: @"typeStr"] ?: @"Document";
             NSString *sz = [prevIt objectForKey: @"sizeStr"] ?: @"--";
-            [[NSString stringWithFormat: @"Kind: %@", tp] drawAtPoint: NSMakePoint(px + 16.0, 180.0) withAttributes: smallAttrs];
-            [[NSString stringWithFormat: @"Size: %@", sz] drawAtPoint: NSMakePoint(px + 16.0, 198.0) withAttributes: smallAttrs];
+            [[NSString stringWithFormat: @"Kind: %@", tp] drawAtPoint: NSMakePoint(px + 16.0, 194.0) withAttributes: smallAttrs];
+            [[NSString stringWithFormat: @"Size: %@", sz] drawAtPoint: NSMakePoint(px + 16.0, 212.0) withAttributes: smallAttrs];
             NSDate *md = [prevIt objectForKey: @"modDate"];
             if (md) {
                 NSCalendarDate *cd = [md dateWithCalendarFormat: @"%Y-%m-%d %H:%M" timeZone: nil];
                 [[NSString stringWithFormat: @"Modified: %@", [cd description]]
-                    drawAtPoint: NSMakePoint(px + 16.0, 216.0) withAttributes: smallAttrs];
+                    drawAtPoint: NSMakePoint(px + 16.0, 230.0) withAttributes: smallAttrs];
             }
         }
     }
@@ -3686,6 +3730,11 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
         if (ch == NSLeftArrowFunctionKey) {
             if (activeCol > 0) {
                 activeCol--;
+                if (activeCol < (NSInteger)[colPaths count] && delegate &&
+                    [delegate respondsToSelector: @selector(canvasDidChangeColumnPath:)]) {
+                    [delegate performSelector: @selector(canvasDidChangeColumnPath:)
+                                   withObject: [colPaths objectAtIndex: (NSUInteger)activeCol]];
+                }
                 [self setNeedsDisplay: YES];
             }
             return;
@@ -3699,7 +3748,7 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
         NSString *p = [[entries objectAtIndex: (NSUInteger)selectedIndex] objectForKey: @"fullPath"];
         if (p) {
             NSString *esc = [p stringByReplacingOccurrencesOfString: @"'" withString: @"'\"'\"'"];
-            NSString *cmd = [NSString stringWithFormat: @"openapp OS7Preview '%@' >/dev/null 2>&1 &", esc];
+            NSString *cmd = [NSString stringWithFormat: @"openapp Preview '%@' >/dev/null 2>&1 &", esc];
             system([cmd UTF8String]);
         }
         return;
@@ -3769,18 +3818,33 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
 {
     gOS7DesktopFocused = NO;
     NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
-    selectedIndex = [self indexAtPoint: pt];
-    if (selectedIndex < 0 || ![selectedIndices containsIndex: (NSUInteger)selectedIndex]) {
-        [selectedIndices removeAllIndexes];
-        if (selectedIndex >= 0) [selectedIndices addIndex: (NSUInteger)selectedIndex];
+    NSDictionary *ctxItem = nil;
+    if (viewMode == 3) {
+        NSInteger col = (NSInteger)(pt.x / 210.0);
+        NSInteger row = (NSInteger)((pt.y - 4.0) / 24.0);
+        if (col >= 0 && col < (NSInteger)[colEntries count]) {
+            NSArray *list = [colEntries objectAtIndex: (NSUInteger)col];
+            if (row >= 0 && row < (NSInteger)[list count]) {
+                [self _selectRow: row inColumn: col];
+                ctxItem = [list objectAtIndex: (NSUInteger)row];
+            }
+        }
+    } else {
+        selectedIndex = [self indexAtPoint: pt];
+        if (selectedIndex < 0 || ![selectedIndices containsIndex: (NSUInteger)selectedIndex]) {
+            [selectedIndices removeAllIndexes];
+            if (selectedIndex >= 0) [selectedIndices addIndex: (NSUInteger)selectedIndex];
+        }
+        if (selectedIndex >= 0 && selectedIndex < (NSInteger)[entries count]) {
+            ctxItem = [entries objectAtIndex: (NSUInteger)selectedIndex];
+        }
+        [self setNeedsDisplay: YES];
     }
-    [self setNeedsDisplay: YES];
 
     NSMenu *m = [[[NSMenu alloc] initWithTitle: @"Finder"] autorelease];
-    if (selectedIndex >= 0 && selectedIndex < (NSInteger)[entries count]) {
-        NSDictionary *it = [entries objectAtIndex: (NSUInteger)selectedIndex];
-        NSString *fp = [it objectForKey: @"fullPath"];
-        BOOL isDir = [[it objectForKey: @"isDir"] boolValue];
+    if (ctxItem) {
+        NSString *fp = [ctxItem objectForKey: @"fullPath"];
+        BOOL isDir = [[ctxItem objectForKey: @"isDir"] boolValue];
         [[m addItemWithTitle: @"Open" action: @selector(onCanvasCtxOpen:) keyEquivalent: @""] setTarget: self];
         if ([fp hasSuffix: @".app"] || [fp hasSuffix: @".rtfd"]) {
             [[m addItemWithTitle: @"Show Package Contents" action: @selector(onCanvasCtxShowPackage:) keyEquivalent: @""] setTarget: self];
@@ -3806,9 +3870,12 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
     } else {
         [[m addItemWithTitle: @"New Folder" action: @selector(actionNewFolder:) keyEquivalent: @""] setTarget: delegate];
         [[m addItemWithTitle: @"Paste" action: @selector(actionPaste:) keyEquivalent: @""] setTarget: delegate];
+        [[m addItemWithTitle: @"Get Info" action: @selector(actionGetCurrentFolderInfo:) keyEquivalent: @""] setTarget: delegate];
         [m addItem: [NSMenuItem separatorItem]];
-        [[m addItemWithTitle: @"Clean Up Icons" action: @selector(onCanvasCleanUp:) keyEquivalent: @""] setTarget: self];
-        [[m addItemWithTitle: @"Snap to Grid" action: @selector(onCanvasSnapToGrid:) keyEquivalent: @""] setTarget: self];
+        if (viewMode == 0) {
+            [[m addItemWithTitle: OS7L(@"Clean Up Icons", @"Clean Up Icons") action: @selector(onCanvasCleanUp:) keyEquivalent: @""] setTarget: self];
+            [[m addItemWithTitle: OS7L(@"Snap to Grid", @"Snap to Grid") action: @selector(onCanvasSnapToGrid:) keyEquivalent: @""] setTarget: self];
+        }
         [[m addItemWithTitle: @"Refresh" action: @selector(actionRefresh:) keyEquivalent: @""] setTarget: delegate];
     }
     [NSMenu popUpContextMenu: m withEvent: ev forView: self];
@@ -3816,6 +3883,21 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
 
 - (void) onCanvasCtxOpen: (id)sender
 {
+    if (viewMode == 3) {
+        NSDictionary *it = [self _selectedColumnEntry];
+        NSString *fp = it ? [it objectForKey: @"fullPath"] : nil;
+        BOOL isDir = it ? [[it objectForKey: @"isDir"] boolValue] : NO;
+        BOOL isApp = it ? [[it objectForKey: @"isApp"] boolValue] : NO;
+        if (!fp) return;
+        if (isApp) {
+            [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp" arguments: [NSArray arrayWithObject: fp]];
+        } else if (isDir && delegate && [delegate respondsToSelector: @selector(navigateToPath:pushHistory:)]) {
+            [delegate navigateToPath: fp pushHistory: YES];
+        } else if (delegate && [delegate respondsToSelector: @selector(openFileByTypeAtPath:)]) {
+            [delegate performSelector: @selector(openFileByTypeAtPath:) withObject: fp];
+        }
+        return;
+    }
     if (selectedIndex >= 0 && delegate) {
         [delegate canvasDidDoubleClickIndex: selectedIndex];
     }
@@ -3823,11 +3905,14 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
 
 - (void) onCanvasCtxShowPackage: (id)sender
 {
-    if (selectedIndex >= 0 && selectedIndex < (NSInteger)[entries count]) {
-        NSString *fp = [[entries objectAtIndex: (NSUInteger)selectedIndex] objectForKey: @"fullPath"];
-        if (fp && delegate && [delegate respondsToSelector: @selector(navigateToPath:pushHistory:)]) {
-            [delegate navigateToPath: fp pushHistory: YES];
-        }
+    NSString *fp = nil;
+    if (viewMode == 3) {
+        fp = [[self _selectedColumnEntry] objectForKey: @"fullPath"];
+    } else if (selectedIndex >= 0 && selectedIndex < (NSInteger)[entries count]) {
+        fp = [[entries objectAtIndex: (NSUInteger)selectedIndex] objectForKey: @"fullPath"];
+    }
+    if (fp && delegate && [delegate respondsToSelector: @selector(navigateToPath:pushHistory:)]) {
+        [delegate navigateToPath: fp pushHistory: YES];
     }
 }
 
@@ -3913,12 +3998,15 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
 
 - (void) onCanvasCtxRunAsRoot: (id)sender
 {
-    if (selectedIndex >= 0 && selectedIndex < (NSInteger)[entries count]) {
-        NSString *fp = [[entries objectAtIndex: (NSUInteger)selectedIndex] objectForKey: @"fullPath"];
-        if (fp && [fp hasSuffix: @".app"]) {
-            [NSTask launchedTaskWithLaunchPath: @"/usr/local/bin/os7-run-as-root"
-                                     arguments: [NSArray arrayWithObject: fp]];
-        }
+    NSString *fp = nil;
+    if (viewMode == 3) {
+        fp = [[self _selectedColumnEntry] objectForKey: @"fullPath"];
+    } else if (selectedIndex >= 0 && selectedIndex < (NSInteger)[entries count]) {
+        fp = [[entries objectAtIndex: (NSUInteger)selectedIndex] objectForKey: @"fullPath"];
+    }
+    if (fp && [fp hasSuffix: @".app"]) {
+        [NSTask launchedTaskWithLaunchPath: @"/usr/local/bin/os7-run-as-root"
+                                 arguments: [NSArray arrayWithObject: fp]];
     }
 }
 
@@ -4109,6 +4197,8 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
     NSMutableArray   *childControllers;
     OS7DirWatcher    *dirWatcher;
     NSUInteger        dirLoadGen;
+    NSMenu           *viewMenuRef;
+    BOOL              viewMenuIsDesktop;
 }
 @end
 
@@ -4492,6 +4582,20 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     }
 }
 
+- (void) canvasDidChangeColumnPath: (NSString *)path
+{
+    if (!path || [path length] == 0) return;
+    ASSIGN(currentPath, path);
+    if (pathField) [pathField setStringValue: path];
+    if (win) {
+        NSString *leaf = [path isEqualToString: @"/"] ? @"Root Disk" : [path lastPathComponent];
+        [win setTitle: [NSString stringWithFormat: @"%@ — %@", leaf, OS7L(@"Lighthouse", @"Lighthouse")]];
+    }
+    if (sidebar && [sidebar respondsToSelector: @selector(selectPath:)]) {
+        [sidebar selectPath: path];
+    }
+}
+
 - (void) navigateToPath: (NSString *)path pushHistory: (BOOL)push
 {
     if (!path || [path length] == 0) return;
@@ -4740,18 +4844,62 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     }
 }
 
+- (OS7FinderController *) _activeWindowController
+{
+    NSWindow *kw = [NSApp keyWindow];
+    if (kw && kw == desktopWin) return nil;
+    if (kw && [kw isVisible]) {
+        if (kw == win) return self;
+        NSUInteger i;
+        for (i = 0; i < [childControllers count]; i++) {
+            OS7FinderController *c = [childControllers objectAtIndex: i];
+            if (c && c->win == kw) return c;
+        }
+    }
+    NSWindow *mw = [NSApp mainWindow];
+    if (mw && mw != desktopWin && [mw isVisible]) {
+        if (mw == win) return self;
+        NSUInteger i;
+        for (i = 0; i < [childControllers count]; i++) {
+            OS7FinderController *c = [childControllers objectAtIndex: i];
+            if (c && c->win == mw) return c;
+        }
+    }
+    if (!gOS7DesktopFocused) {
+        if (win && [win isVisible]) return self;
+        NSUInteger i;
+        for (i = 0; i < [childControllers count]; i++) {
+            OS7FinderController *c = [childControllers objectAtIndex: i];
+            if (c && c->win && [c->win isVisible]) return c;
+        }
+    }
+    return nil;
+}
+
+- (void) actionGetCurrentFolderInfo: (id)sender
+{
+    if (currentPath) os7ShowGetInfoForPath(currentPath);
+}
+
 - (void) actionGetInfo: (id)sender
 {
-    NSString *targetPath = nil;
-    NSArray *selPaths = tableView ? [tableView selectedPaths] : nil;
-    if (selPaths && [selPaths count] > 0) {
-        targetPath = [selPaths objectAtIndex: 0];
-    } else if (desktopView && [desktopView selectedPath]) {
-        targetPath = [desktopView selectedPath];
-    } else if (currentPath) {
-        targetPath = currentPath;
+    OS7FinderController *ac = [self _activeWindowController];
+    if (ac) {
+        NSArray *selPaths = ac->tableView ? [ac->tableView selectedPaths] : nil;
+        if (selPaths && [selPaths count] > 0) {
+            os7ShowGetInfoForPath([selPaths objectAtIndex: 0]);
+        } else if (ac->currentPath) {
+            os7ShowGetInfoForPath(ac->currentPath);
+        }
+        return;
     }
-    if (targetPath) os7ShowGetInfoForPath(targetPath);
+    if (desktopView && [desktopView selectedPath]) {
+        os7ShowGetInfoForPath([desktopView selectedPath]);
+    } else if (currentPath && win && [win isVisible]) {
+        os7ShowGetInfoForPath(currentPath);
+    } else {
+        os7ShowGetInfoForPath([NSHomeDirectory() stringByAppendingPathComponent: @"Desktop"]);
+    }
 }
 
 - (void) actionPutBack: (id)sender
@@ -4766,31 +4914,70 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     }
 }
 
+- (void) _onConnDlgOK: (id)sender     { [NSApp stopModalWithCode: NSOKButton]; }
+- (void) _onConnDlgCancel: (id)sender { [NSApp stopModalWithCode: NSCancelButton]; }
+
 - (void) actionConnectToServer: (id)sender
 {
-    NSAlert *al = [NSAlert alertWithMessageText: @"Connect to Server"
-                                  defaultButton: @"Connect"
-                                alternateButton: @"Cancel"
-                                    otherButton: nil
-                      informativeTextWithFormat: @"Enter a server address (e.g. smb://server/share or sftp://user@host/path):"];
-    NSTextField *urlField = [[[NSTextField alloc] initWithFrame: NSMakeRect(0, 0, 320, 24)] autorelease];
+    [self performSelector: @selector(_runConnectToServerDialog) withObject: nil afterDelay: 0.02];
+}
+
+- (void) _runConnectToServerDialog
+{
+    [NSApp activateIgnoringOtherApps: YES];
+    NSRect sr = os7LiveScreenFrame();
+    CGFloat w = 440.0, h = 152.0;
+    NSWindow *dlg = [[[NSWindow alloc]
+        initWithContentRect: NSMakeRect(sr.origin.x + floor((sr.size.width - w) * 0.5),
+                                        sr.origin.y + floor((sr.size.height - h) * 0.5), w, h)
+                  styleMask: NSTitledWindowMask | NSClosableWindowMask
+                    backing: NSBackingStoreBuffered
+                      defer: NO] autorelease];
+    [dlg setTitle: OS7L(@"Connect to Server", @"Connect to Server")];
+    NSView *cv = [dlg contentView];
+
+    NSTextField *lbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 98, w - 32, 36)] autorelease];
+    [lbl setStringValue: OS7L(@"ConnectServerPrompt", @"Enter a server address (e.g. smb://server/share or sftp://user@host/path):")];
+    [lbl setFont: [NSFont systemFontOfSize: 12.0]];
+    [lbl setBezeled: NO]; [lbl setDrawsBackground: NO]; [lbl setEditable: NO]; [lbl setSelectable: NO];
+    [cv addSubview: lbl];
+
+    NSTextField *urlField = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 62, w - 32, 24)] autorelease];
     [urlField setStringValue: @"smb://"];
-    [al setAccessoryView: urlField];
-    if ([al runModal] != NSAlertDefaultReturn) return;
+    [cv addSubview: urlField];
 
-    NSString *url = [[urlField stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if ([url length] == 0) return;
+    NSButton *cancelB = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 200, 16, 86, 26)] autorelease];
+    [cancelB setTitle: OS7L(@"Cancel", @"Cancel")];
+    [cancelB setTarget: self]; [cancelB setAction: @selector(_onConnDlgCancel:)];
+    [cv addSubview: cancelB];
 
-    NSString *esc = [url stringByReplacingOccurrencesOfString: @"'" withString: @"'\\''"];
+    NSButton *connB = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 106, 16, 90, 26)] autorelease];
+    [connB setTitle: OS7L(@"Connect", @"Connect")];
+    [connB setKeyEquivalent: @"\r"];
+    [connB setTarget: self]; [connB setAction: @selector(_onConnDlgOK:)];
+    [cv addSubview: connB];
+
+    [dlg makeFirstResponder: urlField];
+    [dlg makeKeyAndOrderFront: nil];
+    NSInteger res = [NSApp runModalForWindow: dlg];
+    NSString *url = (res == NSOKButton)
+        ? [[urlField stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]]
+        : nil;
+    [dlg orderOut: nil];
+    if (!url || [url length] == 0) return;
+
+    NSString *esc = os7ShellQuote(url);
     NSString *netDir = [NSHomeDirectory() stringByAppendingPathComponent: @"Network"];
     [[NSFileManager defaultManager] createDirectoryAtPath: netDir withIntermediateDirectories: YES attributes: nil error: NULL];
+    NSString *logPath = [os7RuntimeDir() stringByAppendingPathComponent: @"mount.log"];
 
     if (system("command -v gio >/dev/null 2>&1") == 0) {
-        NSString *cmd = [NSString stringWithFormat: @"gio mount '%@' >/tmp/os7_mount.log 2>&1", esc];
+        NSString *cmd = [NSString stringWithFormat: @"gio mount %@ >%@ 2>&1", esc, os7ShellQuote(logPath)];
         if (system([cmd UTF8String]) == 0) {
             NSString *gvfsDir = [NSString stringWithFormat: @"/run/user/%d/gvfs", (int)getuid()];
             NSArray *mpts = [[NSFileManager defaultManager] directoryContentsAtPath: gvfsDir];
             if ([mpts count] > 0) {
+                [self ensureFinderWindow];
                 [self navigateToPath: [gvfsDir stringByAppendingPathComponent: [mpts lastObject]] pushHistory: YES];
                 return;
             }
@@ -4802,8 +4989,10 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
         NSString *hostPart = [[rest componentsSeparatedByString: @"/"] objectAtIndex: 0];
         NSString *mp = [netDir stringByAppendingPathComponent: hostPart];
         [[NSFileManager defaultManager] createDirectoryAtPath: mp withIntermediateDirectories: YES attributes: nil error: NULL];
-        NSString *cmd = [NSString stringWithFormat: @"sshfs '%@:' '%@' >/tmp/os7_mount.log 2>&1", hostPart, mp];
+        NSString *cmd = [NSString stringWithFormat: @"sshfs %@ %@ >%@ 2>&1",
+                         os7ShellQuote([hostPart stringByAppendingString: @":"]), os7ShellQuote(mp), os7ShellQuote(logPath)];
         if (system([cmd UTF8String]) == 0) {
+            [self ensureFinderWindow];
             [self navigateToPath: mp pushHistory: YES];
             return;
         }
@@ -4814,15 +5003,16 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
         NSString *mp = [netDir stringByAppendingPathComponent: mpName];
         [[NSFileManager defaultManager] createDirectoryAtPath: mp withIntermediateDirectories: YES attributes: nil error: NULL];
         NSString *cmd = [NSString stringWithFormat:
-            @"SUDO_ASKPASS=/usr/local/bin/os7-askpass sudo -A mount -t cifs '%@' '%@' -o guest >/tmp/os7_mount.log 2>&1",
-            unc, mp];
+            @"SUDO_ASKPASS=/usr/local/bin/os7-askpass sudo -A mount -t cifs %@ %@ -o guest >%@ 2>&1",
+            os7ShellQuote(unc), os7ShellQuote(mp), os7ShellQuote(logPath)];
         if (system([cmd UTF8String]) == 0) {
+            [self ensureFinderWindow];
             [self navigateToPath: mp pushHistory: YES];
             return;
         }
     }
 
-    NSString *errLog = [NSString stringWithContentsOfFile: @"/tmp/os7_mount.log" encoding: NSUTF8StringEncoding error: nil];
+    NSString *errLog = [NSString stringWithContentsOfFile: logPath encoding: NSUTF8StringEncoding error: nil];
     NSRunAlertPanel(OS7L(@"Connect to Server", @"Connect to Server"),
                     OS7L(@"Could not connect to %@.\n%@", @"Could not connect to %@.\n%@"),
                     OS7L(@"OK", @"OK"), nil, nil,
@@ -4836,15 +5026,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 
 - (void) actionEmptyTrashGlobal: (id)sender
 {
-    NSString *tp = trashPath ? trashPath : [NSHomeDirectory() stringByAppendingPathComponent: @".local/share/Trash/files"];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray *list = [fm directoryContentsAtPath: tp];
-    NSMutableArray *items = [NSMutableArray array];
-    NSUInteger i;
-    for (i = 0; i < [list count]; i++) {
-        NSString *fn = [list objectAtIndex: i];
-        if (![fn isEqualToString: @"."] && ![fn isEqualToString: @".."]) [items addObject: fn];
-    }
+    NSArray *items = os7AllTrashItemPaths();
     if ([items count] == 0) {
         NSRunAlertPanel(OS7L(@"Empty Trash", @"Empty Trash"),
                         OS7L(@"The Trash is already empty.", @"The Trash is already empty."),
@@ -4855,12 +5037,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
                         OS7L(@"Are you sure you want to permanently erase the %lu item(s) in the Trash?", @"Are you sure you want to permanently erase the %lu item(s) in the Trash?"),
                         OS7L(@"Empty Trash", @"Empty Trash"),
                         OS7L(@"Cancel", @"Cancel"), nil, (unsigned long)[items count]) == NSAlertDefaultReturn) {
-        NSString *infoDir = [NSHomeDirectory() stringByAppendingPathComponent: @".local/share/Trash/info"];
-        for (i = 0; i < [items count]; i++) {
-            NSString *fn = [items objectAtIndex: i];
-            [fm removeFileAtPath: [tp stringByAppendingPathComponent: fn] handler: nil];
-            [fm removeFileAtPath: [infoDir stringByAppendingPathComponent: [fn stringByAppendingString: @".trashinfo"]] handler: nil];
-        }
+        os7EmptyAllTrashes();
         [[NSDistributedNotificationCenter defaultCenter] postNotificationName: @"OS7TrashChanged" object: nil];
         if (desktopView) [desktopView reloadDesktopItems];
         [self reloadCurrentDirectory];
@@ -5004,10 +5181,26 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     if (anyOk) [self refreshAfterCopy: nil];
 }
 
-- (void) actionViewIcons: (id)sender    { savedViewMode = 0; [[NSUserDefaults standardUserDefaults] setInteger: 0 forKey: @"OS7FinderViewMode"]; [[NSUserDefaults standardUserDefaults] synchronize]; [tableView setViewMode: 0]; [viewDropBtn setKind: 5]; }
-- (void) actionViewList: (id)sender     { savedViewMode = 1; [[NSUserDefaults standardUserDefaults] setInteger: 1 forKey: @"OS7FinderViewMode"]; [[NSUserDefaults standardUserDefaults] synchronize]; [tableView setViewMode: 1]; [viewDropBtn setKind: 6]; }
-- (void) actionViewDetailed: (id)sender { savedViewMode = 2; [[NSUserDefaults standardUserDefaults] setInteger: 2 forKey: @"OS7FinderViewMode"]; [[NSUserDefaults standardUserDefaults] synchronize]; [tableView setViewMode: 2]; [viewDropBtn setKind: 7]; }
-- (void) actionViewColumns: (id)sender  { savedViewMode = 3; [[NSUserDefaults standardUserDefaults] setInteger: 3 forKey: @"OS7FinderViewMode"]; [[NSUserDefaults standardUserDefaults] synchronize]; [tableView setRootPath: currentPath]; [tableView setViewMode: 3]; [viewDropBtn setKind: 10]; }
+- (void) _applyViewMode: (NSInteger)mode
+{
+    OS7FinderController *ac = [self _activeWindowController];
+    if (!ac) ac = self;
+    ac->savedViewMode = mode;
+    [[NSUserDefaults standardUserDefaults] setInteger: mode forKey: @"OS7FinderViewMode"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    if (mode == 3 && ac->tableView && ac->currentPath) {
+        [ac->tableView setRootPath: ac->currentPath];
+    }
+    if (ac->tableView) [ac->tableView setViewMode: mode];
+    if (ac->viewDropBtn) {
+        int kind = (mode == 0) ? 5 : (mode == 1) ? 6 : (mode == 2) ? 7 : 10;
+        [ac->viewDropBtn setKind: kind];
+    }
+}
+- (void) actionViewIcons: (id)sender    { [self _applyViewMode: 0]; }
+- (void) actionViewList: (id)sender     { [self _applyViewMode: 1]; }
+- (void) actionViewDetailed: (id)sender { [self _applyViewMode: 2]; }
+- (void) actionViewColumns: (id)sender  { [self _applyViewMode: 3]; }
 - (void) actionToggleHiddenFiles: (id)sender
 {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
@@ -5162,9 +5355,9 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
         [ext isEqualToString: @"jpeg"] || [ext isEqualToString: @"gif"] ||
         [ext isEqualToString: @"tiff"] || [ext isEqualToString: @"tif"] ||
         [ext isEqualToString: @"bmp"] || [ext isEqualToString: @"webp"]) {
-        NSString *prevApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"OS7Preview"];
-        if (!prevApp && [[NSFileManager defaultManager] fileExistsAtPath: @"/Applications/OS7Preview.app"]) {
-            prevApp = @"/Applications/OS7Preview.app";
+        NSString *prevApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"Preview"];
+        if (!prevApp && [[NSFileManager defaultManager] fileExistsAtPath: @"/Applications/Preview.app"]) {
+            prevApp = @"/Applications/Preview.app";
         }
         if (prevApp) {
             [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
@@ -5173,9 +5366,9 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
         }
     } else if ([ext isEqualToString: @"html"] || [ext isEqualToString: @"htm"]) {
         NSString *urlStr = [NSString stringWithFormat: @"file://%@", full];
-        NSString *webApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"OS7Web"];
-        if (!webApp && [[NSFileManager defaultManager] fileExistsAtPath: @"/Applications/OS7Web.app"]) {
-            webApp = @"/Applications/OS7Web.app";
+        NSString *webApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"Web"];
+        if (!webApp && [[NSFileManager defaultManager] fileExistsAtPath: @"/Applications/Web.app"]) {
+            webApp = @"/Applications/Web.app";
         }
         if (webApp) {
             [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
@@ -5186,9 +5379,9 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
                [ext isEqualToString: @"tgz"] || [ext isEqualToString: @"bz2"] ||
                [ext isEqualToString: @"xz"] || [ext isEqualToString: @"tar"] ||
                [ext isEqualToString: @"rar"] || [ext isEqualToString: @"7z"]) {
-        NSString *archApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"OS7Archive"];
-        if (!archApp && [[NSFileManager defaultManager] fileExistsAtPath: @"/Applications/OS7Archive.app"]) {
-            archApp = @"/Applications/OS7Archive.app";
+        NSString *archApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"Archive"];
+        if (!archApp && [[NSFileManager defaultManager] fileExistsAtPath: @"/Applications/Archive.app"]) {
+            archApp = @"/Applications/Archive.app";
         }
         if (archApp) {
             [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
@@ -5202,9 +5395,9 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
                [ext isEqualToString: @"log"] || [ext isEqualToString: @"json"] ||
                [ext isEqualToString: @"py"] || [ext isEqualToString: @"xml"] ||
                [ext isEqualToString: @"css"] || [ext isEqualToString: @"js"]) {
-        NSString *notesApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"OS7Notes"];
-        if (!notesApp && [[NSFileManager defaultManager] fileExistsAtPath: @"/Applications/OS7Notes.app"]) {
-            notesApp = @"/Applications/OS7Notes.app";
+        NSString *notesApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"Notes"];
+        if (!notesApp && [[NSFileManager defaultManager] fileExistsAtPath: @"/Applications/Notes.app"]) {
+            notesApp = @"/Applications/Notes.app";
         }
         if (notesApp) {
             [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
@@ -5233,9 +5426,9 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
                [ext isEqualToString: @"mp4"] || [ext isEqualToString: @"mkv"] ||
                [ext isEqualToString: @"webm"] || [ext isEqualToString: @"avi"] ||
                [ext isEqualToString: @"mov"]) {
-        NSString *playApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"OS7Player"];
-        if (!playApp && [[NSFileManager defaultManager] fileExistsAtPath: @"/Applications/OS7Player.app"]) {
-            playApp = @"/Applications/OS7Player.app";
+        NSString *playApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"Player"];
+        if (!playApp && [[NSFileManager defaultManager] fileExistsAtPath: @"/Applications/Player.app"]) {
+            playApp = @"/Applications/Player.app";
         }
         if (playApp) {
             [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
@@ -5243,9 +5436,9 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
             return;
         }
     } else if ([ext isEqualToString: @"deb"]) {
-        NSString *swApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"OS7Software"];
-        if (!swApp && [[NSFileManager defaultManager] fileExistsAtPath: @"/Applications/OS7Software.app"]) {
-            swApp = @"/Applications/OS7Software.app";
+        NSString *swApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"Software"];
+        if (!swApp && [[NSFileManager defaultManager] fileExistsAtPath: @"/Applications/Software.app"]) {
+            swApp = @"/Applications/Software.app";
         }
         if (swApp) {
             [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
@@ -5379,16 +5572,16 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 
 - (void) desktopChangeBackground
 {
-    if (system("pgrep -x OS7Settings >/dev/null 2>&1") == 0) {
+    if (system("pgrep -x Settings >/dev/null 2>&1") == 0) {
         [[NSDistributedNotificationCenter defaultCenter]
             postNotificationName: @"OS7ActivateApp"
-                          object: @"OS7Settings"];
+                          object: @"Settings"];
         [[NSDistributedNotificationCenter defaultCenter]
             postNotificationName: @"OS7OpenSettingsPane"
                           object: @"Wallpaper"];
     } else {
         [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
-                                 arguments: [NSArray arrayWithObjects: @"OS7Settings", @"Wallpaper", nil]];
+                                 arguments: [NSArray arrayWithObjects: @"Settings", @"Wallpaper", nil]];
     }
 }
 
@@ -5479,6 +5672,84 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     return NO;
 }
 
+- (BOOL) _isFinderWindowFocused
+{
+    NSWindow *kw = [NSApp keyWindow];
+    if (kw && kw != desktopWin && [kw isVisible]) {
+        if (kw == win) return YES;
+        NSUInteger i;
+        for (i = 0; i < [childControllers count]; i++) {
+            OS7FinderController *c = [childControllers objectAtIndex: i];
+            if (c && c->win == kw) return YES;
+        }
+    }
+    return NO;
+}
+
+- (void) actionDesktopCleanUp: (id)sender    { if (desktopView) [desktopView onCtxCleanUp: sender]; }
+- (void) actionDesktopSnapToGrid: (id)sender { if (desktopView) [desktopView onCtxSnapToGrid: sender]; }
+- (void) actionDesktopChangeBg: (id)sender   { if (desktopView) [desktopView onCtxBg: sender]; }
+
+- (void) _rebuildViewMenuForDesktop: (BOOL)forDesktop
+{
+    if (!viewMenuRef) return;
+    while ([viewMenuRef numberOfItems] > 0) {
+        [viewMenuRef removeItemAtIndex: 0];
+    }
+    if (forDesktop) {
+        [[viewMenuRef addItemWithTitle: OS7L(@"Clean Up Desktop", @"Clean Up Desktop")
+                                action: @selector(actionDesktopCleanUp:)
+                         keyEquivalent: @""] setTarget: self];
+        [[viewMenuRef addItemWithTitle: OS7L(@"Snap to Grid", @"Snap to Grid")
+                                action: @selector(actionDesktopSnapToGrid:)
+                         keyEquivalent: @""] setTarget: self];
+        [viewMenuRef addItem: [NSMenuItem separatorItem]];
+        [[viewMenuRef addItemWithTitle: OS7L(@"Change Desktop Background...", @"Change Desktop Background...")
+                                action: @selector(actionDesktopChangeBg:)
+                         keyEquivalent: @""] setTarget: self];
+    } else {
+        [[viewMenuRef addItemWithTitle: @"as Icons"         action: @selector(actionViewIcons:)    keyEquivalent: @"1"] setTarget: self];
+        [[viewMenuRef addItemWithTitle: @"as List"          action: @selector(actionViewList:)     keyEquivalent: @"2"] setTarget: self];
+        [[viewMenuRef addItemWithTitle: @"as Detailed List" action: @selector(actionViewDetailed:) keyEquivalent: @"3"] setTarget: self];
+        [[viewMenuRef addItemWithTitle: OS7L(@"as Columns", @"as Columns") action: @selector(actionViewColumns:) keyEquivalent: @"4"] setTarget: self];
+    }
+    [viewMenuRef addItem: [NSMenuItem separatorItem]];
+    NSMenuItem *hidMi = [viewMenuRef addItemWithTitle: OS7L(@"Show Hidden Files", @"Show Hidden Files")
+                                               action: @selector(actionToggleHiddenFiles:)
+                                        keyEquivalent: @"."];
+    [hidMi setTarget: self];
+    [hidMi setState: [[NSUserDefaults standardUserDefaults] boolForKey: @"OS7FinderShowHidden"] ? NSOnState : NSOffState];
+    [[viewMenuRef addItemWithTitle: @"Refresh" action: @selector(actionRefresh:) keyEquivalent: @"r"] setTarget: self];
+    viewMenuIsDesktop = forDesktop;
+}
+
+- (void) _syncViewMenuForFocus: (NSNotification *)notif
+{
+    if (!viewMenuRef) return;
+    NSString *nName = notif ? [notif name] : nil;
+    NSWindow *nWin = notif ? [notif object] : nil;
+    BOOL wantDesktop = viewMenuIsDesktop;
+    if ([nName isEqualToString: NSWindowDidBecomeKeyNotification]) {
+        wantDesktop = (nWin == desktopWin);
+    } else if ([nName isEqualToString: NSWindowWillCloseNotification] ||
+               [nName isEqualToString: NSWindowDidMiniaturizeNotification]) {
+        BOOL anyVisible = NO;
+        if (win && win != nWin && [win isVisible]) anyVisible = YES;
+        NSUInteger i;
+        for (i = 0; !anyVisible && i < [childControllers count]; i++) {
+            OS7FinderController *c = [childControllers objectAtIndex: i];
+            if (c && c->win && c->win != nWin && [c->win isVisible]) anyVisible = YES;
+        }
+        wantDesktop = !anyVisible;
+    } else {
+        wantDesktop = ([self _activeWindowController] == nil);
+    }
+    if (wantDesktop != viewMenuIsDesktop) {
+        [self _rebuildViewMenuForDesktop: wantDesktop];
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSTextViewDidChangeSelectionNotification object: nil];
+    }
+}
+
 - (void) setupMenu
 {
     NSString *lhName = OS7L(@"Lighthouse", @"Lighthouse");
@@ -5526,18 +5797,14 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 
     NSMenuItem *viewItem = [mainMenu addItemWithTitle: @"View" action: NULL keyEquivalent: @""];
     NSMenu *viewMenu = [[[NSMenu alloc] initWithTitle: @"View"] autorelease];
-    [[viewMenu addItemWithTitle: @"as Icons"         action: @selector(actionViewIcons:)    keyEquivalent: @"1"] setTarget: self];
-    [[viewMenu addItemWithTitle: @"as List"          action: @selector(actionViewList:)     keyEquivalent: @"2"] setTarget: self];
-    [[viewMenu addItemWithTitle: @"as Detailed List" action: @selector(actionViewDetailed:) keyEquivalent: @"3"] setTarget: self];
-    [[viewMenu addItemWithTitle: OS7L(@"as Columns", @"as Columns") action: @selector(actionViewColumns:) keyEquivalent: @"4"] setTarget: self];
-    [viewMenu addItem: [NSMenuItem separatorItem]];
-    NSMenuItem *hidMi = [viewMenu addItemWithTitle: OS7L(@"Show Hidden Files", @"Show Hidden Files")
-                                            action: @selector(actionToggleHiddenFiles:)
-                                     keyEquivalent: @"."];
-    [hidMi setTarget: self];
-    [hidMi setState: [[NSUserDefaults standardUserDefaults] boolForKey: @"OS7FinderShowHidden"] ? NSOnState : NSOffState];
-    [[viewMenu addItemWithTitle: @"Refresh"          action: @selector(actionRefresh:)      keyEquivalent: @"r"] setTarget: self];
+    viewMenuRef = viewMenu;
+    [self _rebuildViewMenuForDesktop: ![self _isFinderWindowFocused]];
     [mainMenu setSubmenu: viewMenu forItem: viewItem];
+
+    NSNotificationCenter *vnc = [NSNotificationCenter defaultCenter];
+    [vnc addObserver: self selector: @selector(_syncViewMenuForFocus:) name: NSWindowDidBecomeKeyNotification object: nil];
+    [vnc addObserver: self selector: @selector(_syncViewMenuForFocus:) name: NSWindowWillCloseNotification object: nil];
+    [vnc addObserver: self selector: @selector(_syncViewMenuForFocus:) name: NSWindowDidMiniaturizeNotification object: nil];
 
     NSMenuItem *goItem = [mainMenu addItemWithTitle: @"Go" action: NULL keyEquivalent: @""];
     NSMenu *goMenu = [[[NSMenu alloc] initWithTitle: @"Go"] autorelease];
@@ -5550,7 +5817,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     [[goMenu addItemWithTitle: @"Root Disk" action: @selector(actionGoRoot:)      keyEquivalent: @""] setTarget: self];
     [[goMenu addItemWithTitle: @"Trash"     action: @selector(actionOpenTrash:)   keyEquivalent: @""] setTarget: self];
     [goMenu addItem: [NSMenuItem separatorItem]];
-    [[goMenu addItemWithTitle: @"Connect to Server..." action: @selector(actionConnectToServer:) keyEquivalent: @"k"] setTarget: self];
+    [[goMenu addItemWithTitle: OS7L(@"Connect to Server...", @"Connect to Server...") action: @selector(actionConnectToServer:) keyEquivalent: @"k"] setTarget: self];
     [mainMenu setSubmenu: goMenu forItem: goItem];
 
     [NSApp setMainMenu: mainMenu];
@@ -5559,9 +5826,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 - (BOOL) validateMenuItem: (NSMenuItem *)mi
 {
     if ([mi action] == @selector(actionEmptyTrashGlobal:)) {
-        NSString *tp = trashPath ? trashPath : [NSHomeDirectory() stringByAppendingPathComponent: @".local/share/Trash/files"];
-        NSArray *tc = [[NSFileManager defaultManager] directoryContentsAtPath: tp];
-        return (tc && [tc count] > 0);
+        return ([os7AllTrashItemPaths() count] > 0);
     }
     return YES;
 }

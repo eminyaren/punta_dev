@@ -1,5 +1,5 @@
 {
-    ApplicationName = "OS7Notes";
+    ApplicationName = "Notes";
     ApplicationDescription = "OS7 Gemini Simple Text Editor";
     NSExecutable = "OS7Notes";
     NSIcon = "OS7Notes.tiff";
