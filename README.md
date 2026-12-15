@@ -22,8 +22,8 @@
 ## Temel Bileşenler & Proje Yapısı
 
 ### Çekirdek Masaüstü & Ortak API
-- **`os7wm/`**: C + Cairo tabanlı X11 pencere yöneticisi (reparenting, WindowShade, çoklu monitörde monitör başına ekranı kaplama / tam ekran, 4 sanal masaüstü, çift yönlü odak ve çökme kurtarma, EWMH desteği).
-- **`OS7Kit/`**: Tüm uygulamaların kullandığı ortak sistem API'si (`OS7FileOps.h` atomik dosya motoru + `FICLONE` + `copy_file_range` + `xattr`, `OS7Security.h` kabuk/arşiv güvenliği + `os7RuntimeDir()`, `OS7Localize.h` yerelleştirme + Punta uygulama adlandırma, `OS7Sound.h` uyarı sesi sentezleyici, `OS7Screen.h`, `OS7Thumbnails.h`, `OS7DirWatcher.h`).
+- **`os7wm/`**: C + Cairo tabanlı X11 pencere yöneticisi (reparenting, WindowShade, çoklu monitörde monitör başına ekranı kaplama / gerçek çerçevesiz tam ekran [üst bar + Dock gizleme], `WM_TRANSIENT_FOR` modal pencere hizalama, 4 sanal masaüstü, çift yönlü odak ve çökme kurtarma, EWMH desteği).
+- **`OS7Kit/`**: Tüm uygulamaların kullandığı ortak sistem API'si (`OS7FileOps.h` atomik dosya motoru + `FICLONE` + `copy_file_range` + `xattr`, harici disk `.Trash-<UID>` çöp izolasyonu ve çoklu disk Çöp Boşaltma/Geri Koyma, `os7TruncateMiddle()` uzun dosya adı kısaltma, `OS7Security.h` kabuk/arşiv güvenliği + `os7RuntimeDir()`, `OS7Localize.h` yerelleştirme + çoklu dil Punta uygulama adı maskeleme, `OS7Sound.h` uyarı sesi sentezleyici, `OS7Screen.h`, `OS7Thumbnails.h`, `OS7DirWatcher.h`).
 - **`OS7Theme/`**: Merkezi tema motoru, global sağ tık/açılır menü penceresi, standartlaştırılmış Uygulama Menüsü, birleşik kaydırıcılar (`NSSliderCell`), standart **Punta Info Paneli** ve yerel Aç/Kaydet iletişim kutusu (`OS7FileDialog.m`).
 - **`OS7Auth/`**: Yerel grafik parola istemi (`os7-askpass`) ve `libpolkit-agent-1` tabanlı yerli Polkit kimlik doğrulama ajanı (`punta-polkit-agent`).
 - **`OS7Icons/` & `Punta Icons/`**: Çoklu boyutlu Punta simge seti, sembolik bağlantı rozeti, dinamik medya/disk türü algılama (`cd_rom`, `usb_hdd`, `hdd`, Live CD/USB tespiti) ve dosya türü/özel klasör eşleme yükleyicisi.
@@ -32,17 +32,17 @@
 
 ### Masaüstü Kabuğu & Yerel Uygulamalar
 - **`OS7Greeter/`** (`/Library/CoreServices`): Grafik giriş ekranı (dil seçimi, oturum açma ve deneme kilidi).
-- **`OS7MenuServer/`** (`/Library/CoreServices`): Tek merkezli üst menü çubuğu, klavye navigasyonu, Spotlight hızlı arama (`Ctrl+Space`), sistem tepsisi (ses, ağ, klavye, pil/parlaklık, saat), ekran kilidi ve güvenli kapatma/zorla kapatma.
-- **`OS7Dock/`** (`/Library/CoreServices`): Uygulama çubuğu (sürükle-bırak ile dosya açma ve çöpe atma, otomatik gizlenme, dinamik boyut, birincil monitör hizalama, canlı pencere önizleme).
-- **`OS7Finder/` (Fener / Lighthouse)** (`/Library/CoreServices`): Masaüstü ve dosya yöneticisi (Simge, Liste, Ayrıntılı Liste ve Miller Sütun görünümleri, canlı önizleme, gizli dosya aç/kapa, sembolik bağlantı rozeti, kalıcı silme, ağ paylaşımı).
-- **`OS7Settings/` & `OS7PrefPanes/`**: Tek merkezli Sistem Ayarları (**14 `.prefPane` modülü**: Ekran, Ses, Ağ + Bluetooth, Klavye/Dil, Tarih & Saat, Kullanıcılar, Güç, Sistem/Disk, **Başlangıç Diski (`OS7StartupDisk`)**, Yazı Tipleri, Duvar Kağıdı, Masaüstü & Bar, Fare, İnternet).
-- **`OS7Installer/`**: Grafik **Punta Kurulum Sihirbazı** (Diski Sil, Yanına Kur / Dual-Boot, Doğrudan Bölüm Seçerek Kur, isteğe bağlı ~2 GB **Punta Recovery** bölümü, UEFI + BIOS desteği ve varsayılan gizli / `Esc`-`Shift` ile açılan grafik GRUB2 önyükleyici).
-- **`OS7DiskUtility/`**: Görsel **Disk İzlencesi** (orantılı disk çubuğu, Büyüt/Küçült `ext4`/`NTFS`, çoklu dosya sistemi `ext4`/`FAT32`/`exFAT`/`NTFS`/`Linux Swap`, Bağla/Ayır, `.img.gz` bölüm yedeği alma/geri yükleme, **bekleyen işlemler kuyruğu** ve yeni bölüm tablosu önizlemeli güvenli onay penceresi).
-- **`OS7Web/`**: WPE WebKit + GStreamer + PipeWire tabanlı yerel web tarayıcısı.
-- **`OS7Terminal/`**: Yerel terminal uygulaması.
-- **`OS7Notes/`**: Sekmeli, sözdizimi renklendirmeli metin ve kod düzenleyici.
-- **`OS7Preview/`**: Görsel ve belge görüntüleyici.
-- **`OS7Player/`**: Medya oynatıcı.
+- **`OS7MenuServer/` (`MenuServer.app`)** (`/Library/CoreServices`): Tek merkezli üst menü çubuğu, klavye navigasyonu, Spotlight hızlı arama (`Ctrl+Space`), sistem tepsisi (ses, ağ, klavye, pil/parlaklık, saat), bildirim geçmişi + tam ekranda otomatik Rahatsız Etme (Auto-DND), ekran kilidi ve güvenli kapatma/zorla kapatma.
+- **`OS7Dock/` (`Dock.app`)** (`/Library/CoreServices`): Uygulama çubuğu (sürükle-bırak ile dosya açma ve çöpe atma, otomatik gizlenme, dinamik boyut, birincil monitör hizalama, canlı pencere önizleme).
+- **`OS7Finder/` (`Lighthouse.app` — Fener)** (`/Library/CoreServices`): Masaüstü ve dosya yöneticisi (Simge, Liste, Ayrıntılı Liste ve Miller Sütun görünümleri, büyük dizinler için `O(görünür)` sanal çizim, bağlam duyarlı üst `Görünüm` menüsü, kenar çubuğu sağ tık + disk çıkarma `Eject`, `Sunucuya Bağlan...`, canlı önizleme, gizli dosya aç/kapa, sembolik bağlantı rozeti, kalıcı silme).
+- **`OS7Settings/` (`Settings.app`) & `OS7PrefPanes/`**: Tek merkezli Sistem Ayarları (**14 `.prefPane` modülü**: Ekran, Ses, Ağ + Bluetooth, Klavye/Dil, Tarih & Saat + Saat Dilimi, Kullanıcılar, Güç, Sistem/Disk, **Başlangıç Diski (`OS7StartupDisk`)**, Yazı Tipleri, Duvar Kağıdı, Masaüstü & Bar, Fare, İnternet).
+- **`OS7Installer/` (`Installer.app`)**: Grafik **Punta Kurulum Sihirbazı** (Dil/Klavye/Saat Dilimi seçimi, Diski Sil, Yanına Kur / Dual-Boot, Doğrudan Bölüm Seçerek Kur, isteğe bağlı ~2 GB **Punta Recovery** bölümü, UEFI + BIOS desteği ve varsayılan gizli / `Esc`-`Shift` ile açılan grafik GRUB2 önyükleyici).
+- **`OS7DiskUtility/` (`DiskUtility.app`)**: Görsel **Disk İzlencesi** (orantılı disk çubuğu, Büyüt/Küçült `ext4`/`NTFS`, çoklu dosya sistemi `ext4`/`FAT32`/`exFAT`/`NTFS`/`Linux Swap`, Bağla/Ayır, `.img.gz` bölüm yedeği alma/geri yükleme, **bekleyen işlemler kuyruğu** ve yeni bölüm tablosu önizlemeli güvenli onay penceresi).
+- **`OS7Web/` (`Web.app`)**: WPE WebKit + GStreamer + PipeWire tabanlı yerel web tarayıcısı.
+- **`OS7Terminal/` (`Terminal.app`)**: Yerel terminal uygulaması.
+- **`OS7Notes/` (`Notes.app`)**: Sekmeli, sözdizimi renklendirmeli metin ve kod düzenleyici.
+- **`OS7Preview/` (`Preview.app`)**: Görsel ve belge görüntüleyici.
+- **`OS7Player/` (`Player.app`)**: `mpv` X11 alt pencere tabanlı medya oynatıcı (gerçek tam ekran + otomatik gizlenen alt kontrol çubuğu, video üstü tek tık Oynat/Duraklat & çift tık Tam Ekran, `Space`/`Esc`/`←`/`→` kısayolları, açılır Oynatma Listesi + otomatik sıradaki parça, Medya Bilgisi penceresi, müzik modunda gömülü/klasör Albüm Kapağı ve 24 çubuklu canlı Spektrum/VU-Metre).
 - **`OS7Archive/`**: Zip-slip korumalı arşiv yöneticisi.
 - **`OS7Screenshot/`**: Ekran görüntüsü ve işaretleme aracı.
 - **`OS7Activity/`**: Sistem ve süreç izleyici.

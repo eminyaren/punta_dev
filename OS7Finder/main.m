@@ -1213,6 +1213,21 @@ static NSInteger sortDesktopByTitle(id a, id b, void *ctx)
     return [[a objectForKey: @"title"] caseInsensitiveCompare: [b objectForKey: @"title"]];
 }
 
+static BOOL os7IsVisibleUserMount(NSString *mp, NSString *fs)
+{
+    if (!mp || [mp length] == 0) return NO;
+    if (!([mp hasPrefix: @"/Volumes/"] || [mp hasPrefix: @"/media/"] ||
+          [mp hasPrefix: @"/run/media/"] || [mp hasPrefix: @"/mnt/"])) return NO;
+    if ([mp isEqualToString: @"/mnt/os7share"] || [mp hasPrefix: @"/mnt/punta-"]) return NO;
+    NSString *fl = fs ? [fs lowercaseString] : @"";
+    if ([fl isEqualToString: @"proc"] || [fl isEqualToString: @"sysfs"] ||
+        [fl isEqualToString: @"devtmpfs"] || [fl isEqualToString: @"devpts"] ||
+        [fl isEqualToString: @"tmpfs"] || [fl isEqualToString: @"efivarfs"] ||
+        [fl isEqualToString: @"squashfs"] || [fl isEqualToString: @"overlay"] ||
+        [fl isEqualToString: @"autofs"] || [fl hasPrefix: @"cgroup"]) return NO;
+    return YES;
+}
+
 static NSString *computeMountsSignature(void)
 {
     NSString *m = [NSString stringWithContentsOfFile: @"/proc/mounts" encoding: NSUTF8StringEncoding error: nil];
@@ -1265,8 +1280,7 @@ static NSString *computeMountsSignature(void)
         NSString *dev = [cols objectAtIndex: 0];
         NSString *mp  = [cols objectAtIndex: 1];
         NSString *fs  = [[cols objectAtIndex: 2] lowercaseString];
-        if (([mp hasPrefix: @"/Volumes/"] || [mp hasPrefix: @"/media/"] || [mp hasPrefix: @"/run/media/"] || [mp hasPrefix: @"/mnt/"]) &&
-            ![mp isEqualToString: @"/mnt/os7share"]) {
+        if (os7IsVisibleUserMount(mp, fs)) {
             NSString *lbl = [mp lastPathComponent];
             if ([lbl length] == 0) lbl = @"Volume";
             BOOL isOptical = ([dev hasPrefix: @"/dev/sr"] || [dev hasPrefix: @"/dev/cdrom"] ||
@@ -4271,10 +4285,10 @@ static NSArray *os7LoadColumnEntries(NSString *dirPath)
     NSUInteger i;
     for (i = 0; i < [mLines count]; i++) {
         NSArray *cols = [[mLines objectAtIndex: i] componentsSeparatedByString: @" "];
-        if ([cols count] < 2) continue;
+        if ([cols count] < 3) continue;
         NSString *mp = [cols objectAtIndex: 1];
-        if (([mp hasPrefix: @"/Volumes/"] || [mp hasPrefix: @"/media/"] || [mp hasPrefix: @"/run/media/"] || [mp hasPrefix: @"/mnt/"]) &&
-            ![mp isEqualToString: @"/mnt/os7share"]) {
+        NSString *fs = [cols objectAtIndex: 2];
+        if (os7IsVisibleUserMount(mp, fs)) {
             NSString *lbl = [mp lastPathComponent];
             if ([lbl length] == 0) lbl = @"Volume";
             [list addObject: [NSArray arrayWithObjects: lbl, mp, @"disk", nil]];

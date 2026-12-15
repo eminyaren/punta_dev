@@ -39,8 +39,10 @@ static NSString *instRunCap(NSString *cmd)
     NSPopUpButton       *diskPopup;
     NSMutableArray      *disks; /* @[ @{dev, desc} ] */
     NSPopUpButton       *modePopup;
+    NSMutableArray      *modeKeys;       /* @"upgrade", @"alongside", @"erase" */
     NSPopUpButton       *spacePopup;
-    NSMutableArray      *spaceOptions; /* @[ @{id, mode, desc, maxGB, isFree} ] */
+    NSMutableArray      *spaceOptions;   /* @[ @{id, mode, desc, maxGB, isFree} ] */
+    NSMutableArray      *upgradeOptions; /* @[ @{id, mode, desc, maxGB, isFree} ] */
     NSButton            *diskUtilBtn;
     NSTextField         *sizeLbl;
     NSSlider            *sizeSlider;
@@ -99,7 +101,9 @@ static NSString *instRunCap(NSString *cmd)
     self = [super init];
     if (self) {
         disks = [[NSMutableArray alloc] init];
+        modeKeys = [[NSMutableArray alloc] init];
         spaceOptions = [[NSMutableArray alloc] init];
+        upgradeOptions = [[NSMutableArray alloc] init];
         curStep = 0;
         chosenLang = [@"tr" retain];
         chosenKb = [@"tr" retain];
@@ -194,12 +198,41 @@ static NSString *instRunCap(NSString *cmd)
     [self _scanSpacesForSelectedDisk];
 }
 
+- (NSString *) _currentModeKey
+{
+    NSInteger mi = [modePopup indexOfSelectedItem];
+    if (mi >= 0 && mi < (NSInteger)[modeKeys count]) {
+        return [modeKeys objectAtIndex: (NSUInteger)mi];
+    }
+    return @"erase";
+}
+
+- (void) _populateSpacePopupForCurrentMode
+{
+    NSString *mk = [self _currentModeKey];
+    [spacePopup removeAllItems];
+    NSArray *src = [mk isEqualToString: @"upgrade"] ? upgradeOptions : spaceOptions;
+    NSUInteger i;
+    for (i = 0; i < [src count]; i++) {
+        [spacePopup addItemWithTitle: [[src objectAtIndex: i] objectForKey: @"desc"] ?: @"—"];
+    }
+    if ([src count] == 0) {
+        [spacePopup addItemWithTitle: OS7L(@"NoAlongsideOption", @"None available (open Disk Utility or use Erase Disk)")];
+    }
+}
+
 - (void) _syncAlongsideControls
 {
-    BOOL alongside = ([modePopup indexOfSelectedItem] == 0);
-    [spacePopup setEnabled: (alongside && [spaceOptions count] > 0)];
+    NSString *mk = [self _currentModeKey];
+    BOOL isUpgrade = [mk isEqualToString: @"upgrade"];
+    BOOL alongside = [mk isEqualToString: @"alongside"];
+    NSArray *activeOpts = isUpgrade ? upgradeOptions : spaceOptions;
+    [spacePopup setEnabled: ((isUpgrade || alongside) && [activeOpts count] > 0)];
+    [recoveryChk setEnabled: !isUpgrade];
     BOOL canResize = NO;
-    if (alongside && [spaceOptions count] > 0) {
+    if (isUpgrade) {
+        [sizeLbl setStringValue: OS7L(@"UpgradeSafeNote", @"All existing user accounts, /Users files, preferences, and /etc/fstab will be preserved. Only Punta OS system files and bootloader will be upgraded or repaired.")];
+    } else if (alongside && [spaceOptions count] > 0) {
         NSInteger si = [spacePopup indexOfSelectedItem];
         if (si >= 0 && si < (NSInteger)[spaceOptions count]) {
             NSDictionary *opt = [spaceOptions objectAtIndex: (NSUInteger)si];
@@ -230,9 +263,14 @@ static NSString *instRunCap(NSString *cmd)
 - (void) _scanSpacesForSelectedDisk
 {
     [spaceOptions removeAllObjects];
+    [upgradeOptions removeAllObjects];
+    [modeKeys removeAllObjects];
+    [modePopup removeAllItems];
     [spacePopup removeAllItems];
     NSInteger di = [diskPopup indexOfSelectedItem];
     if (di < 0 || di >= (NSInteger)[disks count]) {
+        [modePopup addItemWithTitle: OS7L(@"EraseEntireDiskMode", @"Erase entire disk and install Punta OS")];
+        [modeKeys addObject: @"erase"];
         [spacePopup addItemWithTitle: @"—"];
         [self _syncAlongsideControls];
         return;
@@ -240,7 +278,7 @@ static NSString *instRunCap(NSString *cmd)
     NSString *dev = [[disks objectAtIndex: (NSUInteger)di] objectForKey: @"dev"];
     NSString *qDev = os7ShellQuote(dev);
 
-    /* 1. Check largest unallocated free space >= 8 GB via parted (use sudo -n in Live session) */
+    /* 1. Check largest unallocated free space >= 8 GB via parted */
     NSString *freeMBStr = [instRunCap([NSString stringWithFormat:
         @"(sudo -n parted -sm %@ unit MiB print free 2>/dev/null || parted -sm %@ unit MiB print free 2>/dev/null) | awk -F: '$5~/^free/{gsub(/MiB/,\"\",$4); if($4+0>m)m=$4+0} END{printf \"%%d\", m}'",
         qDev, qDev]) stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -251,37 +289,66 @@ static NSString *instRunCap(NSString *cmd)
             @"FREE", @"id", @"alongside", @"mode", desc, @"desc",
             [NSNumber numberWithInteger: freeGB], @"maxGB",
             [NSNumber numberWithBool: YES], @"isFree", nil]];
-        [spacePopup addItemWithTitle: desc];
     }
 
+    /* 2. Parse partitions with lsblk -bnP (KEY="VAL") — NOTE: never combine -l with -P (mutually exclusive!) */
     NSString *pOut = instRunCap([NSString stringWithFormat:
-        @"lsblk -lbnpo NAME,SIZE,FSTYPE,TYPE %@ 2>/dev/null", qDev]);
+        @"(sudo -n lsblk -bnP -o NAME,SIZE,FSTYPE,TYPE,LABEL %@ 2>/dev/null || lsblk -bnP -o NAME,SIZE,FSTYPE,TYPE,LABEL %@ 2>/dev/null)", qDev, qDev]);
     NSArray *lines = [pOut componentsSeparatedByString: @"\n"];
     NSUInteger i;
     for (i = 0; i < [lines count]; i++) {
         NSString *ln = [[lines objectAtIndex: i] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if ([ln length] == 0) continue;
-        NSArray *parts = [ln componentsSeparatedByCharactersInSet: [NSCharacterSet whitespaceCharacterSet]];
-        NSMutableArray *toks = [NSMutableArray array];
-        NSUInteger j;
-        for (j = 0; j < [parts count]; j++) {
-            NSString *t = [parts objectAtIndex: j];
-            if ([t length] > 0) [toks addObject: t];
+        if ([ln length] < 5) continue;
+        NSMutableDictionary *kv = [NSMutableDictionary dictionary];
+        NSScanner *sc = [NSScanner scannerWithString: ln];
+        while (![sc isAtEnd]) {
+            NSString *k = nil, *v = nil;
+            if ([sc scanUpToString: @"=\"" intoString: &k] && [sc scanString: @"=\"" intoString: NULL]) {
+                if (![sc scanUpToString: @"\"" intoString: &v]) v = @"";
+                [sc scanString: @"\"" intoString: NULL];
+                if (k) [kv setObject: (v ?: @"") forKey: [k stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceCharacterSet]]];
+            } else break;
         }
-        if ([toks count] < 4) continue;
-        NSString *pName = [toks objectAtIndex: 0];
-        long long bytes = [[toks objectAtIndex: 1] longLongValue];
-        NSString *fs    = [[toks objectAtIndex: 2] lowercaseString];
-        NSString *ptype = [toks objectAtIndex: 3];
+        NSString *pName = [kv objectForKey: @"NAME"] ?: @"";
+        if ([pName length] == 0) continue;
+        if (![pName hasPrefix: @"/dev/"]) pName = [@"/dev/" stringByAppendingString: pName];
+        long long bytes = [[kv objectForKey: @"SIZE"] longLongValue];
+        NSString *fs    = [[kv objectForKey: @"FSTYPE"] lowercaseString] ?: @"";
+        NSString *ptype = [kv objectForKey: @"TYPE"] ?: @"";
+        NSString *pLbl  = [kv objectForKey: @"LABEL"] ?: @"";
         if (![ptype isEqualToString: @"part"]) continue;
+        if ([fs length] == 0) {
+            fs = [[instRunCap([NSString stringWithFormat: @"sudo -n blkid -o value -s TYPE %@ 2>/dev/null", os7ShellQuote(pName)])
+                stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString] ?: @"";
+        }
+        if ([pLbl length] == 0) {
+            pLbl = [instRunCap([NSString stringWithFormat: @"sudo -n blkid -o value -s LABEL %@ 2>/dev/null", os7ShellQuote(pName)])
+                stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+        }
         NSInteger totalGB = (NSInteger)(bytes / (1024LL * 1024LL * 1024LL));
+
         if ([fs isEqualToString: @"ext4"] && totalGB >= 6) {
+            BOOL isPunta = [pLbl isEqualToString: @"PUNTA_ROOT"];
+            if (!isPunta) {
+                NSString *probe = instRunCap([NSString stringWithFormat:
+                    @"(sudo -n debugfs -R 'stat /usr/local/bin/os7wm' %@ 2>/dev/null || debugfs -R 'stat /usr/local/bin/os7wm' %@ 2>/dev/null) | grep -q 'Inode:' && echo YES || true",
+                    os7ShellQuote(pName), os7ShellQuote(pName)]);
+                if ([probe rangeOfString: @"YES"].location != NSNotFound) isPunta = YES;
+            }
+            if (isPunta) {
+                NSString *uDesc = [NSString stringWithFormat:
+                    OS7L(@"UpgradePuntaOptFmt", @"Upgrade / Repair Punta OS on %@ (%ld GB) — Keeps user files"),
+                    pName, (long)totalGB];
+                [upgradeOptions addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                    pName, @"id", @"upgrade", @"mode", uDesc, @"desc",
+                    [NSNumber numberWithInteger: totalGB], @"maxGB",
+                    [NSNumber numberWithBool: YES], @"isFree", nil]];
+            }
             NSString *pDesc = [NSString stringWithFormat: OS7L(@"UsePartitionOptFmt", @"Use partition %@ directly — ext4 (%ld GB)"), pName, (long)totalGB];
             [spaceOptions addObject: [NSDictionary dictionaryWithObjectsAndKeys:
                 pName, @"id", @"partition", @"mode", pDesc, @"desc",
                 [NSNumber numberWithInteger: totalGB], @"maxGB",
                 [NSNumber numberWithBool: YES], @"isFree", nil]];
-            [spacePopup addItemWithTitle: pDesc];
         }
         if (([fs isEqualToString: @"ntfs"] || [fs isEqualToString: @"ext4"]) && totalGB >= 18) {
             NSInteger maxShrinkGB = totalGB - 8;
@@ -290,13 +357,20 @@ static NSString *instRunCap(NSString *cmd)
                 pName, @"id", @"alongside", @"mode", desc, @"desc",
                 [NSNumber numberWithInteger: maxShrinkGB], @"maxGB",
                 [NSNumber numberWithBool: NO], @"isFree", nil]];
-            [spacePopup addItemWithTitle: desc];
         }
     }
 
-    if ([spaceOptions count] == 0) {
-        [spacePopup addItemWithTitle: OS7L(@"NoAlongsideOption", @"None available (open Disk Utility or use Erase Disk)")];
+    if ([upgradeOptions count] > 0) {
+        [modePopup addItemWithTitle: OS7L(@"UpgradeRepairMode", @"Upgrade / Repair Existing Punta OS")];
+        [modeKeys addObject: @"upgrade"];
     }
+    [modePopup addItemWithTitle: OS7L(@"InstallAlongsideMode", @"Install alongside existing OS (Dual-Boot)")];
+    [modeKeys addObject: @"alongside"];
+    [modePopup addItemWithTitle: OS7L(@"EraseEntireDiskMode", @"Erase entire disk and install Punta OS")];
+    [modeKeys addObject: @"erase"];
+    [modePopup selectItemAtIndex: 0];
+
+    [self _populateSpacePopupForCurrentMode];
     [self _syncAlongsideControls];
 }
 
@@ -311,7 +385,7 @@ static NSString *instRunCap(NSString *cmd)
 }
 
 - (void) onDiskChanged: (id)sender      { [self _scanSpacesForSelectedDisk]; }
-- (void) onModeChanged: (id)sender      { [self _syncAlongsideControls]; }
+- (void) onModeChanged: (id)sender      { [self _populateSpacePopupForCurrentMode]; [self _syncAlongsideControls]; }
 - (void) onSpaceChanged: (id)sender     { [self _syncAlongsideControls]; }
 - (void) onSizeSliderChanged: (id)sender{ [self _syncAlongsideControls]; }
 
@@ -484,7 +558,7 @@ static NSString *instRunCap(NSString *cmd)
     NSMutableString *cfg = [NSMutableString string];
     [cfg appendFormat: @"INSTALL_MODE=%@\n", chosenMode ?: @"erase"];
     [cfg appendFormat: @"TARGET_DISK=%@\n", chosenDisk ?: @""];
-    if ([chosenMode isEqualToString: @"partition"]) {
+    if ([chosenMode isEqualToString: @"partition"] || [chosenMode isEqualToString: @"upgrade"]) {
         [cfg appendFormat: @"TARGET_PART=%@\n", chosenShrinkPart ?: @""];
     } else {
         [cfg appendFormat: @"SHRINK_PART=%@\n", chosenShrinkPart ?: @""];
@@ -518,6 +592,8 @@ static NSString *instRunCap(NSString *cmd)
     if (isInstalling) return;
     if (curStep == 5) {
         [self _showStep: 3];
+    } else if (curStep == 3 && [chosenMode isEqualToString: @"upgrade"]) {
+        [self _showStep: 1];
     } else if (curStep > 0) {
         [self _showStep: curStep - 1];
     }
@@ -550,10 +626,17 @@ static NSString *instRunCap(NSString *cmd)
         NSDictionary *d = [disks objectAtIndex: (NSUInteger)di];
         [chosenDisk release];     chosenDisk = [[d objectForKey: @"dev"] copy];
         [chosenDiskDesc release]; chosenDiskDesc = [[d objectForKey: @"desc"] copy];
-        BOOL alongside = ([modePopup indexOfSelectedItem] == 0);
+        NSString *mk = [self _currentModeKey];
         [chosenMode release];
-        chosenMode = [(alongside ? @"alongside" : @"erase") retain];
-        if (alongside) {
+        chosenMode = [mk copy];
+        if ([mk isEqualToString: @"upgrade"]) {
+            NSInteger si = [spacePopup indexOfSelectedItem];
+            if (si < 0 || si >= (NSInteger)[upgradeOptions count]) return;
+            NSDictionary *opt = [upgradeOptions objectAtIndex: (NSUInteger)si];
+            [chosenShrinkPart release]; chosenShrinkPart = [[opt objectForKey: @"id"] copy];
+            [chosenSpaceDesc release];  chosenSpaceDesc = [[opt objectForKey: @"desc"] copy];
+            chosenSizeGB = [[opt objectForKey: @"maxGB"] integerValue];
+        } else if ([mk isEqualToString: @"alongside"]) {
             NSInteger si = [spacePopup indexOfSelectedItem];
             if (si < 0 || si >= (NSInteger)[spaceOptions count]) {
                 NSRunAlertPanel(OS7L(@"Error", @"Error"),
@@ -575,7 +658,19 @@ static NSString *instRunCap(NSString *cmd)
             chosenSizeGB = 0;
         }
         chosenRecovery = ([recoveryChk state] == NSOnState);
-        [self _showStep: 2];
+        if ([chosenMode isEqualToString: @"upgrade"]) {
+            NSString *sum = [NSString stringWithFormat:
+                @"%@: %@\n"
+                @"%@: %@\n\n"
+                @"%@",
+                OS7L(@"InstallMode", @"Install Mode"), OS7L(@"UpgradeRepairMode", @"Upgrade / Repair Existing Punta OS"),
+                OS7L(@"TargetDisk", @"Target Disk"), chosenSpaceDesc ?: chosenDiskDesc,
+                OS7L(@"UpgradeSafeNote", @"All existing user accounts, /Users files, preferences, and /etc/fstab will be preserved. Only Punta OS system files and bootloader will be upgraded or repaired.")];
+            [summaryText setString: sum];
+            [self _showStep: 3];
+        } else {
+            [self _showStep: 2];
+        }
     } else if (curStep == 2) {
         NSString *fn = [[fullNameField stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
         NSString *un = [[[userField stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
@@ -640,15 +735,18 @@ static NSString *instRunCap(NSString *cmd)
         [summaryText setString: sum];
         [self _showStep: 3];
     } else if (curStep == 3) {
-        BOOL isDual = [chosenMode isEqualToString: @"alongside"];
+        BOOL isUpgrade = [chosenMode isEqualToString: @"upgrade"];
+        BOOL isDual = ([chosenMode isEqualToString: @"alongside"] || [chosenMode isEqualToString: @"partition"]);
         NSInteger ans = NSRunAlertPanel(
-            isDual ? OS7L(@"ConfirmDualBootTitle", @"Install Punta OS Alongside Existing OS?")
-                   : OS7L(@"ConfirmInstallTitle", @"Erase Disk and Install Punta OS?"),
+            isUpgrade ? OS7L(@"ConfirmUpgradeTitle", @"Upgrade / Repair Existing Punta OS?")
+                      : (isDual ? OS7L(@"ConfirmDualBootTitle", @"Install Punta OS Alongside Existing OS?")
+                                : OS7L(@"ConfirmInstallTitle", @"Erase Disk and Install Punta OS?")),
             [NSString stringWithFormat:
-                isDual ? OS7L(@"ConfirmDualBootFmt", @"Punta OS will be installed onto %@ while preserving your existing OS. Continue?")
-                       : OS7L(@"ConfirmInstallFmt", @"All data on %@ will be permanently erased. Continue?"),
-                chosenDisk],
-            OS7L(@"InstallNow", @"Install Punta OS"),
+                isUpgrade ? OS7L(@"ConfirmUpgradeFmt", @"Punta OS on %@ will be upgraded/repaired while keeping all your user files. Continue?")
+                          : (isDual ? OS7L(@"ConfirmDualBootFmt", @"Punta OS will be installed onto %@ while preserving your existing OS. Continue?")
+                                    : OS7L(@"ConfirmInstallFmt", @"All data on %@ will be permanently erased. Continue?")),
+                (isUpgrade ? (chosenShrinkPart ?: chosenDisk) : chosenDisk)],
+            isUpgrade ? OS7L(@"UpgradeNowBtn", @"Upgrade / Repair") : OS7L(@"InstallNow", @"Install Punta OS"),
             OS7L(@"Cancel", @"Cancel"),
             nil);
         if (ans == NSAlertDefaultReturn) {

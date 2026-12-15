@@ -68,13 +68,15 @@ if [[ ! "$TARGET_DISK" =~ ^/dev/(sd[a-z]+|vd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]
     echo "ERROR: Invalid target disk: $TARGET_DISK" >&2
     exit 1
 fi
-if [[ ! "$USERNAME" =~ ^[a-z][a-z0-9_-]{0,31}$ ]]; then
-    echo "ERROR: Invalid username: $USERNAME" >&2
-    exit 1
-fi
-if [ -z "$PASSWORD" ]; then
-    echo "ERROR: Password cannot be empty." >&2
-    exit 1
+if [ "$INSTALL_MODE" != "upgrade" ]; then
+    if [[ ! "$USERNAME" =~ ^[a-z][a-z0-9_-]{0,31}$ ]]; then
+        echo "ERROR: Invalid username: $USERNAME" >&2
+        exit 1
+    fi
+    if [ -z "$PASSWORD" ]; then
+        echo "ERROR: Password cannot be empty." >&2
+        exit 1
+    fi
 fi
 if [[ ! "$HOSTNAME_VAL" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$ ]]; then
     HOSTNAME_VAL="punta"
@@ -103,14 +105,16 @@ part_path() {
     fi
 }
 
-TARGET_MNT="/mnt/punta-target"
-REC_MNT="/mnt/punta-recovery"
+TARGET_MNT="/run/punta-install/target"
+REC_MNT="/run/punta-install/recovery"
+SQUASH_MNT="/run/punta-install/squash"
 
 cleanup() {
     set +e
-    for mp in "$TARGET_MNT/sys/firmware/efi/efivars" "$TARGET_MNT/dev/pts" "$TARGET_MNT/dev" "$TARGET_MNT/proc" "$TARGET_MNT/sys" "$TARGET_MNT/run" "$TARGET_MNT/boot/efi" "$TARGET_MNT" "$REC_MNT"; do
+    for mp in "$TARGET_MNT/sys/firmware/efi/efivars" "$TARGET_MNT/dev/pts" "$TARGET_MNT/dev" "$TARGET_MNT/proc" "$TARGET_MNT/sys" "$TARGET_MNT/run" "$TARGET_MNT/boot/efi" "$TARGET_MNT" "$REC_MNT" "$SQUASH_MNT"; do
         mountpoint -q "$mp" 2>/dev/null && umount -lf "$mp" 2>/dev/null || true
     done
+    rmdir "$TARGET_MNT" "$REC_MNT" "$SQUASH_MNT" "/run/punta-install" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -119,7 +123,17 @@ REC_PART=""
 ROOT_PART=""
 FORMAT_EFI="0"
 
-if [ "$INSTALL_MODE" = "partition" ]; then
+if [ "$INSTALL_MODE" = "upgrade" ]; then
+    prog 5 "Validating existing Punta OS partition $TARGET_PART for Upgrade/Repair..."
+    if [[ ! "$TARGET_PART" =~ ^/dev/(sd[a-z]+[0-9]+|vd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+|mmcblk[0-9]+p[0-9]+)$ ]] || [ ! -b "$TARGET_PART" ]; then
+        echo "ERROR: Invalid Punta OS partition: $TARGET_PART" >&2
+        exit 1
+    fi
+    ROOT_PART="$TARGET_PART"
+    umount -lf "$ROOT_PART" 2>/dev/null || true
+    EFI_PART=$(lsblk -lnpo NAME,FSTYPE,PARTTYPE "$TARGET_DISK" 2>/dev/null | awk 'tolower($2)=="vfat" || tolower($3)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1; exit}' || true)
+    REC_PART=$(lsblk -lnpo NAME,LABEL "$TARGET_DISK" 2>/dev/null | awk '$2=="PUNTA_RECOVERY" {print $1; exit}' || true)
+elif [ "$INSTALL_MODE" = "partition" ]; then
     prog 5 "Validating selected target partition $TARGET_PART..."
     if [[ ! "$TARGET_PART" =~ ^/dev/(sd[a-z]+[0-9]+|vd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+|mmcblk[0-9]+p[0-9]+)$ ]] || [ ! -b "$TARGET_PART" ]; then
         echo "ERROR: Invalid target partition: $TARGET_PART" >&2
@@ -372,39 +386,74 @@ else
     udevadm settle 2>/dev/null || sleep 2
 fi
 
-prog 26 "Formatting Punta OS filesystems..."
-if [ "$FORMAT_EFI" = "1" ] && [ -n "$EFI_PART" ]; then
-    mkfs.fat -F32 -n PUNTA_EFI "$EFI_PART" >/dev/null
-fi
-mkfs.ext4 -F -L PUNTA_ROOT "$ROOT_PART" >/dev/null
-if [ -n "$REC_PART" ]; then
-    mkfs.ext4 -F -L PUNTA_RECOVERY "$REC_PART" >/dev/null
-fi
-
-mkdir -p "$TARGET_MNT" "$REC_MNT"
-mount "$ROOT_PART" "$TARGET_MNT"
-if [ -n "$EFI_PART" ]; then
-    mkdir -p "$TARGET_MNT/boot/efi"
-    mount "$EFI_PART" "$TARGET_MNT/boot/efi"
-fi
-
-prog 35 "Copying Punta OS system files (this may take a few minutes)..."
-SQUASH_SRC=""
-for cand in /run/live/medium/live/filesystem.squashfs /lib/live/mount/medium/live/filesystem.squashfs; do
-    if [ -f "$cand" ]; then
-        SQUASH_SRC="$cand"
-        break
+if [ "$INSTALL_MODE" = "upgrade" ]; then
+    prog 26 "Mounting existing Punta OS partition (preserving all user files)..."
+    mkdir -p "$TARGET_MNT" "$REC_MNT" "$SQUASH_MNT"
+    mount "$ROOT_PART" "$TARGET_MNT"
+    if [ -n "$EFI_PART" ]; then
+        mkdir -p "$TARGET_MNT/boot/efi"
+        mount "$EFI_PART" "$TARGET_MNT/boot/efi"
     fi
-done
 
-if [ -n "$SQUASH_SRC" ] && command -v unsquashfs >/dev/null 2>&1; then
-    unsquashfs -f -d "$TARGET_MNT" "$SQUASH_SRC" >/dev/null
-else
-    rsync -aAX --info=progress2 \
+    prog 35 "Upgrading and repairing Punta OS system files..."
+    SQUASH_SRC=""
+    for cand in /run/live/medium/live/filesystem.squashfs /lib/live/mount/medium/live/filesystem.squashfs; do
+        if [ -f "$cand" ]; then SQUASH_SRC="$cand"; break; fi
+    done
+    RSYNC_SRC="/"
+    if [ -n "$SQUASH_SRC" ] && mount -t squashfs -o ro,loop "$SQUASH_SRC" "$SQUASH_MNT" 2>/dev/null; then
+        RSYNC_SRC="$SQUASH_MNT/"
+    fi
+    # Clean legacy OS7*.app bundles before syncing canonical Punta .app bundles
+    rm -rf "$TARGET_MNT/Applications/OS7"*.app "$TARGET_MNT/Library/CoreServices/OS7"*.app \
+           "$TARGET_MNT/usr/local/lib/GNUstep/Applications/OS7"*.app 2>/dev/null || true
+    rsync -aAX \
+        --exclude='/Users/***' --exclude='/home/***' \
+        --exclude='/etc/passwd' --exclude='/etc/shadow' --exclude='/etc/group' --exclude='/etc/gshadow' \
+        --exclude='/etc/fstab' --exclude='/etc/hostname' --exclude='/etc/hosts' \
+        --exclude='/etc/timezone' --exclude='/etc/localtime' --exclude='/etc/os7-autologin' \
+        --exclude='/Library/Preferences/***' --exclude='/Library/UserPictures/***' \
+        --exclude='/var/log/***' --exclude='/var/lib/NetworkManager/***' \
         --exclude='/dev/*' --exclude='/proc/*' --exclude='/sys/*' \
         --exclude='/tmp/*' --exclude='/run/*' --exclude='/mnt/*' \
         --exclude='/media/*' --exclude='/lost+found' --exclude='/Volumes/*' \
-        / "$TARGET_MNT/" >/dev/null
+        "$RSYNC_SRC" "$TARGET_MNT/" >/dev/null
+    mountpoint -q "$SQUASH_MNT" 2>/dev/null && umount "$SQUASH_MNT" 2>/dev/null || true
+else
+    prog 26 "Formatting Punta OS filesystems..."
+    if [ "$FORMAT_EFI" = "1" ] && [ -n "$EFI_PART" ]; then
+        mkfs.fat -F32 -n PUNTA_EFI "$EFI_PART" >/dev/null
+    fi
+    mkfs.ext4 -F -L PUNTA_ROOT "$ROOT_PART" >/dev/null
+    if [ -n "$REC_PART" ]; then
+        mkfs.ext4 -F -L PUNTA_RECOVERY "$REC_PART" >/dev/null
+    fi
+
+    mkdir -p "$TARGET_MNT" "$REC_MNT"
+    mount "$ROOT_PART" "$TARGET_MNT"
+    if [ -n "$EFI_PART" ]; then
+        mkdir -p "$TARGET_MNT/boot/efi"
+        mount "$EFI_PART" "$TARGET_MNT/boot/efi"
+    fi
+
+    prog 35 "Copying Punta OS system files (this may take a few minutes)..."
+    SQUASH_SRC=""
+    for cand in /run/live/medium/live/filesystem.squashfs /lib/live/mount/medium/live/filesystem.squashfs; do
+        if [ -f "$cand" ]; then
+            SQUASH_SRC="$cand"
+            break
+        fi
+    done
+
+    if [ -n "$SQUASH_SRC" ] && command -v unsquashfs >/dev/null 2>&1; then
+        unsquashfs -f -d "$TARGET_MNT" "$SQUASH_SRC" >/dev/null
+    else
+        rsync -aAX --info=progress2 \
+            --exclude='/dev/*' --exclude='/proc/*' --exclude='/sys/*' \
+            --exclude='/tmp/*' --exclude='/run/*' --exclude='/mnt/*' \
+            --exclude='/media/*' --exclude='/lost+found' --exclude='/Volumes/*' \
+            / "$TARGET_MNT/" >/dev/null
+    fi
 fi
 
 prog 64 "Installing kernel and initramfs into /boot..."
@@ -446,20 +495,24 @@ EFI_UUID=""
 REC_UUID=""
 [ -n "$REC_PART" ] && REC_UUID=$(blkid -s UUID -o value "$REC_PART")
 
-cat > "$TARGET_MNT/etc/fstab" <<EOF
+if [ "$INSTALL_MODE" != "upgrade" ] || [ ! -s "$TARGET_MNT/etc/fstab" ]; then
+    cat > "$TARGET_MNT/etc/fstab" <<EOF
 # Punta OS Filesystem Table
 UUID=$ROOT_UUID / ext4 errors=remount-ro 0 1
 EOF
-if [ -n "$EFI_UUID" ]; then
-    echo "UUID=$EFI_UUID /boot/efi vfat umask=0077 0 1" >> "$TARGET_MNT/etc/fstab"
+    if [ -n "$EFI_UUID" ]; then
+        echo "UUID=$EFI_UUID /boot/efi vfat umask=0077 0 1" >> "$TARGET_MNT/etc/fstab"
+    fi
 fi
 
-echo "$HOSTNAME_VAL" > "$TARGET_MNT/etc/hostname"
-cat > "$TARGET_MNT/etc/hosts" <<EOF
+if [ "$INSTALL_MODE" != "upgrade" ]; then
+    echo "$HOSTNAME_VAL" > "$TARGET_MNT/etc/hostname"
+    cat > "$TARGET_MNT/etc/hosts" <<EOF
 127.0.0.1 localhost
 127.0.1.1 $HOSTNAME_VAL
 ::1 localhost ip6-localhost ip6-loopback
 EOF
+fi
 
 rm -f "$TARGET_MNT/etc/sudoers.d/90-os7-live"
 # Remove installer app from installed system (remains available in Live USB and Punta Recovery)
@@ -476,6 +529,7 @@ if [ -d /sys/firmware/efi/efivars ]; then
     mount --bind /sys/firmware/efi/efivars "$TARGET_MNT/sys/firmware/efi/efivars" 2>/dev/null || true
 fi
 
+if [ "$INSTALL_MODE" != "upgrade" ]; then
 chroot "$TARGET_MNT" /bin/bash -euo pipefail -c "
 mkdir -p /Users /home
 if ! id -u '$USERNAME' >/dev/null 2>&1; then
@@ -505,6 +559,7 @@ fi
 
 su - '$USERNAME' -c \"defaults write NSGlobalDomain OS7Language '$LANG_CODE' 2>/dev/null || true; defaults write NSGlobalDomain OS7KeyboardLayout '$KB_LAYOUT' 2>/dev/null || true\" || true
 "
+fi
 
 prog 88 "Installing GRUB2 bootloader, graphical Punta theme, and Recovery menu..."
 mkdir -p "$TARGET_MNT/etc/default" "$TARGET_MNT/boot/grub/themes/punta/icons"

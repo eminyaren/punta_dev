@@ -246,7 +246,9 @@ static NSColor *os7MenuAccentColor(void)
             NSSize ksz = [sc sizeWithAttributes: kAttrs];
             [sc drawAtPoint: NSMakePoint(b.size.width - ksz.width - 12.0, ty) withAttributes: kAttrs];
         } else if (key && [key length] > 0) {
-            NSString *kstr = [NSString stringWithFormat: @"Ctrl+%@", [key uppercaseString]];
+            NSString *kstr = [key isEqualToString: @" "]
+                ? @"Space"
+                : [NSString stringWithFormat: @"Ctrl+%@", [key uppercaseString]];
             NSDictionary *kAttrs = hi ? hiAttrs : dimAttrs;
             NSSize ksz = [kstr sizeWithAttributes: kAttrs];
             [kstr drawAtPoint: NSMakePoint(b.size.width - ksz.width - 12.0, ty) withAttributes: kAttrs];
@@ -1582,7 +1584,9 @@ static void os7SetBacklightPct(int pct)
         if (sub && [sub count] > 0) {
             rowW += 26.0;
         } else if (key && [key length] > 0) {
-            NSString *kstr = [NSString stringWithFormat: @"Ctrl+%@", [key uppercaseString]];
+            NSString *kstr = [key isEqualToString: @" "]
+                ? @"Space"
+                : [NSString stringWithFormat: @"Ctrl+%@", [key uppercaseString]];
             rowW += 22.0 + [kstr sizeWithAttributes: attrs].width;
         }
         if (rowW > maxW) maxW = rowW;
@@ -3881,6 +3885,20 @@ static int os7MenuIgnoreX11Err(Display *d, XErrorEvent *e)
 
 - (void) tick: (NSTimer *)t
 {
+    static BOOL wasFsHidden = NO;
+    NSString *fsFlag = [os7RuntimeDir() stringByAppendingPathComponent: @"fullscreen_active"];
+    BOOL fsNow = (access([fsFlag UTF8String], F_OK) == 0);
+    if (fsNow != wasFsHidden) {
+        wasFsHidden = fsNow;
+        if (fsNow) {
+            [self closeDropdownsFromLevel: 0];
+            [barWin orderOut: nil];
+        } else {
+            [barWin orderFrontRegardless];
+        }
+    }
+    if (fsNow) return;
+
     [self _syncActiveWindowFocus];
     [barView updateClock];
     static int pbTick = 0;

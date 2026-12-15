@@ -435,7 +435,7 @@ static NSString *duMkfsCommand(NSString *fs, NSString *dev, NSString *label)
 
     NSMutableDictionary *meta = [NSMutableDictionary dictionary];
     NSString *lb = duRunCap([NSString stringWithFormat:
-        @"lsblk -lP -p -o NAME,FSTYPE,LABEL,MOUNTPOINT %@ 2>/dev/null", os7ShellQuote(dev)]);
+        @"lsblk -P -p -o NAME,FSTYPE,LABEL,MOUNTPOINT %@ 2>/dev/null", os7ShellQuote(dev)]);
     NSArray *lbLines = [lb componentsSeparatedByString: @"\n"];
     NSUInteger i;
     for (i = 0; i < [lbLines count]; i++) {

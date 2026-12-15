@@ -773,6 +773,13 @@ static void update_fullscreen_state_file(void) {
     for (Client *it = clients; it; it = it->next) {
         if (it->is_fullscreen) { any_fs = true; break; }
     }
+    if (any_fs) {
+        if (menu_server_win != None) XUnmapWindow(dpy, menu_server_win);
+        if (dock_win != None) XUnmapWindow(dpy, dock_win);
+    } else {
+        if (dock_win != None) XMapRaised(dpy, dock_win);
+        if (menu_server_win != None) XMapRaised(dpy, menu_server_win);
+    }
     const char *rt = getenv("XDG_RUNTIME_DIR");
     char dir[256], path[320];
     if (rt && rt[0]) {

@@ -3,11 +3,13 @@
 #import <GNUstepGUI/GSDisplayServer.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
+#include <X11/keysym.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 static int gX11ProbeErr = 0;
 static int os7X11IgnoreErr(Display *d, XErrorEvent *e) { (void)d; (void)e; gX11ProbeErr = 1; return 0; }
@@ -102,7 +104,9 @@ typedef enum {
     OS7IconVolume,
     OS7IconMuted,
     OS7IconOpen,
-    OS7IconFullscreen
+    OS7IconFullscreen,
+    OS7IconPlaylist,
+    OS7IconInfo
 } OS7MediaIconKind;
 
 @interface OS7MediaIconBtn : NSView
@@ -224,6 +228,16 @@ typedef enum {
         NSBezierPath *box = [NSBezierPath bezierPathWithRect: NSMakeRect(cx - 7, cy - 5, 14, 10)];
         [box setLineWidth: 1.5];
         [box stroke];
+    } else if (kind == OS7IconPlaylist) {
+        NSRectFill(NSMakeRect(cx - 7, cy + 3.5, 14, 1.8));
+        NSRectFill(NSMakeRect(cx - 7, cy - 0.9, 14, 1.8));
+        NSRectFill(NSMakeRect(cx - 7, cy - 5.3, 10, 1.8));
+    } else if (kind == OS7IconInfo) {
+        NSBezierPath *cir = [NSBezierPath bezierPathWithOvalInRect: NSMakeRect(cx - 7, cy - 7, 14, 14)];
+        [cir setLineWidth: 1.4];
+        [cir stroke];
+        NSRectFill(NSMakeRect(cx - 1.0, cy + 2.2, 2.0, 2.0));
+        NSRectFill(NSMakeRect(cx - 1.0, cy - 4.5, 2.0, 5.2));
     }
 }
 
@@ -303,26 +317,204 @@ typedef enum {
 
 @end
 
+@interface OS7PlayerWindow : NSWindow
+{
+    id keyHandler;
+}
+- (void) setKeyHandler: (id)h;
+@end
+
+@implementation OS7PlayerWindow
+- (void) setKeyHandler: (id)h { keyHandler = h; }
+- (void) sendEvent: (NSEvent *)ev
+{
+    if ([ev type] == NSKeyDown && keyHandler) {
+        NSString *ch = [ev charactersIgnoringModifiers];
+        if ([ch length] > 0) {
+            unichar c = [ch characterAtIndex: 0];
+            if (c == ' ') {
+                if ([keyHandler respondsToSelector: @selector(onPlayPause:)]) {
+                    [keyHandler performSelector: @selector(onPlayPause:) withObject: nil];
+                    return;
+                }
+            } else if (c == 0x1b) {
+                if ([keyHandler respondsToSelector: @selector(onEscapeKey)]) {
+                    [keyHandler performSelector: @selector(onEscapeKey)];
+                    return;
+                }
+            } else if (c == 'f' || c == 'F') {
+                if ([keyHandler respondsToSelector: @selector(onFullscreen:)]) {
+                    [keyHandler performSelector: @selector(onFullscreen:) withObject: nil];
+                    return;
+                }
+            } else if (c == NSLeftArrowFunctionKey) {
+                if ([keyHandler respondsToSelector: @selector(onRewind:)]) {
+                    [keyHandler performSelector: @selector(onRewind:) withObject: nil];
+                    return;
+                }
+            } else if (c == NSRightArrowFunctionKey) {
+                if ([keyHandler respondsToSelector: @selector(onForward:)]) {
+                    [keyHandler performSelector: @selector(onForward:) withObject: nil];
+                    return;
+                }
+            }
+        }
+    }
+    [super sendEvent: ev];
+}
+@end
+
 @interface OS7StageView : NSView
 {
-    BOOL showBigPlay;
-    id   target;
-    SEL  action;
+    BOOL      showBigPlay;
+    BOOL      audioMode;
+    BOOL      audioPlaying;
+    NSImage  *coverImage;
+    NSString *trackTitle;
+    NSString *trackSub;
+    float     vuLevels[24];
+    float     vuPeaks[24];
+    float     vuPhase;
+    id        target;
+    SEL       action;
 }
 - (void) setShowBigPlay: (BOOL)s;
+- (void) setAudioMode: (BOOL)a playing: (BOOL)p;
+- (void) setCoverImage: (NSImage *)img title: (NSString *)t subtitle: (NSString *)sub;
+- (void) stepVisualizer;
 - (void) setTarget: (id)t action: (SEL)s;
 @end
 
 @implementation OS7StageView
 
+- (void) dealloc
+{
+    RELEASE(coverImage);
+    RELEASE(trackTitle);
+    RELEASE(trackSub);
+    [super dealloc];
+}
+
 - (void) setShowBigPlay: (BOOL)s { showBigPlay = s; [self setNeedsDisplay: YES]; }
+- (void) setAudioMode: (BOOL)a playing: (BOOL)p { audioMode = a; audioPlaying = p; [self setNeedsDisplay: YES]; }
+- (void) setCoverImage: (NSImage *)img title: (NSString *)t subtitle: (NSString *)sub
+{
+    ASSIGN(coverImage, img);
+    ASSIGN(trackTitle, t);
+    ASSIGN(trackSub, sub);
+    [self setNeedsDisplay: YES];
+}
+
+- (void) stepVisualizer
+{
+    if (!audioMode) return;
+    vuPhase += 0.24f;
+    int i;
+    BOOL anyMoved = NO;
+    for (i = 0; i < 24; i++) {
+        float targetVal = 0.04f;
+        if (audioPlaying) {
+            float f1 = sinf(vuPhase * (1.1f + 0.13f * i) + i * 0.55f);
+            float f2 = cosf(vuPhase * (0.7f + 0.19f * (23 - i)) - i * 0.31f);
+            float f3 = sinf(vuPhase * 2.3f + i * 1.1f);
+            float env = 1.0f - 0.35f * fabsf(((float)i - 11.5f) / 11.5f);
+            targetVal = (0.28f + 0.32f * fabsf(f1) + 0.24f * fabsf(f2) + 0.16f * fabsf(f3)) * env;
+            if (targetVal > 0.98f) targetVal = 0.98f;
+        }
+        float diff = targetVal - vuLevels[i];
+        vuLevels[i] += diff * (diff > 0 ? 0.55f : 0.22f);
+        if (vuLevels[i] > vuPeaks[i]) {
+            vuPeaks[i] = vuLevels[i];
+        } else {
+            vuPeaks[i] -= 0.025f;
+            if (vuPeaks[i] < vuLevels[i]) vuPeaks[i] = vuLevels[i];
+        }
+        if (vuLevels[i] > 0.05f || vuPeaks[i] > 0.05f) anyMoved = YES;
+    }
+    if (audioPlaying || anyMoved) {
+        [self setNeedsDisplay: YES];
+    }
+}
+
 - (void) setTarget: (id)t action: (SEL)s { target = t; action = s; }
 
 - (void) drawRect: (NSRect)dirty
 {
     NSRect b = [self bounds];
-    [[NSColor colorWithCalibratedRed: 0.11 green: 0.12 blue: 0.13 alpha: 1.0] setFill];
+    [[NSColor colorWithCalibratedRed: 0.10 green: 0.11 blue: 0.13 alpha: 1.0] setFill];
     NSRectFill(b);
+
+    if (audioMode) {
+        CGFloat cx = NSMidX(b);
+        CGFloat vizH = MIN(88.0, b.size.height * 0.26);
+        CGFloat coverSz = MIN(156.0, MAX(84.0, b.size.height - vizH - 94.0));
+        CGFloat coverY = b.size.height - coverSz - 24.0;
+        NSRect covRect = NSMakeRect(cx - coverSz * 0.5, coverY, coverSz, coverSz);
+
+        /* Album Art / CD Cover */
+        [[NSColor colorWithCalibratedRed: 0.16 green: 0.18 blue: 0.22 alpha: 1.0] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect: covRect xRadius: 8 yRadius: 8] fill];
+        if (coverImage) {
+            [coverImage drawInRect: NSInsetRect(covRect, 3, 3)
+                          fromRect: NSZeroRect
+                         operation: NSCompositeSourceOver
+                          fraction: 1.0];
+        } else {
+            /* Crisp vector CD disc emblem when no embedded art exists */
+            CGFloat dr = coverSz * 0.38;
+            CGFloat dcx = NSMidX(covRect), dcy = NSMidY(covRect);
+            [[NSColor colorWithCalibratedRed: 0.24 green: 0.27 blue: 0.33 alpha: 1.0] setFill];
+            [[NSBezierPath bezierPathWithOvalInRect: NSMakeRect(dcx - dr, dcy - dr, dr * 2, dr * 2)] fill];
+            [os7PlayerAccentColor() setStroke];
+            NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect: NSMakeRect(dcx - dr * 0.68, dcy - dr * 0.68, dr * 1.36, dr * 1.36)];
+            [ring setLineWidth: 2.0];
+            [ring stroke];
+            [[NSColor colorWithCalibratedRed: 0.10 green: 0.11 blue: 0.13 alpha: 1.0] setFill];
+            [[NSBezierPath bezierPathWithOvalInRect: NSMakeRect(dcx - dr * 0.22, dcy - dr * 0.22, dr * 0.44, dr * 0.44)] fill];
+        }
+        [[NSColor colorWithCalibratedWhite: 1.0 alpha: 0.16] setStroke];
+        [[NSBezierPath bezierPathWithRoundedRect: covRect xRadius: 8 yRadius: 8] stroke];
+
+        /* Track Title & Artist/Album */
+        NSMutableParagraphStyle *ps = [[[NSMutableParagraphStyle alloc] init] autorelease];
+        [ps setAlignment: NSCenterTextAlignment];
+        [ps setLineBreakMode: NSLineBreakByTruncatingTail];
+        if (trackTitle && [trackTitle length] > 0) {
+            NSDictionary *ta = [NSDictionary dictionaryWithObjectsAndKeys:
+                [NSFont boldSystemFontOfSize: 13.5], NSFontAttributeName,
+                [NSColor whiteColor], NSForegroundColorAttributeName,
+                ps, NSParagraphStyleAttributeName, nil];
+            [trackTitle drawInRect: NSMakeRect(16, coverY - 26.0, b.size.width - 32.0, 20.0) withAttributes: ta];
+        }
+        if (trackSub && [trackSub length] > 0) {
+            NSDictionary *sa = [NSDictionary dictionaryWithObjectsAndKeys:
+                [NSFont systemFontOfSize: 11.5], NSFontAttributeName,
+                [NSColor colorWithCalibratedWhite: 0.72 alpha: 1.0], NSForegroundColorAttributeName,
+                ps, NSParagraphStyleAttributeName, nil];
+            [trackSub drawInRect: NSMakeRect(16, coverY - 46.0, b.size.width - 32.0, 18.0) withAttributes: sa];
+        }
+
+        /* 24-Bar Animated Spectrum / VU-Meter */
+        CGFloat padX = 24.0;
+        CGFloat availW = b.size.width - padX * 2.0;
+        if (availW > 80.0 && vizH > 20.0) {
+            CGFloat slotW = availW / 24.0;
+            CGFloat barW = MAX(3.0, slotW - 4.0);
+            NSColor *acc = os7PlayerAccentColor();
+            NSColor *peakCol = [NSColor colorWithCalibratedWhite: 0.92 alpha: 0.90];
+            int i;
+            for (i = 0; i < 24; i++) {
+                CGFloat bx = padX + i * slotW + (slotW - barW) * 0.5;
+                CGFloat bh = MAX(3.0, vuLevels[i] * (vizH - 12.0));
+                [acc setFill];
+                NSRectFill(NSMakeRect(bx, 10.0, barW, bh));
+                CGFloat py = 10.0 + vuPeaks[i] * (vizH - 12.0);
+                [peakCol setFill];
+                NSRectFill(NSMakeRect(bx, py + 1.0, barW, 2.5));
+            }
+        }
+        return;
+    }
 
     if (showBigPlay) {
         CGFloat cx = NSMidX(b), cy = NSMidY(b);
@@ -349,30 +541,199 @@ typedef enum {
 
 @end
 
+@interface OS7DarkPanelView : NSView
+@end
+
+@implementation OS7DarkPanelView
+- (void) drawRect: (NSRect)dirty
+{
+    [[NSColor colorWithCalibratedRed: 0.11 green: 0.12 blue: 0.15 alpha: 1.0] setFill];
+    NSRectFill([self bounds]);
+}
+@end
+
+@interface OS7PlaylistDivider : NSView
+{
+    BOOL dragging;
+    id   delegate;
+}
+- (void) setDelegate: (id)d;
+@end
+
+@implementation OS7PlaylistDivider
+- (void) setDelegate: (id)d { delegate = d; }
+- (void) resetCursorRects
+{
+    [self addCursorRect: [self bounds] cursor: [NSCursor resizeLeftRightCursor]];
+}
+- (void) drawRect: (NSRect)dirty
+{
+    NSRect b = [self bounds];
+    [[NSColor colorWithCalibratedRed: 0.14 green: 0.15 blue: 0.18 alpha: 1.0] setFill];
+    NSRectFill(b);
+    [[NSColor colorWithCalibratedWhite: 1.0 alpha: (dragging ? 0.45 : 0.18)] setFill];
+    CGFloat cy = NSMidY(b);
+    NSRectFill(NSMakeRect(2.0, cy - 14.0, 2.0, 28.0));
+}
+- (void) mouseDown: (NSEvent *)ev { dragging = YES; [self setNeedsDisplay: YES]; }
+- (void) mouseUp: (NSEvent *)ev
+{
+    dragging = NO;
+    [self setNeedsDisplay: YES];
+    if (delegate && [delegate respondsToSelector: @selector(playlistDividerFinishedDrag)]) {
+        [delegate performSelector: @selector(playlistDividerFinishedDrag)];
+    }
+}
+- (void) mouseDragged: (NSEvent *)ev
+{
+    if (!delegate || ![delegate respondsToSelector: @selector(playlistDividerDraggedToWindowX:)]) return;
+    NSPoint p = [ev locationInWindow];
+    [delegate performSelector: @selector(playlistDividerDraggedToWindowX:)
+                   withObject: [NSNumber numberWithDouble: p.x]];
+}
+@end
+
+@interface OS7PlaylistListView : NSView
+{
+    NSArray   *items;
+    NSInteger  playingIdx;
+    NSInteger  selectedIdx;
+    id         target;
+    SEL        playAction;
+}
+- (void) setItems: (NSArray *)arr playingIndex: (NSInteger)pi selectedIndex: (NSInteger)si;
+- (NSInteger) selectedIndex;
+- (void) setTarget: (id)t playAction: (SEL)sel;
+@end
+
+@implementation OS7PlaylistListView
+- (BOOL) isFlipped { return YES; }
+- (void) setTarget: (id)t playAction: (SEL)sel { target = t; playAction = sel; }
+- (NSInteger) selectedIndex { return selectedIdx; }
+- (void) setItems: (NSArray *)arr playingIndex: (NSInteger)pi selectedIndex: (NSInteger)si
+{
+    items = arr;
+    playingIdx = pi;
+    selectedIdx = si;
+    CGFloat needH = (CGFloat)[items count] * 28.0 + 8.0;
+    CGFloat minH = [self superview] ? [[self superview] bounds].size.height : 200.0;
+    NSRect f = [self frame];
+    CGFloat w = [self superview] ? [[self superview] bounds].size.width : f.size.width;
+    [self setFrame: NSMakeRect(0, 0, w, MAX(minH, needH))];
+    [self setNeedsDisplay: YES];
+}
+
+- (void) drawRect: (NSRect)dirty
+{
+    NSRect b = [self bounds];
+    [[NSColor colorWithCalibratedRed: 0.11 green: 0.12 blue: 0.15 alpha: 1.0] setFill];
+    NSRectFill(b);
+    if (!items || [items count] == 0) {
+        NSDictionary *ea = [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSFont systemFontOfSize: 11.0], NSFontAttributeName,
+            [NSColor colorWithCalibratedWhite: 0.50 alpha: 1.0], NSForegroundColorAttributeName, nil];
+        [OS7L(@"EmptyPlaylistHint", @"No tracks in playlist") drawAtPoint: NSMakePoint(12.0, 14.0) withAttributes: ea];
+        return;
+    }
+    NSColor *acc = os7PlayerAccentColor();
+    NSDictionary *normAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSFont systemFontOfSize: 11.5], NSFontAttributeName,
+        [NSColor colorWithCalibratedWhite: 0.88 alpha: 1.0], NSForegroundColorAttributeName, nil];
+    NSDictionary *playAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSFont boldSystemFontOfSize: 11.5], NSFontAttributeName,
+        [NSColor whiteColor], NSForegroundColorAttributeName, nil];
+
+    NSUInteger i, cnt = [items count];
+    for (i = 0; i < cnt; i++) {
+        CGFloat ry = 4.0 + (CGFloat)i * 28.0;
+        if (ry + 28.0 < NSMinY(dirty) || ry > NSMaxY(dirty)) continue;
+        NSRect rr = NSMakeRect(4.0, ry, b.size.width - 8.0, 26.0);
+        BOOL isPlaying = ((NSInteger)i == playingIdx);
+        BOOL isSel = ((NSInteger)i == selectedIdx);
+        if (isPlaying) {
+            [acc setFill];
+            [[NSBezierPath bezierPathWithRoundedRect: rr xRadius: 5 yRadius: 5] fill];
+        } else if (isSel) {
+            [[NSColor colorWithCalibratedWhite: 1.0 alpha: 0.12] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect: rr xRadius: 5 yRadius: 5] fill];
+        } else if (i % 2 == 1) {
+            [[NSColor colorWithCalibratedWhite: 1.0 alpha: 0.03] setFill];
+            NSRectFill(rr);
+        }
+        NSString *fn = [[items objectAtIndex: i] lastPathComponent];
+        NSString *lbl = isPlaying ? [NSString stringWithFormat: @"▶  %@", fn]
+                                  : [NSString stringWithFormat: @"%lu. %@", (unsigned long)(i + 1), fn];
+        NSDictionary *a = isPlaying ? playAttrs : normAttrs;
+        NSString *disp = os7TruncateMiddle(lbl, MAX(40.0, rr.size.width - 16.0), a);
+        [disp drawAtPoint: NSMakePoint(rr.origin.x + 8.0, ry + 5.0) withAttributes: a];
+    }
+}
+
+- (void) mouseDown: (NSEvent *)ev
+{
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    NSInteger r = (NSInteger)((pt.y - 4.0) / 28.0);
+    if (r >= 0 && r < (NSInteger)[items count]) {
+        selectedIdx = r;
+        [self setNeedsDisplay: YES];
+        if (target && playAction && [target respondsToSelector: playAction]) {
+            [target performSelector: playAction withObject: [NSNumber numberWithInteger: r]];
+        }
+    }
+}
+@end
+
 @interface OS7PlayerApp : NSObject <NSApplicationDelegate>
 {
-    NSWindow        *mainWin;
-    Display         *xDpy;
-    Window           videoXid;
-    OS7StageView    *stageView;
-    OS7FlatBar      *seekBar;
-    OS7FlatBar      *volBar;
-    NSTextField     *timeLabel;
-    OS7MediaIconBtn *playBtn;
-    OS7MediaIconBtn *muteBtn;
+    OS7PlayerWindow    *mainWin;
+    Display            *xDpy;
+    Window              videoXid;
+    OS7StageView       *stageView;
+    OS7FlatBar         *seekBar;
+    OS7FlatBar         *volBar;
+    NSTextField        *timeLabel;
+    OS7MediaIconBtn    *playBtn;
+    OS7MediaIconBtn    *muteBtn;
+    OS7PlaylistDivider *plDivider;
+    OS7DarkPanelView   *playlistPanel;
+    NSPopUpButton      *savedListsPopup;
+    NSScrollView       *playlistScroll;
+    OS7PlaylistListView *playlistView;
+    NSButton           *addPlBtn;
+    NSButton           *remPlBtn;
+    NSButton           *savePlBtn;
+    NSMutableArray     *playlist;
+    NSInteger           playlistIdx;
+    BOOL                playlistVisible;
+    CGFloat             playlistWidth;
 
     NSTask          *mpvTask;
     NSString        *ipcSockPath;
+    NSString        *coverTmpPath;
     NSString        *currentFile;
     NSTimer         *pollTimer;
+    NSTimer         *vizTimer;
+    NSTimeInterval   lastVideoClickTime;
     BOOL             isPaused;
     BOOL             isMuted;
+    BOOL             isAudioOnly;
     BOOL             isFullscreen;
+    BOOL             fsControlsVisible;
+    NSTimeInterval   fsLastHoverTime;
     NSRect           savedWinFrame;
     double           durationSecs;
     double           posSecs;
 }
 @end
+
+static BOOL os7IsAudioFile(NSString *path)
+{
+    NSString *ext = [[path pathExtension] lowercaseString];
+    return ([ext isEqualToString: @"mp3"] || [ext isEqualToString: @"wav"] ||
+            [ext isEqualToString: @"ogg"] || [ext isEqualToString: @"flac"] ||
+            [ext isEqualToString: @"m4a"] || [ext isEqualToString: @"aac"] ||
+            [ext isEqualToString: @"opus"] || [ext isEqualToString: @"wma"]);
+}
 
 static NSString *os7FmtTime(double secs)
 {
@@ -394,6 +755,12 @@ static NSString *os7FmtTime(double secs)
     if (self) {
         ipcSockPath = [[os7RuntimeDir() stringByAppendingPathComponent:
             [NSString stringWithFormat: @"player-%d.sock", (int)getpid()]] retain];
+        coverTmpPath = [[os7RuntimeDir() stringByAppendingPathComponent:
+            [NSString stringWithFormat: @"player-cover-%d.png", (int)getpid()]] retain];
+        playlist = [[NSMutableArray alloc] init];
+        playlistIdx = -1;
+        NSInteger savedW = [[NSUserDefaults standardUserDefaults] integerForKey: @"OS7PlayerPlaylistWidth"];
+        playlistWidth = (savedW >= 160 && savedW <= 420) ? (CGFloat)savedW : 240.0;
         isPaused = NO;
         isMuted = NO;
         durationSecs = 0;
@@ -405,6 +772,7 @@ static NSString *os7FmtTime(double secs)
 - (void) dealloc
 {
     [pollTimer invalidate];
+    [vizTimer invalidate];
     if (mpvTask && [mpvTask isRunning]) {
         [mpvTask terminate];
     }
@@ -417,8 +785,11 @@ static NSString *os7FmtTime(double secs)
         xDpy = NULL;
     }
     unlink([ipcSockPath UTF8String]);
+    unlink([coverTmpPath UTF8String]);
     RELEASE(mpvTask);
     RELEASE(ipcSockPath);
+    RELEASE(coverTmpPath);
+    RELEASE(playlist);
     RELEASE(currentFile);
     [super dealloc];
 }
@@ -468,6 +839,27 @@ static NSString *os7FmtTime(double secs)
     return [sub doubleValue];
 }
 
+- (BOOL) queryMpvBool: (NSString *)prop
+{
+    NSString *cmd = [NSString stringWithFormat: @"{ \"command\": [\"get_property\", \"%@\"] }", prop];
+    NSString *rep = [self sendMpvCmd: cmd expectReply: YES];
+    if (!rep) return NO;
+    return ([rep rangeOfString: @"\"data\":true"].location != NSNotFound);
+}
+
+- (NSString *) queryMpvString: (NSString *)prop
+{
+    NSString *cmd = [NSString stringWithFormat: @"{ \"command\": [\"get_property\", \"%@\"] }", prop];
+    NSString *rep = [self sendMpvCmd: cmd expectReply: YES];
+    if (!rep) return nil;
+    NSRange r = [rep rangeOfString: @"\"data\":\""];
+    if (r.location == NSNotFound) return nil;
+    NSString *sub = [rep substringFromIndex: NSMaxRange(r)];
+    NSRange endR = [sub rangeOfString: @"\""];
+    if (endR.location == NSNotFound) return nil;
+    return [sub substringToIndex: endR.location];
+}
+
 - (void) ensureVideoChildWindow
 {
     if (!xDpy) {
@@ -484,6 +876,7 @@ static NSString *os7FmtTime(double secs)
     unsigned int vh = (cr.size.height > 132) ? (unsigned int)(cr.size.height - 52) : 200;
 
     videoXid = XCreateSimpleWindow(xDpy, parentXid, 0, 0, vw, vh, 0, 0, 0x181a1c);
+    XSelectInput(xDpy, videoXid, ButtonPressMask | KeyPressMask);
     XFlush(xDpy);
 }
 
@@ -518,6 +911,8 @@ static NSString *os7FmtTime(double secs)
         @"--osd-bar=no",
         @"--osd-level=0",
         @"--no-input-default-bindings",
+        @"--no-input-cursor",
+        @"--input-vo-keyboard=no",
         @"--vo=x11",
         @"--hwdec=no",
         @"--ao=pulse,pipewire,alsa",
@@ -533,25 +928,176 @@ static NSString *os7FmtTime(double secs)
     }
 }
 
-- (void) syncVideoWindowFrame
+- (NSString *) _playlistsDir
 {
-    if (!mainWin || !xDpy || videoXid == None) return;
-    NSRect cr = [[mainWin contentView] bounds];
-    unsigned int vw = (cr.size.width > 100) ? (unsigned int)cr.size.width : 100;
-    unsigned int vh = (cr.size.height > 132) ? (unsigned int)(cr.size.height - 52) : 80;
-    XMoveResizeWindow(xDpy, videoXid, 0, 0, vw, vh);
-    XFlush(xDpy);
+    return os7UserLibraryDir(@"Player/Playlists");
 }
 
-- (void) openMediaFile: (NSString *)path
+- (void) _reloadPlaylistUI
+{
+    if (playlistView) {
+        [playlistView setItems: playlist playingIndex: playlistIdx selectedIndex: playlistIdx];
+    }
+}
+
+- (void) _refreshSavedPlaylistsPopup
+{
+    if (!savedListsPopup) return;
+    [savedListsPopup removeAllItems];
+    [savedListsPopup addItemWithTitle: OS7L(@"SavedPlaylistsPlaceholder", @"Saved Playlists...")];
+    NSArray *files = [[NSFileManager defaultManager] directoryContentsAtPath: [self _playlistsDir]];
+    NSUInteger i;
+    for (i = 0; i < [files count]; i++) {
+        NSString *fn = [files objectAtIndex: i];
+        if ([[fn lowercaseString] hasSuffix: @".m3u"]) {
+            [savedListsPopup addItemWithTitle: [fn stringByDeletingPathExtension]];
+        }
+    }
+}
+
+- (void) playlistDividerDraggedToWindowX: (NSNumber *)xNum
+{
+    if (!mainWin || !playlistVisible || isFullscreen) return;
+    CGFloat winW = [[mainWin contentView] bounds].size.width;
+    CGFloat maxW = MIN(420.0, MAX(170.0, winW - 240.0));
+    CGFloat newW = winW - (CGFloat)[xNum doubleValue];
+    if (newW < 170.0) newW = 170.0;
+    if (newW > maxW) newW = maxW;
+    CGFloat rounded = floor(newW);
+    if (fabs(rounded - playlistWidth) < 1.0) return;
+    playlistWidth = rounded;
+    [self syncVideoWindowFrame];
+}
+
+- (void) playlistDividerFinishedDrag
+{
+    [[NSUserDefaults standardUserDefaults] setInteger: (NSInteger)playlistWidth forKey: @"OS7PlayerPlaylistWidth"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
+- (void) syncVideoWindowFrame
+{
+    if (!mainWin) return;
+    NSView *cv = [mainWin contentView];
+    NSRect cr = [cv bounds];
+    CGFloat barH = (isFullscreen && !fsControlsVisible) ? 0.0 : 52.0;
+    BOOL showPL = (playlistVisible && !isFullscreen && cr.size.width > 380.0);
+    CGFloat divW = showPL ? 6.0 : 0.0;
+    CGFloat plW = showPL ? MIN(playlistWidth, cr.size.width - 220.0) : 0.0;
+    if (showPL && plW < 170.0) plW = 170.0;
+    CGFloat stageW = MAX(100.0, cr.size.width - plW - divW);
+    CGFloat stageH = MAX(40.0, cr.size.height - barH);
+    CGFloat plH = MAX(40.0, cr.size.height - 52.0);
+
+    [stageView setFrame: NSMakeRect(0, barH, stageW, stageH)];
+    if (plDivider) {
+        [plDivider setHidden: !showPL];
+        if (showPL) {
+            [plDivider setFrame: NSMakeRect(stageW, 52.0, divW, plH)];
+        }
+    }
+    if (playlistPanel) {
+        [playlistPanel setHidden: !showPL];
+        if (showPL) {
+            [playlistPanel setFrame: NSMakeRect(stageW + divW, 52.0, plW, plH)];
+            if (savedListsPopup) {
+                [savedListsPopup setFrame: NSMakeRect(8, plH - 32.0, MAX(40.0, plW - 16.0), 24.0)];
+            }
+            if (playlistScroll) {
+                [playlistScroll setFrame: NSMakeRect(0, 36.0, plW, MAX(40.0, plH - 74.0))];
+                [playlistScroll tile];
+            }
+            if (addPlBtn)  [addPlBtn setFrame: NSMakeRect(8, 6, 30, 24)];
+            if (remPlBtn)  [remPlBtn setFrame: NSMakeRect(42, 6, 30, 24)];
+            if (savePlBtn) [savePlBtn setFrame: NSMakeRect(MAX(78.0, plW - 86.0), 6, 78, 24)];
+            [self _reloadPlaylistUI];
+            [playlistPanel setNeedsDisplay: YES];
+            if (savedListsPopup) [savedListsPopup setNeedsDisplay: YES];
+            if (playlistScroll)  [playlistScroll setNeedsDisplay: YES];
+            if (addPlBtn)  [addPlBtn setNeedsDisplay: YES];
+            if (remPlBtn)  [remPlBtn setNeedsDisplay: YES];
+            if (savePlBtn) [savePlBtn setNeedsDisplay: YES];
+        }
+    }
+    [stageView setNeedsDisplay: YES];
+    if (plDivider) [plDivider setNeedsDisplay: YES];
+    [cv setNeedsDisplay: YES];
+    [mainWin invalidateCursorRectsForView: plDivider];
+    [mainWin displayIfNeeded];
+
+    if (xDpy && videoXid != None) {
+        unsigned int vw = (stageW > 100) ? (unsigned int)stageW : 100;
+        unsigned int vh = (stageH > 40) ? (unsigned int)stageH : 80;
+        XMoveResizeWindow(xDpy, videoXid, 0, 0, vw, vh);
+        XFlush(xDpy);
+    }
+}
+
+- (void) _loadCoverAndMetaForPath: (NSString *)path
+{
+    NSImage *cov = nil;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    unlink([coverTmpPath UTF8String]);
+    /* Try extracting embedded album art via ffmpeg */
+    NSString *cmd = [NSString stringWithFormat:
+        @"ffmpeg -y -v error -i %@ -an -vcodec png -frames:v 1 %@ >/dev/null 2>&1",
+        os7ShellQuote(path), os7ShellQuote(coverTmpPath)];
+    if (system([cmd UTF8String]) == 0 && [fm fileExistsAtPath: coverTmpPath]) {
+        cov = [[[NSImage alloc] initWithContentsOfFile: coverTmpPath] autorelease];
+    }
+    /* Fallback: folder cover image */
+    if (!cov) {
+        NSString *dir = [path stringByDeletingLastPathComponent];
+        NSArray *cands = [NSArray arrayWithObjects: @"cover.jpg", @"cover.png", @"folder.jpg", @"front.jpg", @"Cover.jpg", @"Folder.jpg", nil];
+        NSUInteger i;
+        for (i = 0; i < [cands count]; i++) {
+            NSString *cp = [dir stringByAppendingPathComponent: [cands objectAtIndex: i]];
+            if ([fm fileExistsAtPath: cp]) {
+                cov = [[[NSImage alloc] initWithContentsOfFile: cp] autorelease];
+                if (cov) break;
+            }
+        }
+    }
+    NSString *title = [self queryMpvString: @"metadata/by-key/title"];
+    if (!title || [title length] == 0) title = [[path lastPathComponent] stringByDeletingPathExtension];
+    NSString *artist = [self queryMpvString: @"metadata/by-key/artist"];
+    NSString *album  = [self queryMpvString: @"metadata/by-key/album"];
+    NSString *sub = @"";
+    if (artist && [artist length] > 0 && album && [album length] > 0) {
+        sub = [NSString stringWithFormat: @"%@ — %@", artist, album];
+    } else if (artist && [artist length] > 0) {
+        sub = artist;
+    } else if (album && [album length] > 0) {
+        sub = album;
+    }
+    [stageView setCoverImage: cov title: title subtitle: sub];
+}
+
+- (void) _playFileAtPath: (NSString *)path addToPlaylist: (BOOL)addPL
 {
     if (!path || ![[NSFileManager defaultManager] fileExistsAtPath: path]) return;
+    if (addPL) {
+        NSUInteger existing = [playlist indexOfObject: path];
+        if (existing == NSNotFound) {
+            [playlist addObject: path];
+            playlistIdx = (NSInteger)[playlist count] - 1;
+        } else {
+            playlistIdx = (NSInteger)existing;
+        }
+        [self _reloadPlaylistUI];
+    }
+
     ASSIGN(currentFile, path);
+    isAudioOnly = os7IsAudioFile(path);
     [stageView setShowBigPlay: NO];
     [self ensureVideoChildWindow];
+    [self syncVideoWindowFrame];
     if (xDpy && videoXid != None) {
-        [self syncVideoWindowFrame];
-        XMapRaised(xDpy, videoXid);
+        if (isAudioOnly) {
+            XUnmapWindow(xDpy, videoXid);
+        } else {
+            XMapRaised(xDpy, videoXid);
+        }
         XFlush(xDpy);
     }
     [self ensureMpvRunning];
@@ -562,17 +1108,231 @@ static NSString *os7FmtTime(double secs)
     [self sendMpvCmd: @"{ \"command\": [\"set_property\", \"pause\", false] }" expectReply: NO];
     isPaused = NO;
     [playBtn setKind: OS7IconPause];
+    [stageView setAudioMode: isAudioOnly playing: YES];
     [mainWin setTitle: [NSString stringWithFormat: @"%@ — %@", OS7L(@"Player", @"Player"), [path lastPathComponent]]];
+    if (isAudioOnly) {
+        [self performSelector: @selector(_loadCoverAndMetaForPath:) withObject: path afterDelay: 0.25];
+    } else {
+        [stageView setCoverImage: nil title: @"" subtitle: @""];
+    }
+}
+
+- (void) openMediaFile: (NSString *)path
+{
+    [self _playFileAtPath: path addToPlaylist: YES];
 }
 
 - (void) onOpen: (id)sender
 {
     NSOpenPanel *op = [NSOpenPanel openPanel];
-    [op setAllowsMultipleSelection: NO];
+    [op setAllowsMultipleSelection: YES];
     [op setCanChooseDirectories: NO];
     if ([op runModal] == NSOKButton && [[op filenames] count] > 0) {
-        [self openMediaFile: [[op filenames] objectAtIndex: 0]];
+        NSArray *files = [op filenames];
+        [playlist removeAllObjects];
+        [playlist addObjectsFromArray: files];
+        playlistIdx = 0;
+        [self _reloadPlaylistUI];
+        if ([files count] > 1 && !playlistVisible) {
+            playlistVisible = YES;
+            [self syncVideoWindowFrame];
+        }
+        [self _playFileAtPath: [files objectAtIndex: 0] addToPlaylist: NO];
     }
+}
+
+- (void) onAddToPlaylist: (id)sender
+{
+    NSOpenPanel *op = [NSOpenPanel openPanel];
+    [op setAllowsMultipleSelection: YES];
+    [op setCanChooseDirectories: NO];
+    if ([op runModal] == NSOKButton && [[op filenames] count] > 0) {
+        BOOL wasEmpty = ([playlist count] == 0);
+        NSArray *files = [op filenames];
+        NSUInteger i;
+        for (i = 0; i < [files count]; i++) {
+            NSString *f = [files objectAtIndex: i];
+            if ([playlist indexOfObject: f] == NSNotFound) {
+                [playlist addObject: f];
+            }
+        }
+        [self _reloadPlaylistUI];
+        if (!playlistVisible) {
+            playlistVisible = YES;
+            [self syncVideoWindowFrame];
+        }
+        if (wasEmpty && [playlist count] > 0) {
+            playlistIdx = 0;
+            [self _playFileAtPath: [playlist objectAtIndex: 0] addToPlaylist: NO];
+        }
+    }
+}
+
+- (void) onRemoveSelectedTrack: (id)sender
+{
+    NSInteger r = playlistView ? [playlistView selectedIndex] : -1;
+    if (r < 0 || r >= (NSInteger)[playlist count]) return;
+    [playlist removeObjectAtIndex: (NSUInteger)r];
+    if (playlistIdx == r) {
+        if ([playlist count] == 0) {
+            playlistIdx = -1;
+            [self onStop: nil];
+        } else {
+            if (playlistIdx >= (NSInteger)[playlist count]) playlistIdx = (NSInteger)[playlist count] - 1;
+            [self _playFileAtPath: [playlist objectAtIndex: (NSUInteger)playlistIdx] addToPlaylist: NO];
+        }
+    } else if (r < playlistIdx) {
+        playlistIdx--;
+    }
+    [self _reloadPlaylistUI];
+}
+
+- (void) _plDlgOK: (id)s     { [NSApp stopModalWithCode: NSOKButton]; }
+- (void) _plDlgCancel: (id)s { [NSApp stopModalWithCode: NSCancelButton]; }
+
+- (void) onSavePlaylist: (id)sender
+{
+    if ([playlist count] == 0) {
+        NSRunAlertPanel(OS7L(@"SavePlaylistTitle", @"Save Playlist"),
+                        OS7L(@"EmptyPlaylistHint", @"No tracks in playlist"),
+                        OS7L(@"OK", @"OK"), nil, nil);
+        return;
+    }
+    NSWindow *dlg = [[[NSWindow alloc]
+        initWithContentRect: NSMakeRect(0, 0, 340, 126)
+                  styleMask: NSTitledWindowMask
+                    backing: NSBackingStoreBuffered
+                      defer: NO] autorelease];
+    [dlg setTitle: OS7L(@"SavePlaylistTitle", @"Save Playlist")];
+    NSView *dcv = [dlg contentView];
+
+    NSTextField *lbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 86, 308, 22)] autorelease];
+    [lbl setStringValue: OS7L(@"PlaylistNamePrompt", @"Playlist name:")];
+    [lbl setBezeled: NO]; [lbl setDrawsBackground: NO]; [lbl setEditable: NO];
+    [dcv addSubview: lbl];
+
+    NSTextField *tf = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 54, 308, 24)] autorelease];
+    [tf setStringValue: @"My Playlist"];
+    [dcv addSubview: tf];
+
+    NSButton *cb = [[[NSButton alloc] initWithFrame: NSMakeRect(148, 14, 84, 26)] autorelease];
+    [cb setTitle: OS7L(@"Cancel", @"Cancel")];
+    [cb setTarget: self]; [cb setAction: @selector(_plDlgCancel:)];
+    [dcv addSubview: cb];
+
+    NSButton *ob = [[[NSButton alloc] initWithFrame: NSMakeRect(240, 14, 84, 26)] autorelease];
+    [ob setTitle: OS7L(@"SaveBtn", @"Save")];
+    [ob setKeyEquivalent: @"\r"];
+    [ob setTarget: self]; [ob setAction: @selector(_plDlgOK:)];
+    [dcv addSubview: ob];
+
+    [dlg center];
+    [dlg makeFirstResponder: tf];
+    NSInteger res = [NSApp runModalForWindow: dlg];
+    NSString *name = (res == NSOKButton)
+        ? [[tf stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]]
+        : nil;
+    [dlg orderOut: nil];
+    if (!name || [name length] == 0) return;
+
+    name = [name stringByReplacingOccurrencesOfString: @"/" withString: @"-"];
+    NSString *dst = [[self _playlistsDir] stringByAppendingPathComponent: [name stringByAppendingString: @".m3u"]];
+    NSMutableString *m3u = [NSMutableString stringWithString: @"#EXTM3U\n"];
+    NSUInteger i;
+    for (i = 0; i < [playlist count]; i++) {
+        [m3u appendFormat: @"%@\n", [playlist objectAtIndex: i]];
+    }
+    [m3u writeToFile: dst atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+    [self _refreshSavedPlaylistsPopup];
+    [savedListsPopup selectItemWithTitle: name];
+}
+
+- (void) onSelectSavedPlaylist: (id)sender
+{
+    NSInteger idx = [savedListsPopup indexOfSelectedItem];
+    if (idx <= 0) return;
+    NSString *name = [savedListsPopup titleOfSelectedItem];
+    NSString *src = [[self _playlistsDir] stringByAppendingPathComponent: [name stringByAppendingString: @".m3u"]];
+    NSString *txt = [NSString stringWithContentsOfFile: src encoding: NSUTF8StringEncoding error: NULL];
+    if (!txt) return;
+    NSArray *lines = [txt componentsSeparatedByString: @"\n"];
+    NSMutableArray *loaded = [NSMutableArray array];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSUInteger i;
+    for (i = 0; i < [lines count]; i++) {
+        NSString *ln = [[lines objectAtIndex: i] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if ([ln length] == 0 || [ln hasPrefix: @"#"]) continue;
+        if ([fm fileExistsAtPath: ln]) [loaded addObject: ln];
+    }
+    if ([loaded count] > 0) {
+        [playlist removeAllObjects];
+        [playlist addObjectsFromArray: loaded];
+        playlistIdx = 0;
+        [self _reloadPlaylistUI];
+        [self _playFileAtPath: [playlist objectAtIndex: 0] addToPlaylist: NO];
+    }
+}
+
+- (void) onTogglePlaylist: (id)sender
+{
+    playlistVisible = !playlistVisible;
+    if (playlistVisible) [self _refreshSavedPlaylistsPopup];
+    [self syncVideoWindowFrame];
+}
+
+- (void) onPrevTrack: (id)sender
+{
+    if ([playlist count] <= 1) { [self onRewind: sender]; return; }
+    if (playlistIdx > 0) playlistIdx--;
+    else playlistIdx = (NSInteger)[playlist count] - 1;
+    [self _reloadPlaylistUI];
+    [self _playFileAtPath: [playlist objectAtIndex: (NSUInteger)playlistIdx] addToPlaylist: NO];
+}
+
+- (void) onNextTrack: (id)sender
+{
+    if ([playlist count] <= 1) { [self onForward: sender]; return; }
+    if (playlistIdx + 1 < (NSInteger)[playlist count]) playlistIdx++;
+    else playlistIdx = 0;
+    [self _reloadPlaylistUI];
+    [self _playFileAtPath: [playlist objectAtIndex: (NSUInteger)playlistIdx] addToPlaylist: NO];
+}
+
+- (void) onShowMediaInfo: (id)sender
+{
+    if (!currentFile) {
+        NSRunAlertPanel(OS7L(@"MediaInfoTitle", @"Media Information"),
+                        OS7L(@"NoMediaLoaded", @"No media file is currently loaded."),
+                        OS7L(@"OK", @"OK"), nil, nil);
+        return;
+    }
+    NSString *vCodec = [self queryMpvString: @"video-codec"] ?: @"—";
+    NSString *aCodec = [self queryMpvString: @"audio-codec-name"] ?: @"—";
+    double vw = [self queryMpvDouble: @"video-params/w"];
+    double vh = [self queryMpvDouble: @"video-params/h"];
+    double sr = [self queryMpvDouble: @"audio-params/samplerate"];
+    NSString *artist = [self queryMpvString: @"metadata/by-key/artist"];
+    NSString *album  = [self queryMpvString: @"metadata/by-key/album"];
+
+    NSMutableString *info = [NSMutableString string];
+    [info appendFormat: @"%@: %@\n", OS7L(@"FileLabel", @"File"), [currentFile lastPathComponent]];
+    [info appendFormat: @"%@: %@\n", OS7L(@"DurationLabel", @"Duration"), os7FmtTime(durationSecs)];
+    if (artist && [artist length] > 0) [info appendFormat: @"%@: %@\n", OS7L(@"ArtistLabel", @"Artist"), artist];
+    if (album && [album length] > 0)   [info appendFormat: @"%@: %@\n", OS7L(@"AlbumLabel", @"Album"), album];
+    if (vw > 0 && vh > 0) {
+        [info appendFormat: @"%@: %.0fx%.0f (%@)\n", OS7L(@"VideoLabel", @"Video"), vw, vh, vCodec];
+    }
+    if (sr > 0) {
+        [info appendFormat: @"%@: %@ (%.0f Hz)", OS7L(@"AudioLabel", @"Audio"), aCodec, sr];
+    } else {
+        [info appendFormat: @"%@: %@", OS7L(@"AudioLabel", @"Audio"), aCodec];
+    }
+    NSRunAlertPanel(OS7L(@"MediaInfoTitle", @"Media Information"), info, OS7L(@"OK", @"OK"), nil, nil);
+}
+
+- (void) onEscapeKey
+{
+    if (isFullscreen) [self onFullscreen: nil];
 }
 
 - (void) onPlayPause: (id)sender
@@ -586,12 +1346,14 @@ static NSString *os7FmtTime(double secs)
                        isPaused ? @"true" : @"false"]
          expectReply: NO];
     [playBtn setKind: (isPaused ? OS7IconPlay : OS7IconPause)];
+    [stageView setAudioMode: isAudioOnly playing: !isPaused];
 }
 
 - (void) onStop: (id)sender
 {
     [self sendMpvCmd: @"{ \"command\": [\"stop\"] }" expectReply: NO];
     isPaused = YES;
+    isAudioOnly = NO;
     [playBtn setKind: OS7IconPlay];
     [seekBar setFraction: 0.0];
     [timeLabel setStringValue: @"00:00 / 00:00"];
@@ -599,6 +1361,7 @@ static NSString *os7FmtTime(double secs)
         XUnmapWindow(xDpy, videoXid);
         XFlush(xDpy);
     }
+    [stageView setAudioMode: NO playing: NO];
     [stageView setShowBigPlay: YES];
 }
 
@@ -642,6 +1405,8 @@ static NSString *os7FmtTime(double secs)
     Window mw = os7ResolveX11Window(xDpy, mainWin);
     if (xDpy && mw != None) {
         isFullscreen = !isFullscreen;
+        fsControlsVisible = !isFullscreen;
+        fsLastHoverTime = [NSDate timeIntervalSinceReferenceDate];
         Atom wmState = XInternAtom(xDpy, "_NET_WM_STATE", False);
         Atom fsAtom  = XInternAtom(xDpy, "_NET_WM_STATE_FULLSCREEN", False);
         XEvent ev;
@@ -663,17 +1428,72 @@ static NSString *os7FmtTime(double secs)
     if (!isFullscreen) {
         savedWinFrame = [mainWin frame];
         NSRect sr = os7LiveScreenFrame();
-        [mainWin setFrame: NSMakeRect(sr.origin.x, sr.origin.y, sr.size.width, sr.size.height - 24) display: YES];
+        [mainWin setFrame: NSMakeRect(sr.origin.x, sr.origin.y, sr.size.width, sr.size.height) display: YES];
         isFullscreen = YES;
+        fsControlsVisible = NO;
     } else {
         [mainWin setFrame: savedWinFrame display: YES];
         isFullscreen = NO;
+        fsControlsVisible = YES;
     }
     [self syncVideoWindowFrame];
 }
 
+- (void) onVizAndXEventTick: (NSTimer *)t
+{
+    if (xDpy && videoXid != None) {
+        while (XPending(xDpy) > 0) {
+            XEvent xev;
+            XNextEvent(xDpy, &xev);
+            if (xev.type == ButtonPress && xev.xbutton.button == 1) {
+                NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+                if ((now - lastVideoClickTime) < 0.35) {
+                    lastVideoClickTime = 0.0;
+                    [self onFullscreen: nil];
+                } else {
+                    lastVideoClickTime = now;
+                    [self onPlayPause: nil];
+                }
+            } else if (xev.type == KeyPress) {
+                KeySym ks = XLookupKeysym(&xev.xkey, 0);
+                if (ks == XK_space) {
+                    [self onPlayPause: nil];
+                } else if (ks == XK_Escape) {
+                    [self onEscapeKey];
+                } else if (ks == XK_f || ks == XK_F) {
+                    [self onFullscreen: nil];
+                } else if (ks == XK_Left) {
+                    [self onRewind: nil];
+                } else if (ks == XK_Right) {
+                    [self onForward: nil];
+                }
+            }
+        }
+    }
+    if (isAudioOnly) {
+        [stageView stepVisualizer];
+    }
+}
+
 - (void) onPollTick: (NSTimer *)t
 {
+    if (isFullscreen) {
+        NSPoint mp = [NSEvent mouseLocation];
+        NSRect wf = [mainWin frame];
+        NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+        BOOL nearBottom = (mp.y <= wf.origin.y + 64.0 &&
+                           mp.x >= wf.origin.x && mp.x <= NSMaxX(wf));
+        if (nearBottom) {
+            fsLastHoverTime = now;
+            if (!fsControlsVisible) {
+                fsControlsVisible = YES;
+                [self syncVideoWindowFrame];
+            }
+        } else if (fsControlsVisible && (now - fsLastHoverTime) >= 2.0) {
+            fsControlsVisible = NO;
+            [self syncVideoWindowFrame];
+        }
+    }
     if (!mpvTask || ![mpvTask isRunning] || !currentFile) return;
     double d = [self queryMpvDouble: @"duration"];
     double p = [self queryMpvDouble: @"time-pos"];
@@ -682,6 +1502,11 @@ static NSString *os7FmtTime(double secs)
     if (durationSecs > 0) {
         [seekBar setFraction: (posSecs / durationSecs)];
         [timeLabel setStringValue: [NSString stringWithFormat: @"%@ / %@", os7FmtTime(posSecs), os7FmtTime(durationSecs)]];
+    }
+    if (!isPaused && [playlist count] > 1 && [self queryMpvBool: @"eof-reached"]) {
+        if (playlistIdx + 1 < (NSInteger)[playlist count]) {
+            [self onNextTrack: nil];
+        }
     }
 }
 
@@ -700,6 +1525,11 @@ static NSString *os7FmtTime(double secs)
     NSMenuItem *fileItem = [mainMenu addItemWithTitle: OS7L(@"File", @"File") action: NULL keyEquivalent: @""];
     NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: OS7L(@"File", @"File")] autorelease];
     [[fileMenu addItemWithTitle: OS7L(@"OpenMedia", @"Open Media...") action: @selector(onOpen:) keyEquivalent: @"o"] setTarget: self];
+    [[fileMenu addItemWithTitle: OS7L(@"AddToPlaylist", @"Add to Playlist...") action: @selector(onAddToPlaylist:) keyEquivalent: @"O"] setTarget: self];
+    [[fileMenu addItemWithTitle: OS7L(@"SavePlaylistMenu", @"Save Playlist...") action: @selector(onSavePlaylist:) keyEquivalent: @"s"] setTarget: self];
+    [fileMenu addItem: [NSMenuItem separatorItem]];
+    [[fileMenu addItemWithTitle: OS7L(@"MediaInfoMenu", @"Media Information...") action: @selector(onShowMediaInfo:) keyEquivalent: @"i"] setTarget: self];
+    [[fileMenu addItemWithTitle: OS7L(@"TogglePlaylist", @"Show / Hide Playlist") action: @selector(onTogglePlaylist:) keyEquivalent: @"l"] setTarget: self];
     [fileMenu addItem: [NSMenuItem separatorItem]];
     [fileMenu addItemWithTitle: OS7L(@"Close Window", @"Close Window") action: @selector(performClose:) keyEquivalent: @"w"];
     [fileItem setSubmenu: fileMenu];
@@ -708,6 +1538,9 @@ static NSString *os7FmtTime(double secs)
     NSMenu *playMenu = [[[NSMenu alloc] initWithTitle: OS7L(@"Playback", @"Playback")] autorelease];
     [[playMenu addItemWithTitle: OS7L(@"PlayPause", @"Play / Pause") action: @selector(onPlayPause:) keyEquivalent: @" "] setTarget: self];
     [[playMenu addItemWithTitle: OS7L(@"Stop", @"Stop") action: @selector(onStop:) keyEquivalent: @""] setTarget: self];
+    [[playMenu addItemWithTitle: OS7L(@"PrevTrack", @"Previous Track") action: @selector(onPrevTrack:) keyEquivalent: @""] setTarget: self];
+    [[playMenu addItemWithTitle: OS7L(@"NextTrack", @"Next Track") action: @selector(onNextTrack:) keyEquivalent: @""] setTarget: self];
+    [playMenu addItem: [NSMenuItem separatorItem]];
     [[playMenu addItemWithTitle: OS7L(@"Rewind10s", @"Rewind 10s") action: @selector(onRewind:) keyEquivalent: @""] setTarget: self];
     [[playMenu addItemWithTitle: OS7L(@"Forward10s", @"Forward 10s") action: @selector(onForward:) keyEquivalent: @""] setTarget: self];
     [playMenu addItem: [NSMenuItem separatorItem]];
@@ -731,16 +1564,18 @@ static NSString *os7FmtTime(double secs)
 {
     [self setupMenu];
 
-    NSRect sr = [[NSScreen mainScreen] frame];
-    CGFloat w = 640.0, h = 420.0;
-    mainWin = [[NSWindow alloc]
-        initWithContentRect: NSMakeRect((sr.size.width - w) / 2.0, (sr.size.height - h) / 2.0, w, h)
+    NSRect sr = os7LiveScreenFrame();
+    CGFloat w = 680.0, h = 440.0;
+    mainWin = [[OS7PlayerWindow alloc]
+        initWithContentRect: NSMakeRect(sr.origin.x + (sr.size.width - w) / 2.0,
+                                        sr.origin.y + (sr.size.height - h) / 2.0, w, h)
                   styleMask: NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask
                     backing: NSBackingStoreBuffered
                       defer: NO];
+    [mainWin setKeyHandler: self];
     [mainWin setTitle: OS7L(@"Player", @"Player")];
     [mainWin setReleasedWhenClosed: NO];
-    [mainWin setMinSize: NSMakeSize(400, 260)];
+    [mainWin setMinSize: NSMakeSize(440, 280)];
     [mainWin setDelegate: (id)self];
 
     NSView *cv = [mainWin contentView];
@@ -751,6 +1586,60 @@ static NSString *os7FmtTime(double secs)
     [stageView setTarget: self action: @selector(onPlayPause:)];
     [stageView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
     [cv addSubview: stageView];
+
+    /* Sürüklenebilir genişlik ayırıcı (6px) */
+    plDivider = [[OS7PlaylistDivider alloc] initWithFrame: NSMakeRect(w - playlistWidth - 6, 52, 6, h - 52)];
+    [plDivider setDelegate: self];
+    [plDivider setAutoresizingMask: NSViewMinXMargin | NSViewHeightSizable];
+    [plDivider setHidden: YES];
+    [cv addSubview: plDivider];
+
+    /* Sağda estetik karanlık Oynatma Listesi paneli (kayıtlı listeler + parça listesi + alt araç çubuğu) */
+    playlistPanel = [[OS7DarkPanelView alloc] initWithFrame: NSMakeRect(w - playlistWidth, 52, playlistWidth, h - 52)];
+    [playlistPanel setAutoresizingMask: NSViewNotSizable];
+    [playlistPanel setHidden: YES];
+
+    CGFloat pw = playlistWidth, ph = h - 52;
+
+    savedListsPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(8, ph - 32, pw - 16, 24) pullsDown: NO] autorelease];
+    [savedListsPopup setTarget: self];
+    [savedListsPopup setAction: @selector(onSelectSavedPlaylist:)];
+    [savedListsPopup setAutoresizingMask: NSViewNotSizable];
+    [playlistPanel addSubview: savedListsPopup];
+    [self _refreshSavedPlaylistsPopup];
+
+    playlistScroll = [[NSScrollView alloc] initWithFrame: NSMakeRect(0, 36, pw, MAX(40.0, ph - 74.0))];
+    [playlistScroll setHasVerticalScroller: YES];
+    [playlistScroll setBorderType: NSNoBorder];
+    [playlistScroll setDrawsBackground: YES];
+    [playlistScroll setBackgroundColor: [NSColor colorWithCalibratedRed: 0.11 green: 0.12 blue: 0.15 alpha: 1.0]];
+    [playlistScroll setAutoresizingMask: NSViewNotSizable];
+
+    playlistView = [[[OS7PlaylistListView alloc] initWithFrame: NSMakeRect(0, 0, pw - 16, MAX(40.0, ph - 74.0))] autorelease];
+    [playlistView setTarget: self playAction: @selector(onPlaylistClick:)];
+    [playlistView setAutoresizingMask: NSViewWidthSizable];
+    [playlistScroll setDocumentView: playlistView];
+    [playlistPanel addSubview: playlistScroll];
+
+    addPlBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(8, 6, 30, 24)] autorelease];
+    [addPlBtn setTitle: @"+"];
+    [addPlBtn setTarget: self]; [addPlBtn setAction: @selector(onAddToPlaylist:)];
+    [addPlBtn setAutoresizingMask: NSViewNotSizable];
+    [playlistPanel addSubview: addPlBtn];
+
+    remPlBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(42, 6, 30, 24)] autorelease];
+    [remPlBtn setTitle: @"-"];
+    [remPlBtn setTarget: self]; [remPlBtn setAction: @selector(onRemoveSelectedTrack:)];
+    [remPlBtn setAutoresizingMask: NSViewNotSizable];
+    [playlistPanel addSubview: remPlBtn];
+
+    savePlBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(pw - 86, 6, 78, 24)] autorelease];
+    [savePlBtn setTitle: OS7L(@"SaveBtn", @"Save")];
+    [savePlBtn setTarget: self]; [savePlBtn setAction: @selector(onSavePlaylist:)];
+    [savePlBtn setAutoresizingMask: NSViewNotSizable];
+    [playlistPanel addSubview: savePlBtn];
+
+    [cv addSubview: playlistPanel];
 
     /* Alt beyaz kontrol şeridi (40px) + üstünde tam genişlikte 12px ilerleme çubuğu */
     NSBox *ctrlBar = [[[NSBox alloc] initWithFrame: NSMakeRect(0, 0, w, 40)] autorelease];
@@ -770,7 +1659,7 @@ static NSString *os7FmtTime(double secs)
 
     /* Sol simgesel kontrol grubu: |<   >   >|   Ses + Ses Çubuğu */
     OS7MediaIconBtn *rewBtn = [[[OS7MediaIconBtn alloc] initWithFrame: NSMakeRect(12, 6, 28, 28) kind: OS7IconRewind] autorelease];
-    [rewBtn setTarget: self action: @selector(onRewind:)];
+    [rewBtn setTarget: self action: @selector(onPrevTrack:)];
     [cv addSubview: rewBtn];
 
     playBtn = [[[OS7MediaIconBtn alloc] initWithFrame: NSMakeRect(46, 6, 28, 28) kind: OS7IconPlay] autorelease];
@@ -778,7 +1667,7 @@ static NSString *os7FmtTime(double secs)
     [cv addSubview: playBtn];
 
     OS7MediaIconBtn *fwdBtn = [[[OS7MediaIconBtn alloc] initWithFrame: NSMakeRect(80, 6, 28, 28) kind: OS7IconForward] autorelease];
-    [fwdBtn setTarget: self action: @selector(onForward:)];
+    [fwdBtn setTarget: self action: @selector(onNextTrack:)];
     [cv addSubview: fwdBtn];
 
     muteBtn = [[[OS7MediaIconBtn alloc] initWithFrame: NSMakeRect(124, 6, 28, 28) kind: OS7IconVolume] autorelease];
@@ -791,8 +1680,8 @@ static NSString *os7FmtTime(double secs)
     [volBar setTarget: self action: @selector(onVolume:)];
     [cv addSubview: volBar];
 
-    /* Sağ grup: Süre + Dosya Aç + Tam Ekran */
-    timeLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(w - 184, 11, 108, 18)] autorelease];
+    /* Sağ grup: Süre + Bilgi + Oynatma Listesi + Dosya Aç + Tam Ekran */
+    timeLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(w - 248, 11, 108, 18)] autorelease];
     [timeLabel setBezeled: NO]; [timeLabel setDrawsBackground: NO];
     [timeLabel setEditable: NO]; [timeLabel setSelectable: NO];
     [timeLabel setAlignment: NSRightTextAlignment];
@@ -801,6 +1690,16 @@ static NSString *os7FmtTime(double secs)
     [timeLabel setStringValue: @"00:00 / 00:00"];
     [timeLabel setAutoresizingMask: NSViewMinXMargin | NSViewMaxYMargin];
     [cv addSubview: timeLabel];
+
+    OS7MediaIconBtn *infoBtn = [[[OS7MediaIconBtn alloc] initWithFrame: NSMakeRect(w - 132, 6, 28, 28) kind: OS7IconInfo] autorelease];
+    [infoBtn setTarget: self action: @selector(onShowMediaInfo:)];
+    [infoBtn setAutoresizingMask: NSViewMinXMargin | NSViewMaxYMargin];
+    [cv addSubview: infoBtn];
+
+    OS7MediaIconBtn *plBtn = [[[OS7MediaIconBtn alloc] initWithFrame: NSMakeRect(w - 100, 6, 28, 28) kind: OS7IconPlaylist] autorelease];
+    [plBtn setTarget: self action: @selector(onTogglePlaylist:)];
+    [plBtn setAutoresizingMask: NSViewMinXMargin | NSViewMaxYMargin];
+    [cv addSubview: plBtn];
 
     OS7MediaIconBtn *openBtn = [[[OS7MediaIconBtn alloc] initWithFrame: NSMakeRect(w - 68, 6, 28, 28) kind: OS7IconOpen] autorelease];
     [openBtn setTarget: self action: @selector(onOpen:)];
@@ -820,13 +1719,42 @@ static NSString *os7FmtTime(double secs)
                                                selector: @selector(onPollTick:)
                                                userInfo: nil
                                                 repeats: YES];
+    vizTimer = [NSTimer scheduledTimerWithTimeInterval: 0.08
+                                                target: self
+                                              selector: @selector(onVizAndXEventTick:)
+                                              userInfo: nil
+                                               repeats: YES];
 
     NSArray *args = [[NSProcessInfo processInfo] arguments];
     if ([args count] > 1) {
-        NSString *arg = [args objectAtIndex: 1];
-        if (![arg hasPrefix: @"-"]) {
-            [self openMediaFile: arg];
+        NSMutableArray *initFiles = [NSMutableArray array];
+        NSUInteger ai;
+        for (ai = 1; ai < [args count]; ai++) {
+            NSString *arg = [args objectAtIndex: ai];
+            if (![arg hasPrefix: @"-"] && [[NSFileManager defaultManager] fileExistsAtPath: arg]) {
+                [initFiles addObject: arg];
+            }
         }
+        if ([initFiles count] > 0) {
+            [playlist addObjectsFromArray: initFiles];
+            playlistIdx = 0;
+            [self _reloadPlaylistUI];
+            if ([initFiles count] > 1) {
+                playlistVisible = YES;
+                [self syncVideoWindowFrame];
+            }
+            [self _playFileAtPath: [initFiles objectAtIndex: 0] addToPlaylist: NO];
+        }
+    }
+}
+
+- (void) onPlaylistClick: (NSNumber *)rowNum
+{
+    NSInteger r = [rowNum integerValue];
+    if (r >= 0 && r < (NSInteger)[playlist count] && r != playlistIdx) {
+        playlistIdx = r;
+        [self _reloadPlaylistUI];
+        [self _playFileAtPath: [playlist objectAtIndex: (NSUInteger)r] addToPlaylist: NO];
     }
 }
 
