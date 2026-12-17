@@ -850,8 +850,8 @@ static void puntaSetBacklightPct(int pct)
             NSString *bStr = [NSString stringWithFormat: @"%d%%", batPct];
             [bStr drawAtPoint: NSMakePoint(bx + 22.0, 5.0) withAttributes: kbAttrs];
         } else {
-            /* AC Güç Sembolü (pil yoksa her zaman görünür) */
-            NSImage *pwrSym = puntaLoadNamedIcon(@"power", YES);
+            /* Güç / Pil İkonu (Denetim Masası pref_power ikonu; yoksa vektör AC fiş) */
+            NSImage *pwrSym = puntaLoadNamedIcon(@"pref_power", YES);
             if (pwrSym) {
                 [pwrSym drawInRect: NSMakeRect(clockRectX - 104.0, (b.size.height - 16.0) / 2.0, 16.0, 16.0)
                           fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];

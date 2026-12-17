@@ -468,15 +468,15 @@ def test_regressions():
     # ISO builder safety check
     iso_sh = os.path.join(ROOT, "iso/build_punta_iso.sh")
     itxt = open(iso_sh, errors="replace").read()
-    if "verify_chroot_unmounted" in itxt and "(\n        set +e" in itxt and "SRC_BACKEND_SHA" in itxt and "sha256sum \"$ISO_PATH\" > \"$ISO_PATH.sha256\"" in itxt:
-        ok("iso/build_punta_iso.sh isolates cleanup set +e, verifies unmounts, checks backend SHA & emits .sha256")
+    if "verify_chroot_unmounted" in itxt and "(\n        set +e" in itxt and "SRC_BACKEND_SHA" in itxt and 'cd "$OUT_DIR" && sha256sum "$(basename "$ISO_PATH")"' in itxt:
+        ok("iso/build_punta_iso.sh isolates cleanup set +e, verifies unmounts, checks backend SHA & emits relative .sha256")
     else:
-        fail("iso/build_punta_iso.sh missing subshell cleanup, unmount verification, or SHA-256 check")
+        fail("iso/build_punta_iso.sh missing subshell cleanup, unmount verification, or relative SHA-256 check")
 
-    # Live ESP selection test: plain FAT data partition must NEVER beat real ESP
-    m_efi = re.search(r'(part_path\(\) \{[\s\S]*?find_efi_part\(\) \{[\s\S]*?\n\})', btxt)
+    # Live ESP selection test: plain FAT data partition must NEVER beat real ESP, and parted fallback must handle all flag orders
+    m_efi = re.search(r'(part_path\(\) \{[\s\S]*?is_valid_efi_part\(\) \{[\s\S]*?\n\})', btxt)
     if not m_efi:
-        fail("Could not locate find_efi_part helper in punta-install-backend")
+        fail("Could not locate find_efi_part / is_valid_efi_part helpers in punta-install-backend")
     else:
         efi_test = (
             m_efi.group(1) + "\n"
@@ -492,6 +492,26 @@ def test_regressions():
             ok("find_efi_part selects real ESP (/dev/vda2) and skips plain FAT data partition (/dev/vda1)")
         else:
             fail(f"find_efi_part returned '{r_efi.stdout.strip()}' instead of '/dev/vda2' (rc={r_efi.returncode})")
+
+        parted_ok = True
+        for flags in ("boot, esp;", "esp;", "esp, boot;"):
+            p_test = (
+                m_efi.group(1) + "\n"
+                "lsblk() { return 0; }\n"
+                f"parted() {{ printf '1:1MiB:513MiB:512MiB:fat32:EFI:{flags}\\n'; }}\n"
+                "find_efi_part /dev/vda\n"
+            )
+            r_p = subprocess.run(["bash", "-euo", "pipefail", "-c", p_test], capture_output=True, text=True)
+            if r_p.returncode != 0 or r_p.stdout.strip() != "/dev/vda1":
+                fail(f"find_efi_part parted fallback failed for flags '{flags}' (got '{r_p.stdout.strip()}')")
+                parted_ok = False
+        if parted_ok:
+            ok("find_efi_part parted fallback handles 'boot, esp;', 'esp;', and 'esp, boot;'")
+
+        if "is_valid_efi_part \"$_FSTAB_DEV\" \"$TARGET_DISK\"" in btxt:
+            ok("punta-install-backend strictly validates fstab /boot/efi candidate before mounting")
+        else:
+            fail("punta-install-backend does not validate fstab /boot/efi candidate")
 
     if btxt.count("require_uefi_esp") >= 4 and "getent passwd \"$USERNAME\"" in btxt:
         ok("punta-install-backend checks UEFI ESP and system account collisions before formatting")

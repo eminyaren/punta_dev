@@ -225,7 +225,7 @@ cat > "$STAGE_DIR/boot/grub/grub.cfg" <<'EOF'
 set default=0
 set timeout=5
 
-menuentry "Punta OS Live (Graphical — VirtualBox / QEMU / PC)" {
+menuentry "Punta OS Live (Graphical - VirtualBox / QEMU / PC)" {
     linux /live/vmlinuz boot=live components quiet splash loglevel=3 vt.global_cursor_default=0
     initrd /live/initrd.img
 }
@@ -251,7 +251,7 @@ if [ "$SRC_BACKEND_SHA" != "$CHR_BACKEND_SHA" ]; then
     exit 1
 fi
 
-sha256sum "$ISO_PATH" > "$ISO_PATH.sha256"
+(cd "$OUT_DIR" && sha256sum "$(basename "$ISO_PATH")" > "$(basename "$ISO_PATH").sha256")
 if [ -n "${SUDO_USER:-}" ] && id -u "$SUDO_USER" >/dev/null 2>&1; then
     chown "$SUDO_USER:$SUDO_USER" "$ISO_PATH" "$ISO_PATH.sha256" 2>/dev/null || true
 fi

@@ -181,10 +181,25 @@ find_efi_part() {
     ' || true)
     if [ -z "$esp" ]; then
         local esp_num
-        esp_num=$(parted -sm "$disk" print 2>/dev/null | awk -F: '$7 ~ /(^|[, ])esp($|[, ])/ && $5 ~ /fat/ { print $1; exit }' || true)
+        esp_num=$(parted -sm "$disk" print 2>/dev/null | awk -F: '{ sub(/;$/, "", $7); if ($7 ~ /(^|[, ])esp($|[, ])/ && $5 ~ /fat/) { print $1; exit } }' || true)
         [ -n "$esp_num" ] && esp=$(part_path "$disk" "$esp_num")
     fi
     echo "$esp"
+}
+
+is_valid_efi_part() {
+    local part="$1" expected_disk="$2"
+    [ -b "$part" ] || return 1
+    local pk fs pt
+    pk=$(lsblk -no PKNAME "$part" 2>/dev/null | head -n1 || true)
+    [ -n "$pk" ] && [ "/dev/$pk" = "$expected_disk" ] || return 1
+    read -r fs pt < <(lsblk -lno FSTYPE,PARTTYPE "$part" 2>/dev/null | head -n1)
+    fs=$(printf '%s' "${fs:-}" | tr '[:upper:]' '[:lower:]')
+    pt=$(printf '%s' "${pt:-}" | tr '[:upper:]' '[:lower:]')
+    if [ "$fs" = "vfat" ] && { [ "$pt" = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" ] || [ "$pt" = "0xef" ]; }; then
+        return 0
+    fi
+    return 1
 }
 
 require_uefi_esp() {
@@ -392,19 +407,6 @@ elif [ "$INSTALL_MODE" = "alongside" ]; then
     fi
 
     CUR_START="$FREE_START_MB"
-    if [ -z "$EFI_PART" ] && [ -d /sys/firmware/efi ]; then
-        EFI_END=$((CUR_START + 512))
-        parted -s "$TARGET_DISK" mkpart "$MKPART_EFI_NAME" fat32 "${CUR_START}MiB" "${EFI_END}MiB"
-        partprobe "$TARGET_DISK" 2>/dev/null || true
-        udevadm settle 2>/dev/null || sleep 1
-        EFI_PART=$(comm -13 <(printf '%s\n' "$BEFORE_PARTS" | sort) <(lsblk -lnpo NAME "$TARGET_DISK" | tail -n +2 | sort) | head -n1)
-        _EFINUM=$(echo "$EFI_PART" | grep -oE '[0-9]+$')
-        [ -n "$_EFINUM" ] && parted -s "$TARGET_DISK" set "$_EFINUM" esp on || true
-        FORMAT_EFI="1"
-        BEFORE_PARTS=$(lsblk -lnpo NAME "$TARGET_DISK" | tail -n +2)
-        CUR_START="$EFI_END"
-    fi
-
     if [ "$CREATE_RECOVERY" = "1" ]; then
         prog 23 "Creating 2 GB Punta Recovery and root partitions in free space..."
         REC_END=$((CUR_START + 2048))
@@ -506,14 +508,22 @@ if [ "$INSTALL_MODE" = "upgrade" ]; then
     else
         prog 26 "Mounting existing Punta OS partition (preserving all user files)..."
         mount "$ROOT_PART" "$TARGET_MNT"
-        # Prefer target system's recorded /boot/efi entry from /etc/fstab if valid
+        # Prefer target system's recorded /boot/efi entry from /etc/fstab ONLY after strict ESP + disk validation
         if [ -f "$TARGET_MNT/etc/fstab" ]; then
             _FSTAB_EFI=$(awk '!/^[[:space:]]*#/ && $2 == "/boot/efi" { print $1; exit }' "$TARGET_MNT/etc/fstab" || true)
+            _FSTAB_DEV=""
             if [[ "$_FSTAB_EFI" =~ ^UUID= ]]; then
                 _FSTAB_DEV=$(blkid -U "${_FSTAB_EFI#UUID=}" 2>/dev/null || true)
-                [ -b "$_FSTAB_DEV" ] && EFI_PART="$_FSTAB_DEV"
-            elif [ -b "$_FSTAB_EFI" ]; then
-                EFI_PART="$_FSTAB_EFI"
+            elif [ -n "$_FSTAB_EFI" ]; then
+                _FSTAB_DEV="$_FSTAB_EFI"
+            fi
+            if [ -n "$_FSTAB_EFI" ]; then
+                if [ -n "$_FSTAB_DEV" ] && is_valid_efi_part "$_FSTAB_DEV" "$TARGET_DISK"; then
+                    EFI_PART="$_FSTAB_DEV"
+                else
+                    echo "ERROR: Target /etc/fstab /boot/efi entry ('$_FSTAB_EFI' -> '${_FSTAB_DEV:-missing}') is not a valid EFI System Partition on $TARGET_DISK. Aborting safely." >&2
+                    exit 1
+                fi
             fi
         fi
         if [ -n "$EFI_PART" ]; then

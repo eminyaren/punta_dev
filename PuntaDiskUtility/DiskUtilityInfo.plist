@@ -1,0 +1,7 @@
+{
+    ApplicationName = "DiskUtility";
+    ApplicationDescription = "Punta OS Disk & Partition Manager";
+    NSExecutable = "DiskUtility";
+    NSIcon = "icon.tiff";
+    CFBundleIdentifier = "org.punta.diskutility";
+}

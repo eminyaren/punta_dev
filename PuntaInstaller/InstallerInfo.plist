@@ -1,0 +1,7 @@
+{
+    ApplicationName = "Installer";
+    ApplicationDescription = "Punta OS System Installer";
+    NSExecutable = "Installer";
+    NSIcon = "icon.tiff";
+    CFBundleIdentifier = "org.punta.installer";
+}
