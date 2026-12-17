@@ -243,9 +243,23 @@ if [ ! -s "$ISO_PATH" ]; then
     exit 1
 fi
 
+# Verify installed backend inside chroot matches source tree
+SRC_BACKEND_SHA=$(sha256sum "$REPO_ROOT/PuntaInstaller/punta-install-backend" | awk '{print $1}')
+CHR_BACKEND_SHA=$(sha256sum "$CHROOT_DIR/usr/local/sbin/punta-install-backend" | awk '{print $1}')
+if [ "$SRC_BACKEND_SHA" != "$CHR_BACKEND_SHA" ]; then
+    echo "HATA: ISO icindeki punta-install-backend ozeti kaynakla eslesmiyor!" >&2
+    exit 1
+fi
+
+sha256sum "$ISO_PATH" > "$ISO_PATH.sha256"
+if [ -n "${SUDO_USER:-}" ] && id -u "$SUDO_USER" >/dev/null 2>&1; then
+    chown "$SUDO_USER:$SUDO_USER" "$ISO_PATH" "$ISO_PATH.sha256" 2>/dev/null || true
+fi
+
 echo "============================================================"
 echo "  Punta OS Live ISO Hazir!"
-echo "  Dosya : $ISO_PATH"
+echo "  Dosya  : $ISO_PATH"
+echo "  SHA256 : $(awk '{print $1}' "$ISO_PATH.sha256")"
 echo "  Kullanici: punta  |  Parola: punta  (root: punta)"
 echo "  VirtualBox: Debian 64-bit, >= 2048 MB RAM, VMSVGA (128 MB VRAM)"
 echo "============================================================"

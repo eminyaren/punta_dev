@@ -88,6 +88,13 @@ if [ "$INSTALL_MODE" != "upgrade" ]; then
             exit 1
             ;;
     esac
+    if [ "$USERNAME" != "punta" ] && getent passwd "$USERNAME" >/dev/null 2>&1; then
+        _existing_uid=$(id -u "$USERNAME" 2>/dev/null || echo 0)
+        if [ "$_existing_uid" -lt 1000 ]; then
+            echo "ERROR: Username '$USERNAME' conflicts with an existing system account (uid $_existing_uid)." >&2
+            exit 1
+        fi
+    fi
     if [ -z "$PASSWORD" ]; then
         echo "ERROR: Password cannot be empty." >&2
         exit 1
@@ -165,6 +172,28 @@ part_path() {
     fi
 }
 
+# Strict EFI System Partition finder: requires BOTH vfat filesystem AND ESP type/flag
+find_efi_part() {
+    local disk="$1"
+    local esp
+    esp=$(lsblk -lnpo NAME,FSTYPE,PARTTYPE "$disk" 2>/dev/null | awk '
+        tolower($2) == "vfat" && (tolower($3) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" || tolower($3) == "0xef") { print $1; exit }
+    ' || true)
+    if [ -z "$esp" ]; then
+        local esp_num
+        esp_num=$(parted -sm "$disk" print 2>/dev/null | awk -F: '$7 ~ /(^|[, ])esp($|[, ])/ && $5 ~ /fat/ { print $1; exit }' || true)
+        [ -n "$esp_num" ] && esp=$(part_path "$disk" "$esp_num")
+    fi
+    echo "$esp"
+}
+
+require_uefi_esp() {
+    if [ -d /sys/firmware/efi ] && [ -z "$EFI_PART" ]; then
+        echo "ERROR: UEFI firmware detected but no valid EFI System Partition (FAT32 + ESP type/flag) was found on $TARGET_DISK. Aborting before any disk changes." >&2
+        exit 1
+    fi
+}
+
 TARGET_MNT="/run/punta-install/target"
 REC_MNT="/run/punta-install/recovery"
 SQUASH_MNT="/run/punta-install/squash"
@@ -194,8 +223,12 @@ if [ "$INSTALL_MODE" = "upgrade" ]; then
     if [ -z "$CUR_ROOT_DEV" ] || [ "$ROOT_PART" != "$CUR_ROOT_DEV" ]; then
         umount -lf "$ROOT_PART" 2>/dev/null || true
     fi
-    EFI_PART=$(lsblk -lnpo NAME,FSTYPE,PARTTYPE "$TARGET_DISK" 2>/dev/null | awk 'tolower($2)=="vfat" || tolower($3)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1; exit}' || true)
+    if [ -n "$CUR_ROOT_DEV" ] && [ "$ROOT_PART" = "$CUR_ROOT_DEV" ]; then
+        EFI_PART=$(findmnt -n -o SOURCE /boot/efi 2>/dev/null || true)
+    fi
+    [ -z "$EFI_PART" ] && EFI_PART=$(find_efi_part "$TARGET_DISK")
     REC_PART=$(lsblk -lnpo NAME,LABEL "$TARGET_DISK" 2>/dev/null | awk '$2=="PUNTA_RECOVERY" {print $1; exit}' || true)
+    require_uefi_esp
 elif [ "$INSTALL_MODE" = "partition" ]; then
     prog 5 "Validating selected target partition $TARGET_PART..."
     if [[ ! "$TARGET_PART" =~ ^/dev/(sd[a-z]+[0-9]+|vd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+|mmcblk[0-9]+p[0-9]+)$ ]] || [ ! -b "$TARGET_PART" ]; then
@@ -214,26 +247,15 @@ elif [ "$INSTALL_MODE" = "partition" ]; then
     fi
     ROOT_PART="$TARGET_PART"
     # Reuse existing EFI System Partition on TARGET_DISK without formatting
-    EFI_PART=$(lsblk -lnpo NAME,PARTTYPE,FSTYPE "$TARGET_DISK" 2>/dev/null | awk '
-        tolower($2) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" || ($3 == "vfat" && tolower($2) == "0xef") { print $1; exit }
-    ' || true)
-    if [ -z "$EFI_PART" ]; then
-        _ESP_NUM=$(parted -sm "$TARGET_DISK" print 2>/dev/null | awk -F: '$7 ~ /esp|boot/ && $5 ~ /fat/ { print $1; exit }' || true)
-        [ -n "$_ESP_NUM" ] && EFI_PART=$(part_path "$TARGET_DISK" "$_ESP_NUM")
-    fi
+    EFI_PART=$(find_efi_part "$TARGET_DISK")
+    require_uefi_esp
     CREATE_RECOVERY="0"
 elif [ "$INSTALL_MODE" = "alongside" ]; then
     prog 5 "Inspecting existing partitions on $TARGET_DISK (Dual-Boot mode)..."
 
     # Find existing EFI System Partition (never format it!)
-    EFI_PART=$(lsblk -lnpo NAME,PARTTYPE,FSTYPE "$TARGET_DISK" 2>/dev/null | awk '
-        tolower($2) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" || ($3 == "vfat" && tolower($2) == "0xef") { print $1; exit }
-    ' || true)
-    if [ -z "$EFI_PART" ]; then
-        # Fallback: parted esp flag
-        _ESP_NUM=$(parted -sm "$TARGET_DISK" print 2>/dev/null | awk -F: '$7 ~ /esp|boot/ && $5 ~ /fat/ { print $1; exit }' || true)
-        [ -n "$_ESP_NUM" ] && EFI_PART=$(part_path "$TARGET_DISK" "$_ESP_NUM")
-    fi
+    EFI_PART=$(find_efi_part "$TARGET_DISK")
+    require_uefi_esp
 
     FREE_START_MB=""
     FREE_END_MB=""
@@ -484,6 +506,16 @@ if [ "$INSTALL_MODE" = "upgrade" ]; then
     else
         prog 26 "Mounting existing Punta OS partition (preserving all user files)..."
         mount "$ROOT_PART" "$TARGET_MNT"
+        # Prefer target system's recorded /boot/efi entry from /etc/fstab if valid
+        if [ -f "$TARGET_MNT/etc/fstab" ]; then
+            _FSTAB_EFI=$(awk '!/^[[:space:]]*#/ && $2 == "/boot/efi" { print $1; exit }' "$TARGET_MNT/etc/fstab" || true)
+            if [[ "$_FSTAB_EFI" =~ ^UUID= ]]; then
+                _FSTAB_DEV=$(blkid -U "${_FSTAB_EFI#UUID=}" 2>/dev/null || true)
+                [ -b "$_FSTAB_DEV" ] && EFI_PART="$_FSTAB_DEV"
+            elif [ -b "$_FSTAB_EFI" ]; then
+                EFI_PART="$_FSTAB_EFI"
+            fi
+        fi
         if [ -n "$EFI_PART" ]; then
             mkdir -p "$TARGET_MNT/boot/efi"
             mount "$EFI_PART" "$TARGET_MNT/boot/efi"

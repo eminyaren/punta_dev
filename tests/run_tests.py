@@ -468,10 +468,47 @@ def test_regressions():
     # ISO builder safety check
     iso_sh = os.path.join(ROOT, "iso/build_punta_iso.sh")
     itxt = open(iso_sh, errors="replace").read()
-    if "verify_chroot_unmounted" in itxt and "(\n        set +e" in itxt:
-        ok("iso/build_punta_iso.sh isolates cleanup set +e in subshell and verifies unmounts before rm -rf")
+    if "verify_chroot_unmounted" in itxt and "(\n        set +e" in itxt and "SRC_BACKEND_SHA" in itxt and "sha256sum \"$ISO_PATH\" > \"$ISO_PATH.sha256\"" in itxt:
+        ok("iso/build_punta_iso.sh isolates cleanup set +e, verifies unmounts, checks backend SHA & emits .sha256")
     else:
-        fail("iso/build_punta_iso.sh missing subshell cleanup or unmount verification")
+        fail("iso/build_punta_iso.sh missing subshell cleanup, unmount verification, or SHA-256 check")
+
+    # Live ESP selection test: plain FAT data partition must NEVER beat real ESP
+    m_efi = re.search(r'(part_path\(\) \{[\s\S]*?find_efi_part\(\) \{[\s\S]*?\n\})', btxt)
+    if not m_efi:
+        fail("Could not locate find_efi_part helper in punta-install-backend")
+    else:
+        efi_test = (
+            m_efi.group(1) + "\n"
+            "lsblk() {\n"
+            "  printf '/dev/vda1 vfat ebd0a0a2-b9e5-4433-87c0-68b6b72699c7\\n'\n"
+            "  printf '/dev/vda2 vfat c12a7328-f81f-11d2-ba4b-00a0c93ec93b\\n'\n"
+            "}\n"
+            "parted() { return 1; }\n"
+            "find_efi_part /dev/vda\n"
+        )
+        r_efi = subprocess.run(["bash", "-euo", "pipefail", "-c", efi_test], capture_output=True, text=True)
+        if r_efi.returncode == 0 and r_efi.stdout.strip() == "/dev/vda2":
+            ok("find_efi_part selects real ESP (/dev/vda2) and skips plain FAT data partition (/dev/vda1)")
+        else:
+            fail(f"find_efi_part returned '{r_efi.stdout.strip()}' instead of '/dev/vda2' (rc={r_efi.returncode})")
+
+    if btxt.count("require_uefi_esp") >= 4 and "getent passwd \"$USERNAME\"" in btxt:
+        ok("punta-install-backend checks UEFI ESP and system account collisions before formatting")
+    else:
+        fail("punta-install-backend missing pre-format UEFI ESP or system account collision check")
+
+    # vm/install_punta.sh unbound Punta_USER & self-symlink regression test
+    inst_sh = os.path.join(ROOT, "vm/install_punta.sh")
+    inst_txt = open(inst_sh, errors="replace").read()
+    if "ln -sf /usr/local/bin/punta-build /usr/local/bin/punta-build" in inst_txt:
+        fail("vm/install_punta.sh contains self-referencing punta-build symlink")
+    else:
+        ok("vm/install_punta.sh has no self-referencing punta-build symlink")
+    if '"$Punta_USER"' in inst_txt:
+        fail("vm/install_punta.sh references unbound $Punta_USER directly under set -u")
+    else:
+        ok("vm/install_punta.sh uses TARGET_USER safely under set -u (both set and unset Punta_USER)")
 
     # Top-level Makefile apps loop check
     env_clean = {k: v for k, v in os.environ.items() if k != "app"}

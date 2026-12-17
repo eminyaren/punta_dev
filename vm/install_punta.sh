@@ -197,10 +197,9 @@ install -m 755 "$SRC_ROOT/vm/punta-dm" /usr/local/bin/punta-dm
 install -m 755 "$SRC_ROOT/vm/punta-automount" /usr/local/bin/punta-automount
 install -m 755 "$SRC_ROOT/vm/punta-run-as-root" /usr/local/bin/punta-run-as-root
 
-# Punta OS Geliştirici SDK (/Library/SDK + punta-build / punta-build)
+# Punta OS Geliştirici SDK (/Library/SDK + punta-build)
 if [ -f "$SRC_ROOT/sdk/punta-build" ]; then
     install -m 755 "$SRC_ROOT/sdk/punta-build" /usr/local/bin/punta-build
-    ln -sf /usr/local/bin/punta-build /usr/local/bin/punta-build
     mkdir -p /Library/SDK/include/PuntaKit /Library/SDK/include/PuntaIcons /Library/SDK/templates
     cp -a "$SRC_ROOT/PuntaKit/"*.h /Library/SDK/include/PuntaKit/ 2>/dev/null || true
     cp -a "$SRC_ROOT/PuntaIcons/"*.h /Library/SDK/include/PuntaIcons/ 2>/dev/null || true
@@ -375,7 +374,7 @@ wireplumber.profiles = {
   }
 }
 WPEOF
-usermod -aG audio,video,bluetooth,netdev,plugdev,cdrom "$Punta_USER" 2>/dev/null || true
+usermod -aG audio,video,bluetooth,netdev,plugdev,cdrom "$TARGET_USER" 2>/dev/null || true
 
 # Polkit kuralı: punta-dm (logind seat olmadan) oturumlarında USB / CD-ROM otomatik bağlama (udisks2)
 mkdir -p /etc/polkit-1/rules.d
