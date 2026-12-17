@@ -173,18 +173,26 @@ part_path() {
 }
 
 # Strict EFI System Partition finder: requires BOTH vfat filesystem AND ESP type/flag
+# Returns single ESP path, empty string if none, or "AMBIGUOUS:<list>" if multiple ESPs exist.
 find_efi_part() {
     local disk="$1"
-    local esp
-    esp=$(lsblk -lnpo NAME,FSTYPE,PARTTYPE "$disk" 2>/dev/null | awk '
-        tolower($2) == "vfat" && (tolower($3) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" || tolower($3) == "0xef") { print $1; exit }
+    local -a cands=()
+    local p esp_num
+    while IFS= read -r p; do
+        [ -n "$p" ] && cands+=("$p")
+    done < <(lsblk -lnpo NAME,FSTYPE,PARTTYPE "$disk" 2>/dev/null | awk '
+        tolower($2) == "vfat" && (tolower($3) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" || tolower($3) == "0xef") { print $1 }
     ' || true)
-    if [ -z "$esp" ]; then
-        local esp_num
-        esp_num=$(parted -sm "$disk" print 2>/dev/null | awk -F: '{ sub(/;$/, "", $7); if ($7 ~ /(^|[, ])esp($|[, ])/ && $5 ~ /fat/) { print $1; exit } }' || true)
-        [ -n "$esp_num" ] && esp=$(part_path "$disk" "$esp_num")
+    if [ "${#cands[@]}" -eq 0 ]; then
+        while IFS= read -r esp_num; do
+            [ -n "$esp_num" ] && cands+=("$(part_path "$disk" "$esp_num")")
+        done < <(parted -sm "$disk" print 2>/dev/null | awk -F: '{ sub(/;$/, "", $7); if ($7 ~ /(^|[, ])esp($|[, ])/ && $5 ~ /fat/) { print $1 } }' || true)
     fi
-    echo "$esp"
+    if [ "${#cands[@]}" -eq 1 ]; then
+        printf '%s\n' "${cands[0]}"
+    elif [ "${#cands[@]}" -gt 1 ]; then
+        printf 'AMBIGUOUS:%s\n' "${cands[*]}"
+    fi
 }
 
 is_valid_efi_part() {
@@ -218,16 +226,30 @@ resolve_fstab_devs() {
 
 read_fstab_efi_spec() {
     local fstab="$1"
-    local spec=""
+    local -a specs=()
+    local s
     if command -v findmnt >/dev/null 2>&1; then
-        spec=$(findmnt --fstab --tab-file "$fstab" -n -o SOURCE --target /boot/efi 2>/dev/null | head -n1 || true)
+        while IFS= read -r s; do
+            [ -n "$s" ] && specs+=("$s")
+        done < <(findmnt --fstab --tab-file "$fstab" -n -o SOURCE --target /boot/efi 2>/dev/null || true)
     fi
-    if [ -z "$spec" ]; then
-        spec=$(awk '!/^[[:space:]]*#/ && $2 == "/boot/efi" { print $1; exit }' "$fstab" || true)
-        spec="${spec//\\040/ }"
-        spec="${spec//\\011/$'\t'}"
+    if [ "${#specs[@]}" -eq 0 ]; then
+        while IFS= read -r s; do
+            [ -z "$s" ] && continue
+            s="${s//\\040/ }"
+            s="${s//\\011/$'\t'}"
+            specs+=("$s")
+        done < <(awk '!/^[[:space:]]*#/ && $2 == "/boot/efi" { print $1 }' "$fstab" || true)
     fi
-    printf '%s\n' "$spec"
+    if [ "${#specs[@]}" -eq 0 ]; then
+        return 0
+    elif [ "${#specs[@]}" -eq 1 ]; then
+        printf '%s\n' "${specs[0]}"
+        return 0
+    else
+        echo "ERROR: Multiple active /boot/efi entries found in $fstab (${specs[*]}). Aborting safely." >&2
+        return 1
+    fi
 }
 
 select_unique_fstab_efi() {
@@ -253,9 +275,17 @@ select_unique_fstab_efi() {
 }
 
 require_uefi_esp() {
-    if [ -d /sys/firmware/efi ] && [ -z "$EFI_PART" ]; then
-        echo "ERROR: UEFI firmware detected but no valid EFI System Partition (FAT32 + ESP type/flag) was found on $TARGET_DISK. Aborting before any disk changes." >&2
-        exit 1
+    if [ -d /sys/firmware/efi ]; then
+        if [[ "$EFI_PART" == AMBIGUOUS:* ]]; then
+            echo "ERROR: Multiple EFI System Partitions found on $TARGET_DISK (${EFI_PART#AMBIGUOUS:}). Cannot auto-select safely. Aborting before any disk changes." >&2
+            exit 1
+        fi
+        if [ -z "$EFI_PART" ]; then
+            echo "ERROR: UEFI firmware detected but no valid EFI System Partition (FAT32 + ESP type/flag) was found on $TARGET_DISK. Aborting before any disk changes." >&2
+            exit 1
+        fi
+    elif [[ "$EFI_PART" == AMBIGUOUS:* ]]; then
+        EFI_PART=""
     fi
 }
 
@@ -301,11 +331,13 @@ if [ "$INSTALL_MODE" = "upgrade" ]; then
             fi
             EFI_PART="$_MOUNTED_EFI"
         fi
+        require_uefi_esp
     else
         EFI_PART=$(find_efi_part "$TARGET_DISK")
+        # For offline upgrade, if target /etc/fstab specifies a single valid /boot/efi it takes precedence;
+        # require_uefi_esp is enforced right after reading /etc/fstab (before mounting /boot/efi or rsync).
     fi
     REC_PART=$(lsblk -lnpo NAME,LABEL "$TARGET_DISK" 2>/dev/null | awk '$2=="PUNTA_RECOVERY" {print $1; exit}' || true)
-    require_uefi_esp
 elif [ "$INSTALL_MODE" = "partition" ]; then
     prog 5 "Validating selected target partition $TARGET_PART..."
     if [[ ! "$TARGET_PART" =~ ^/dev/(sd[a-z]+[0-9]+|vd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+|mmcblk[0-9]+p[0-9]+)$ ]] || [ ! -b "$TARGET_PART" ]; then
@@ -572,13 +604,16 @@ if [ "$INSTALL_MODE" = "upgrade" ]; then
         mount "$ROOT_PART" "$TARGET_MNT"
         # Prefer target system's recorded /boot/efi entry from /etc/fstab ONLY after strict unique ESP + disk validation
         if [ -f "$TARGET_MNT/etc/fstab" ]; then
-            _FSTAB_EFI=$(read_fstab_efi_spec "$TARGET_MNT/etc/fstab")
+            if ! _FSTAB_EFI=$(read_fstab_efi_spec "$TARGET_MNT/etc/fstab"); then
+                exit 1
+            fi
             if [ -n "$_FSTAB_EFI" ]; then
                 if ! EFI_PART=$(select_unique_fstab_efi "$_FSTAB_EFI" "$TARGET_DISK"); then
                     exit 1
                 fi
             fi
         fi
+        require_uefi_esp
         if [ -n "$EFI_PART" ]; then
             mkdir -p "$TARGET_MNT/boot/efi"
             mount "$EFI_PART" "$TARGET_MNT/boot/efi"

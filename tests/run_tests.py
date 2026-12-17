@@ -508,6 +508,38 @@ def test_regressions():
         if parted_ok:
             ok("find_efi_part parted fallback handles 'boot, esp;', 'esp;', and 'esp, boot;'")
 
+        # Multi-ESP auto-detection must return AMBIGUOUS in both lsblk and parted paths (both orders)
+        ambig_efi_ok = True
+        for pair in (("/dev/vda1", "/dev/vda2"), ("/dev/vda2", "/dev/vda1")):
+            a_test = (
+                m_efi.group(1) + "\n"
+                "lsblk() {\n"
+                f"  printf '{pair[0]} vfat c12a7328-f81f-11d2-ba4b-00a0c93ec93b\\n'\n"
+                f"  printf '{pair[1]} vfat c12a7328-f81f-11d2-ba4b-00a0c93ec93b\\n'\n"
+                "}\n"
+                "parted() { return 1; }\n"
+                "find_efi_part /dev/vda\n"
+            )
+            r_a = subprocess.run(["bash", "-euo", "pipefail", "-c", a_test], capture_output=True, text=True)
+            if r_a.returncode != 0 or not r_a.stdout.strip().startswith("AMBIGUOUS:"):
+                fail(f"find_efi_part lsblk did not flag multi-ESP {pair} as AMBIGUOUS (got '{r_a.stdout.strip()}')")
+                ambig_efi_ok = False
+        p_ambig = (
+            m_efi.group(1) + "\n"
+            "lsblk() { return 0; }\n"
+            "parted() {\n"
+            "  printf '1:1MiB:513MiB:512MiB:fat32:EFI1:boot, esp;\\n'\n"
+            "  printf '2:513MiB:1025MiB:512MiB:fat32:EFI2:esp;\\n'\n"
+            "}\n"
+            "find_efi_part /dev/vda\n"
+        )
+        r_pa = subprocess.run(["bash", "-euo", "pipefail", "-c", p_ambig], capture_output=True, text=True)
+        if r_pa.returncode != 0 or not r_pa.stdout.strip().startswith("AMBIGUOUS:"):
+            fail(f"find_efi_part parted did not flag multi-ESP as AMBIGUOUS (got '{r_pa.stdout.strip()}')")
+            ambig_efi_ok = False
+        if ambig_efi_ok:
+            ok("find_efi_part flags multi-ESP disks as AMBIGUOUS in both lsblk and parted paths")
+
         if "select_unique_fstab_efi \"$_FSTAB_EFI\" \"$TARGET_DISK\"" in btxt and "is_valid_efi_part \"$_MOUNTED_EFI\" \"$TARGET_DISK\"" in btxt:
             ok("punta-install-backend strictly validates both offline fstab (unique ESP) and live mounted /boot/efi before any writes")
         else:
@@ -541,12 +573,14 @@ def test_regressions():
                 "    echo \"FAIL_AMBIG:$s\"; exit 1;\n"
                 "  fi\n"
                 "done\n"
-                # 3. Octal-escaped space in fstab file
+                # 3. Octal-escaped space in fstab file + duplicate /boot/efi rejection (ignoring comments)
                 "tf=$(mktemp)\n"
-                "printf 'PARTLABEL=EFI\\\\040System\\\\040Partition /boot/efi vfat umask=0077 0 1\\n' > \"$tf\"\n"
+                "printf '# /boot/efi comment\\nUUID=root / ext4 defaults 0 1\\nPARTLABEL=EFI\\\\040System\\\\040Partition /boot/efi vfat umask=0077 0 1\\n' > \"$tf\"\n"
                 "spec=$(read_fstab_efi_spec \"$tf\")\n"
+                "[ \"$spec\" = 'PARTLABEL=EFI System Partition' ] || { rm -f \"$tf\"; echo \"FAIL_FSTAB:$spec\"; exit 1; }\n"
+                "printf 'UUID=first /boot/efi vfat umask=0077 0 1\\nUUID=second /boot/efi vfat umask=0077 0 1\\n' > \"$tf\"\n"
+                "if read_fstab_efi_spec \"$tf\" >/dev/null 2>&1; then rm -f \"$tf\"; echo FAIL_DUP_FSTAB; exit 1; fi\n"
                 "rm -f \"$tf\"\n"
-                "[ \"$spec\" = 'PARTLABEL=EFI System Partition' ] || { echo \"FAIL_FSTAB:$spec\"; exit 1; }\n"
                 "echo OK\n"
             )
             r_res = subprocess.run(["bash", "-euo", "pipefail", "-c", res_test], capture_output=True, text=True)
