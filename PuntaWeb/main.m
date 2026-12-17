@@ -109,6 +109,9 @@ static void punta_wpe_bridge_destroy(gpointer data)
     BOOL isPrivate;
     BOOL hasTLSError;
     int curCursorKind; /* 0:arrow, 1:hand, 2:ibeam */
+    BOOL mouseInside;
+    GCancellable *cursorCancellable;
+    uint64_t cursorQuerySeq;
     BOOL btn1Down;
     NSString *hoverLinkURI;
     NSString *hoverImageURI;
@@ -582,8 +585,8 @@ static WebKitWebContext *getSharedWebContext(void)
             NULL));
         webkit_memory_pressure_settings_free(mps);
 
-        /* Disk önbelleğini düşük RAM'de bile aktif tut (YouTube/medya kesintisini önler) */
-        webkit_web_context_set_cache_model(gSharedWebContext, WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);
+        /* Bellek içi geri-ileri sayfa önbelleğini kapatarak eski WPEWebProcess birikmesini önle */
+        webkit_web_context_set_cache_model(gSharedWebContext, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
     }
     return gSharedWebContext;
 }
@@ -780,12 +783,24 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     }
 }
 
+- (void) _cancelPendingCursorQuery
+{
+    cursorQuerySeq++;
+    if (cursorCancellable) {
+        g_cancellable_cancel(cursorCancellable);
+        g_object_unref(cursorCancellable);
+        cursorCancellable = NULL;
+    }
+}
+
 - (void) shutdown
 {
     if (isShutDown) return;
     isShutDown = YES;
     tabActive = NO;
+    mouseInside = NO;
     frameCompletePending = NO;
+    [self _cancelPendingCursorQuery];
     [NSObject cancelPreviousPerformRequestsWithTarget: self];
     /* Detach self from SHM export bridge FIRST so late GLib frames cannot touch a freed view. */
     if (wpeBridge) {
@@ -796,6 +811,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
         if (fc) g_signal_handlers_disconnect_by_data(fc, self);
         g_signal_handlers_disconnect_by_data(webView, self);
         webkit_web_view_stop_loading(webView);
+        webkit_web_view_terminate_web_process(webView);
         g_object_unref(webView);
         webView = NULL;
         /* Owned by WebKitWebViewBackend via punta_wpe_bridge_destroy */
@@ -1235,6 +1251,8 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
 - (BOOL) acceptsFirstResponder { return YES; }
 
 - (int) curCursorKind { return curCursorKind; }
+- (BOOL) isMouseInside { return mouseInside; }
+- (uint64_t) cursorQuerySeq { return cursorQuerySeq; }
 
 - (NSCursor *) cursorForKind: (int)kind
 {
@@ -1454,9 +1472,17 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
 
 - (void) rightMouseUp: (NSEvent *)ev { (void)ev; }
 
+- (void) mouseEntered: (NSEvent *)ev
+{
+    (void)ev;
+    mouseInside = YES;
+}
+
 - (void) mouseExited: (NSEvent *)ev
 {
     (void)ev;
+    mouseInside = NO;
+    [self _cancelPendingCursorQuery];
     if (curCursorKind != 0) {
         curCursorKind = 0;
         [[NSCursor arrowCursor] set];
@@ -1464,46 +1490,64 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     }
 }
 
+typedef struct {
+    PuntaWebView *view;
+    uint64_t seq;
+} PuntaCursorReq;
+
 static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_data)
 {
+    PuntaCursorReq *req = (PuntaCursorReq *)user_data;
     GError *err = NULL;
     JSCValue *val = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(src), res, &err);
-    PuntaWebView *view = (PuntaWebView *)user_data;
+    BOOL cancelled = (err && g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED));
     if (val) {
-        if (jsc_value_is_string(val)) {
-            char *s = jsc_value_to_string(val);
-            if (s) {
-                if (strcmp(s, "text") == 0) {
-                    if ([view curCursorKind] != 1)
-                        [view updateCursorKind: 2 linkURI: NULL imageURI: NULL mediaURI: NULL];
-                } else if (strcmp(s, "arrow") == 0) {
-                    if ([view curCursorKind] == 2)
-                        [view updateCursorKind: 0 linkURI: NULL imageURI: NULL mediaURI: NULL];
+        if (!cancelled && req && req->view && jsc_value_is_string(val)) {
+            PuntaWebView *view = req->view;
+            if ([view isMouseInside] && [view cursorQuerySeq] == req->seq) {
+                char *s = jsc_value_to_string(val);
+                if (s) {
+                    if (strcmp(s, "text") == 0) {
+                        if ([view curCursorKind] != 1)
+                            [view updateCursorKind: 2 linkURI: NULL imageURI: NULL mediaURI: NULL];
+                    } else if (strcmp(s, "arrow") == 0) {
+                        if ([view curCursorKind] == 2)
+                            [view updateCursorKind: 0 linkURI: NULL imageURI: NULL mediaURI: NULL];
+                    }
+                    g_free(s);
                 }
-                g_free(s);
             }
         }
         g_object_unref(val);
     }
     if (err) g_error_free(err);
+    free(req);
 }
 
 - (void) mouseMoved: (NSEvent *)ev
 {
+    mouseInside = YES;
     [self _dispatchPointer: wpe_input_pointer_event_type_motion button: 0 state: 0 event: ev];
     [[self cursorForKind: curCursorKind] set];
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     if (!btn1Down && webView && curCursorKind != 1 && (now - lastCursorCheck) > 0.12) {
         lastCursorCheck = now;
-        NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
-        int wx = (int)pt.x;
-        int wy = (int)([self bounds].size.height - pt.y);
-        NSString *js = [NSString stringWithFormat:
-            @"(function(x,y){var r=document.caretRangeFromPoint(x,y);"
-            "if(r&&r.startContainer&&r.startContainer.nodeType===3&&r.startContainer.nodeValue.trim().length>0){"
-            "var b=r.getBoundingClientRect();if(x>=b.left-4&&x<=b.right+4&&y>=b.top-4&&y<=b.bottom+4)return 'text';}"
-            "return 'arrow';})(%d,%d)", wx, wy];
-        webkit_web_view_evaluate_javascript(webView, [js UTF8String], -1, NULL, NULL, NULL, on_js_cursor_done, self);
+        [self _cancelPendingCursorQuery];
+        cursorCancellable = g_cancellable_new();
+        PuntaCursorReq *req = (PuntaCursorReq *)malloc(sizeof(PuntaCursorReq));
+        if (req) {
+            req->view = self;
+            req->seq = cursorQuerySeq;
+            NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+            int wx = (int)pt.x;
+            int wy = (int)([self bounds].size.height - pt.y);
+            NSString *js = [NSString stringWithFormat:
+                @"(function(x,y){var r=document.caretRangeFromPoint(x,y);"
+                "if(r&&r.startContainer&&r.startContainer.nodeType===3&&r.startContainer.nodeValue.trim().length>0){"
+                "var b=r.getBoundingClientRect();if(x>=b.left-4&&x<=b.right+4&&y>=b.top-4&&y<=b.bottom+4)return 'text';}"
+                "return 'arrow';})(%d,%d)", wx, wy];
+            webkit_web_view_evaluate_javascript(webView, [js UTF8String], -1, NULL, NULL, cursorCancellable, on_js_cursor_done, req);
+        }
     }
 }
 
@@ -2713,7 +2757,7 @@ static NSColor *puntaWebAccentColor(void)
     suggestItems = [[NSMutableArray alloc] init];
     gDownloadDelegate = self;
 
-    glibPumpTimer = [NSTimer scheduledTimerWithTimeInterval: 0.012
+    glibPumpTimer = [NSTimer scheduledTimerWithTimeInterval: 0.016
                                                      target: self
                                                    selector: @selector(_pumpSharedGLib:)
                                                    userInfo: nil

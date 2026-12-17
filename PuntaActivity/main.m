@@ -143,6 +143,8 @@ static NSString *capAct(NSString *cmd)
             [sc scanUpToCharactersFromSet: ws intoString: &rss]) {
             NSUInteger loc = [sc scanLocation];
             cmd = (loc < [ln length]) ? [[ln substringFromIndex: loc] stringByTrimmingCharactersInSet: ws] : @"";
+            /* Etkinlik Monitörü'nün kendi geçici ps/head alt sürecini sahte %100 olarak listeleme */
+            if ([cmd isEqualToString: @"ps"] || [cmd isEqualToString: @"head"]) continue;
             double mb = [rss doubleValue] / 1024.0;
             [procs addObject: [NSDictionary dictionaryWithObjectsAndKeys:
                 pid, @"pid",
@@ -166,11 +168,12 @@ static NSString *capAct(NSString *cmd)
 
 - (void) setupMenu
 {
-    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"PuntaActivity"] autorelease];
+    NSString *appTitle = PUNTAL(@"Activity", @"Activity");
+    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: appTitle] autorelease];
 
-    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"PuntaActivity" action: NULL keyEquivalent: @""];
-    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"PuntaActivity"] autorelease];
-    [appMenu addItemWithTitle: @"Info Panel..." action: @selector(orderFrontStandardAboutPanel:) keyEquivalent: @""];
+    NSMenuItem *appItem = [mainMenu addItemWithTitle: appTitle action: NULL keyEquivalent: @""];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: appTitle] autorelease];
+    [appMenu addItemWithTitle: PUNTAL(@"Info Panel...", @"Info Panel...") action: @selector(orderFrontStandardAboutPanel:) keyEquivalent: @""];
     [appMenu addItem: [NSMenuItem separatorItem]];
     [appMenu addItemWithTitle: [NSString stringWithFormat: PUNTAL(@"QuitAppFmt", @"Quit %@"), PUNTAL(@"Activity", @"Activity")] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
