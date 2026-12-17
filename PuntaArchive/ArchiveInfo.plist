@@ -1,7 +1,7 @@
 {
     ApplicationName = "Archive";
     ApplicationDescription = "Punta OS Archive Manager (ZIP, TAR, RAR, 7Z)";
-    NSExecutable = "PuntaArchive";
+    NSExecutable = "Archive";
     NSIcon = "PuntaArchive.tiff";
     CFBundleIdentifier = "org.punta.archive";
     NSTypes = (

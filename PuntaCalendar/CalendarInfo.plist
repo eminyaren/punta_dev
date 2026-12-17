@@ -1,7 +1,7 @@
 {
     ApplicationName = "Calendar";
     ApplicationDescription = "Punta OS Calendar";
-    NSExecutable = "PuntaCalendar";
+    NSExecutable = "Calendar";
     NSIcon = "PuntaCalendar.tiff";
     CFBundleIdentifier = "org.punta.calendar";
 }

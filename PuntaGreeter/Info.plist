@@ -1,6 +1,6 @@
 {
     ApplicationName = "Greeter";
     ApplicationDescription = "Punta OS Graphical Login Screen";
-    NSExecutable = "PuntaGreeter";
+    NSExecutable = "Greeter";
     CFBundleIdentifier = "org.punta.greeter";
 }

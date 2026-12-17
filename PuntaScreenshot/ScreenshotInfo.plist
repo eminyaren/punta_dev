@@ -1,7 +1,7 @@
 {
     ApplicationName = "Screenshot";
     ApplicationDescription = "Punta OS Screenshot & Annotation";
-    NSExecutable = "PuntaScreenshot";
+    NSExecutable = "Screenshot";
     NSIcon = "PuntaScreenshot.tiff";
     CFBundleIdentifier = "org.punta.screenshot";
 }

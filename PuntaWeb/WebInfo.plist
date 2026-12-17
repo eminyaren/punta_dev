@@ -2,7 +2,7 @@
     ApplicationName = "Web";
     ApplicationDescription = "Punta OS Native Web Browser (WPE WebKit)";
     NSPrincipalClass = "NSApplication";
-    NSExecutable = "PuntaWeb";
+    NSExecutable = "Web";
     NSIcon = "PuntaWeb.tiff";
     CFBundleIdentifier = "org.punta.web";
     CFBundleURLTypes = (

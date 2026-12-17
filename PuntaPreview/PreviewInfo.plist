@@ -1,7 +1,7 @@
 {
     ApplicationName = "Preview";
     ApplicationDescription = "Punta OS Image Viewer";
-    NSExecutable = "PuntaPreview";
+    NSExecutable = "Preview";
     NSIcon = "PuntaPreview.tiff";
     CFBundleIdentifier = "org.punta.preview";
     NSTypes = (

@@ -1,7 +1,7 @@
 {
     ApplicationName = "Software";
     ApplicationDescription = "Punta OS Software & Package Manager";
-    NSExecutable = "PuntaSoftware";
+    NSExecutable = "Software";
     NSIcon = "PuntaSoftware.tiff";
     CFBundleIdentifier = "org.punta.software";
     NSTypes = (

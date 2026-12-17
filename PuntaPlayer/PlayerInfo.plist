@@ -1,7 +1,7 @@
 {
     ApplicationName = "Player";
     ApplicationDescription = "Punta OS Audio & Video Player";
-    NSExecutable = "PuntaPlayer";
+    NSExecutable = "Player";
     NSIcon = "PuntaPlayer.tiff";
     CFBundleIdentifier = "org.punta.player";
     NSTypes = (

@@ -1,7 +1,7 @@
 {
     ApplicationName = "Terminal";
     ApplicationDescription = "Punta OS Modern Terminal";
-    NSExecutable = "PuntaTerminal";
+    NSExecutable = "Terminal";
     NSIcon = "PuntaTerminal.tiff";
     CFBundleIdentifier = "org.punta.terminal";
 }

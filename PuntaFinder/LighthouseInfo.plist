@@ -3,5 +3,5 @@
     ApplicationDescription = "Punta OS File Manager & Trash";
     ApplicationRelease = "1.0";
     NSPrincipalClass = "NSApplication";
-    NSExecutable = "PuntaFinder";
+    NSExecutable = "Lighthouse";
 }

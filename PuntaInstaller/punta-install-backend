@@ -705,13 +705,13 @@ EFI_UUID=""
 REC_UUID=""
 [ -n "$REC_PART" ] && REC_UUID=$(blkid -s UUID -o value "$REC_PART")
 
-if [ "$INSTALL_MODE" != "upgrade" ] || [ ! -s "$TARGET_MNT/etc/fstab" ]; then
-    cat > "$TARGET_MNT/etc/fstab" <<EOF
+if [ "$INSTALL_MODE" != "upgrade" ] || [ ! -s "${TARGET_ROOT}/etc/fstab" ]; then
+    cat > "${TARGET_ROOT}/etc/fstab" <<EOF
 # Punta OS Filesystem Table
 UUID=$ROOT_UUID / ext4 errors=remount-ro 0 1
 EOF
     if [ -n "$EFI_UUID" ]; then
-        echo "UUID=$EFI_UUID /boot/efi vfat umask=0077 0 1" >> "$TARGET_MNT/etc/fstab"
+        echo "UUID=$EFI_UUID /boot/efi vfat umask=0077 0 1" >> "${TARGET_ROOT}/etc/fstab"
     fi
 fi
 

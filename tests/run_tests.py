@@ -589,10 +589,10 @@ def test_regressions():
             else:
                 fail(f"fstab EFI resolver test failed: {r_res.stdout.strip()} {r_res.stderr.strip()}")
 
-    if btxt.count("require_uefi_esp") >= 4 and "getent passwd \"$USERNAME\"" in btxt:
-        ok("punta-install-backend checks UEFI ESP and system account collisions before formatting")
+    if btxt.count("require_uefi_esp") >= 4 and "getent passwd \"$USERNAME\"" in btxt and 'cat > "${TARGET_ROOT}/etc/fstab"' in btxt:
+        ok("punta-install-backend checks UEFI ESP, system account collisions & uses TARGET_ROOT for fstab")
     else:
-        fail("punta-install-backend missing pre-format UEFI ESP or system account collision check")
+        fail("punta-install-backend missing pre-format UEFI ESP, account collision, or TARGET_ROOT fstab check")
 
     # vm/install_punta.sh unbound Punta_USER & self-symlink regression test
     inst_sh = os.path.join(ROOT, "vm/install_punta.sh")
@@ -605,6 +605,23 @@ def test_regressions():
         fail("vm/install_punta.sh references unbound $Punta_USER directly under set -u")
     else:
         ok("vm/install_punta.sh uses TARGET_USER safely under set -u (both set and unset Punta_USER)")
+
+    # Verify every app's *Info.plist NSExecutable matches GNUmakefile APP_NAME (so generated .desktop Exec= matches binary)
+    exec_mismatches = []
+    for mk in sorted(glob.glob(os.path.join(ROOT, "Punta*/GNUmakefile"))):
+        d = os.path.dirname(mk)
+        m_app = re.search(r"^\s*APP_NAME\s*=\s*(\S+)", open(mk, errors="replace").read(), re.M)
+        if not m_app:
+            continue
+        app_name = m_app.group(1)
+        for pl in sorted(glob.glob(os.path.join(d, "*Info.plist"))):
+            m_ex = re.search(r'NSExecutable\s*=\s*"([^"]+)"', open(pl, errors="replace").read())
+            if m_ex and m_ex.group(1) != app_name:
+                exec_mismatches.append(f"{os.path.relpath(pl, ROOT)}: {m_ex.group(1)} != {app_name}")
+    if exec_mismatches:
+        fail(f"NSExecutable/APP_NAME mismatch in Info.plist: {exec_mismatches[:5]}")
+    else:
+        ok("All app *Info.plist NSExecutable values match GNUmakefile APP_NAME")
 
     # Top-level Makefile apps loop check
     env_clean = {k: v for k, v in os.environ.items() if k != "app"}

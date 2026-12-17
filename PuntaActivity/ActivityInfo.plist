@@ -1,7 +1,7 @@
 {
     ApplicationName = "Activity";
     ApplicationDescription = "Punta OS System Monitor & Force Quit";
-    NSExecutable = "PuntaActivity";
+    NSExecutable = "Activity";
     NSIcon = "PuntaActivity.tiff";
     CFBundleIdentifier = "org.punta.activity";
 }
