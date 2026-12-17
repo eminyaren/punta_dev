@@ -5,9 +5,9 @@ obj/
 *.app/
 *.prefPane/
 *.theme/
-os7wm/os7wm
-OS7Auth/os7-askpass
-OS7Auth/punta-polkit-agent
+puntawm/puntawm
+PuntaAuth/punta-askpass
+PuntaAuth/punta-polkit-agent
 
 # VM & Live ISO images
 vm/*.qcow2

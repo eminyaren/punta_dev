@@ -1,7 +1,0 @@
-{
-    CFBundleName = "OS7Internet";
-    CFBundleIdentifier = "org.os7.prefpane.internet";
-    NSPrefPaneIconLabel = "OS7 Internet";
-    NSPrefPaneIconFile = "icon.tiff";
-    NSPrincipalClass = "OS7InternetPane";
-}

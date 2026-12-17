@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">
+  <defs>
+    <filter id="softShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5.5"/>
+    </filter>
+    <linearGradient id="platTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F7F7F7"/>
+      <stop offset="100%" stop-color="#E4E4E4"/>
+    </linearGradient>
+    <linearGradient id="platLeft" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E4E4E4"/>
+      <stop offset="100%" stop-color="#C9C9C9"/>
+    </linearGradient>
+    <linearGradient id="platRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#BEBEBE"/>
+      <stop offset="100%" stop-color="#9A9A9A"/>
+    </linearGradient>
+    <linearGradient id="platRecess" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#CCCCCC"/>
+      <stop offset="100%" stop-color="#E6E6E6"/>
+    </linearGradient>
+    <linearGradient id="blueFront" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#A8A8D4"/>
+      <stop offset="55%" stop-color="#8E8EBA"/>
+      <stop offset="100%" stop-color="#7676A4"/>
+    </linearGradient>
+    <linearGradient id="blueBack" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#B8B8DF"/>
+      <stop offset="100%" stop-color="#8C8CB8"/>
+    </linearGradient>
+    <linearGradient id="blueSpine" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#7575A4"/>
+      <stop offset="100%" stop-color="#585884"/>
+    </linearGradient>
+    <linearGradient id="creamTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FAF3DA"/>
+      <stop offset="100%" stop-color="#EFE3B8"/>
+    </linearGradient>
+    <linearGradient id="creamLeft" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#EFE3B8"/>
+      <stop offset="100%" stop-color="#DFCE98"/>
+    </linearGradient>
+    <linearGradient id="creamRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D4C38B"/>
+      <stop offset="100%" stop-color="#BFA96E"/>
+    </linearGradient>
+    <linearGradient id="creamPage" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="100%" stop-color="#F2E9CC"/>
+    </linearGradient>
+    <linearGradient id="crtGlass" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#4A4A4A"/>
+      <stop offset="45%" stop-color="#2E2E2E"/>
+      <stop offset="100%" stop-color="#1A1A1A"/>
+    </linearGradient>
+    <linearGradient id="grooveGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6A6A6A"/>
+      <stop offset="50%" stop-color="#9E9E9E"/>
+      <stop offset="100%" stop-color="#CFCFCF"/>
+    </linearGradient>
+    <linearGradient id="cylBody" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#D4D4D4"/>
+      <stop offset="22%" stop-color="#F2F2F2"/>
+      <stop offset="48%" stop-color="#DCDCDC"/>
+      <stop offset="78%" stop-color="#B0B0B0"/>
+      <stop offset="100%" stop-color="#969696"/>
+    </linearGradient>
+    <linearGradient id="cylRim" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#DCDCDC"/>
+      <stop offset="24%" stop-color="#F8F8F8"/>
+      <stop offset="55%" stop-color="#E2E2E2"/>
+      <stop offset="85%" stop-color="#B6B6B6"/>
+      <stop offset="100%" stop-color="#9E9E9E"/>
+    </linearGradient>
+    <linearGradient id="cylHole" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#484848"/>
+      <stop offset="55%" stop-color="#686868"/>
+      <stop offset="100%" stop-color="#9A9A9A"/>
+    </linearGradient>
+    <linearGradient id="discGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F7F7FA"/>
+      <stop offset="35%" stop-color="#E0E4F0"/>
+      <stop offset="65%" stop-color="#D7EAEA"/>
+      <stop offset="100%" stop-color="#EAEAF2"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="96.0" cy="168.0" rx="50.0" ry="8.5" fill="#232323" opacity="0.16" filter="url(#softShadow)"/>
+  <defs>
+    <radialGradient id="inetGrad_192" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#D4EFEF"/>
+      <stop offset="45%" stop-color="#87B3B3"/>
+      <stop offset="100%" stop-color="#4D7878"/>
+    </radialGradient>
+    <clipPath id="inetClip_192"><circle cx="96.0" cy="94.0" r="62.0"/></clipPath>
+  </defs>
+  <circle cx="96.0" cy="94.0" r="62.0" fill="url(#inetGrad_192)"/>
+  <g clip-path="url(#inetClip_192)">
+  <path d="M 54.29 81.73 Q 52.00 72.00 60.82 67.29 L 73.18 60.71 Q 82.00 56.00 88.69 63.43 L 93.31 68.57 Q 100.00 76.00 95.53 84.94 L 92.47 91.06 Q 88.00 100.00 78.22 102.10 L 69.78 103.90 Q 60.00 106.00 57.71 96.27 Z" fill="#F5F5F5" opacity="0.48"/>
+  <path d="M 109.17 75.97 Q 110.00 66.00 119.49 69.16 L 136.51 74.84 Q 146.00 78.00 145.00 87.95 L 143.00 108.05 Q 142.00 118.00 132.44 115.06 L 124.65 112.66 Q 116.00 110.00 112.64 101.60 L 111.36 98.40 Q 108.00 90.00 108.75 80.98 Z" fill="#F5F5F5" opacity="0.48"/>
+  <ellipse cx="96.0" cy="94.0" rx="23.6" ry="62.0" fill="none" stroke="#FFFFFF" stroke-width="1.40" opacity="0.6" transform="rotate(-15 96.0 94.0)"/>
+  <ellipse cx="96.0" cy="94.0" rx="45.9" ry="62.0" fill="none" stroke="#FFFFFF" stroke-width="1.40" opacity="0.6" transform="rotate(-15 96.0 94.0)"/>
+  <ellipse cx="96.0" cy="68.0" rx="60.8" ry="14.9" fill="none" stroke="#FFFFFF" stroke-width="1.40" opacity="0.6" transform="rotate(-15 96.0 94.0)"/>
+  <ellipse cx="96.0" cy="94.0" rx="60.8" ry="14.9" fill="none" stroke="#FFFFFF" stroke-width="1.40" opacity="0.6" transform="rotate(-15 96.0 94.0)"/>
+  <ellipse cx="96.0" cy="120.0" rx="60.8" ry="14.9" fill="none" stroke="#FFFFFF" stroke-width="1.40" opacity="0.6" transform="rotate(-15 96.0 94.0)"/>
+  </g>
+  <circle cx="96.0" cy="94.0" r="62.0" fill="none" stroke="#464646" stroke-width="2.20"/>
+</svg>

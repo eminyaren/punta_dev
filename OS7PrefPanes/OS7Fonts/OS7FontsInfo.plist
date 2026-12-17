@@ -1,7 +1,0 @@
-{
-    CFBundleName = "OS7Fonts";
-    CFBundleIdentifier = "org.os7.prefpane.fonts";
-    NSPrefPaneIconLabel = "OS7 Fonts";
-    NSPrefPaneIconFile = "icon.tiff";
-    NSPrincipalClass = "OS7FontsPane";
-}

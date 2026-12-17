@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Punta OS automated verification and unit test suite."""
 
+import glob
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SKIP_DIRS = {".git", "obj", "out", "Punta Icons", "iso", "tests"}
+STRICT_MODE = ("--strict" in sys.argv[1:])
 
 failures = []
 
@@ -20,6 +23,13 @@ def ok(msg):
 def fail(msg):
     print(f"  [FAIL] {msg}")
     failures.append(msg)
+
+
+def skip_or_fail(msg):
+    if STRICT_MODE:
+        fail(f"(strict) {msg}")
+    else:
+        print(f"  [SKIP] {msg}")
 
 
 def iter_source_files(exts=(".h", ".m", ".c")):
@@ -37,7 +47,7 @@ def test_localization():
     print("\n1. Localization & Alert Coverage")
     tables = {}
     for lang in ("tr.strings", "en.strings"):
-        path = os.path.join(ROOT, "OS7Localization", lang)
+        path = os.path.join(ROOT, "PuntaLocalization", lang)
         if not os.path.exists(path):
             fail(f"Missing localization file: {path}")
             continue
@@ -68,19 +78,27 @@ def test_localization():
     unloc_alerts = []
     for p in iter_source_files((".h", ".m")):
         txt = open(p, errors="replace").read()
-        for m in re.finditer(r'OS7L\(\s*@"((?:\\.|[^"\\])*)"', txt):
+        for m in re.finditer(r'PUNTAL\(\s*@"((?:\\.|[^"\\])*)"', txt):
             used_keys.add(m.group(1))
         for m in re.finditer(r"NSRun(?:Informational|Critical)?AlertPanel\s*\([^;]+;", txt):
-            if "OS7L(" not in m.group(0):
+            if "PUNTAL(" not in m.group(0):
                 line = txt[: m.start()].count("\n") + 1
                 unloc_alerts.append(f"{os.path.relpath(p, ROOT)}:{line}")
 
     for lang, tset in tables.items():
         missing = sorted(used_keys - tset)
         if missing:
-            fail(f"{lang}: {len(missing)} missing OS7L keys (e.g. {missing[:3]})")
+            fail(f"{lang}: {len(missing)} missing PUNTAL keys (e.g. {missing[:3]})")
         else:
-            ok(f"{lang}: 0 missing OS7L keys across {len(used_keys)} used keys")
+            ok(f"{lang}: 0 missing PUNTAL keys across {len(used_keys)} used keys")
+
+    if "tr.strings" in tables and "en.strings" in tables:
+        only_tr = sorted(tables["tr.strings"] - tables["en.strings"])
+        only_en = sorted(tables["en.strings"] - tables["tr.strings"])
+        if only_tr or only_en:
+            fail(f"tr.strings/en.strings key mismatch: only_tr={only_tr[:3]}, only_en={only_en[:3]}")
+        else:
+            ok(f"tr.strings and en.strings have 1:1 key parity ({len(tables['tr.strings'])} keys)")
 
     if unloc_alerts:
         fail(f"Unlocalized NSRunAlertPanel calls: {unloc_alerts[:5]}")
@@ -102,7 +120,7 @@ def test_code_hygiene():
         )
         if cleaned.count("{") != cleaned.count("}") or cleaned.count("(") != cleaned.count(")"):
             balance_errs.append(rel)
-        if rel.startswith("OS7") and re.search(r'\bpkexec\b', re.sub(r'//[^\n]*|/\*[\s\S]*?\*/', '', txt)):
+        if rel.startswith("Punta") and re.search(r'\bpkexec\b', re.sub(r'//[^\n]*|/\*[\s\S]*?\*/', '', txt)):
             pkexec_hits.append(rel)
 
     if balance_errs:
@@ -118,14 +136,24 @@ def test_code_hygiene():
 
 def test_shell_scripts():
     print("\n3. Shell Script Syntax (bash -n)")
-    scripts = [
-        "iso/build_os7_iso.sh",
-        "vm/install_os7.sh",
-        "vm/os7-session",
-        "vm/os7-dm",
-        "sdk/os7build",
-    ]
-    for rel in scripts:
+    scripts = set()
+    for pat in ("iso/*.sh", "sdk/punta-build", "PuntaInstaller/punta-install-backend"):
+        for p in glob.glob(os.path.join(ROOT, pat)):
+            scripts.add(os.path.relpath(p, ROOT))
+    vm_dir = os.path.join(ROOT, "vm")
+    if os.path.isdir(vm_dir):
+        for fn in sorted(os.listdir(vm_dir)):
+            p = os.path.join(vm_dir, fn)
+            if not os.path.isfile(p) or fn.endswith((".txt", ".qcow2", ".raw")):
+                continue
+            try:
+                with open(p, "rb") as f:
+                    first = f.readline(128)
+                if first.startswith(b"#!/bin/bash") or first.startswith(b"#!/usr/bin/env bash"):
+                    scripts.add(os.path.relpath(p, ROOT))
+            except OSError:
+                continue
+    for rel in sorted(scripts):
         p = os.path.join(ROOT, rel)
         if not os.path.exists(p):
             fail(f"Missing script: {rel}")
@@ -137,45 +165,45 @@ def test_shell_scripts():
             ok(f"{rel}: bash -n OK")
 
 
-def test_os7wm_syntax():
-    print("\n4. Window Manager (os7wm) C Syntax Check")
+def test_puntawm_syntax():
+    print("\n4. Window Manager (puntawm) C Syntax Check")
     gcc = shutil.which("gcc")
     if not gcc:
-        print("  [SKIP] gcc not found")
+        skip_or_fail("gcc not found")
         return
-    inc_flags = [f"-I{os.path.join(ROOT, 'os7wm')}"]
+    inc_flags = [f"-I{os.path.join(ROOT, 'puntawm')}"]
     chroot_inc = os.path.join(ROOT, "iso/work/chroot/usr/include")
     if os.path.isdir(os.path.join(chroot_inc, "cairo")):
         inc_flags += [f"-I{chroot_inc}", f"-I{os.path.join(chroot_inc, 'cairo')}"]
     elif os.path.isdir("/usr/include/cairo"):
         inc_flags += ["-I/usr/include/cairo"]
     else:
-        print("  [SKIP] cairo headers not found on host or chroot")
+        skip_or_fail("cairo headers not found on host or chroot")
         return
 
-    srcs = [os.path.join(ROOT, "os7wm", f) for f in ("main.c", "client.c", "events.c", "render.c")]
+    srcs = [os.path.join(ROOT, "puntawm", f) for f in ("main.c", "client.c", "events.c", "render.c")]
     r = subprocess.run([gcc, "-fsyntax-only", "-Wall"] + inc_flags + srcs, capture_output=True, text=True)
     if r.returncode != 0:
-        fail(f"os7wm syntax check failed:\n{r.stderr.strip()}")
+        fail(f"puntawm syntax check failed:\n{r.stderr.strip()}")
     elif r.stderr.strip():
-        fail(f"os7wm compiler warnings:\n{r.stderr.strip()}")
+        fail(f"puntawm compiler warnings:\n{r.stderr.strip()}")
     else:
-        ok("os7wm/*.c: gcc -fsyntax-only -Wall passed with 0 errors, 0 warnings")
+        ok("puntawm/*.c: gcc -fsyntax-only -Wall passed with 0 errors, 0 warnings")
 
 
 def test_security_api_presence():
-    print("\n5. OS7Kit Security & Core APIs")
-    sec_path = os.path.join(ROOT, "OS7Kit/OS7Security.h")
+    print("\n5. PuntaKit Security & Core APIs")
+    sec_path = os.path.join(ROOT, "PuntaKit/PuntaSecurity.h")
     if not os.path.exists(sec_path):
-        fail("Missing OS7Kit/OS7Security.h")
+        fail("Missing PuntaKit/PuntaSecurity.h")
         return
     txt = open(sec_path).read()
-    for sym in ("os7ShellQuote", "os7IsSafeArchiveMember", "os7RuntimeDir", "os7RunPrivileged"):
+    for sym in ("puntaShellQuote", "puntaIsSafeArchiveMember", "puntaRuntimeDir", "puntaRunPrivileged"):
         if sym in txt:
-            ok(f"OS7Security.h exports {sym}")
+            ok(f"PuntaSecurity.h exports {sym}")
         else:
-            fail(f"OS7Security.h missing {sym}")
-    sdk_path = os.path.join(ROOT, "OS7Kit/PuntaSDK.h")
+            fail(f"PuntaSecurity.h missing {sym}")
+    sdk_path = os.path.join(ROOT, "PuntaKit/PuntaSDK.h")
     if os.path.exists(sdk_path):
         stxt = open(sdk_path).read()
         for sym in ("puntaStandardWindow", "puntaStandardMainMenu", "puntaNotify", "puntaRunApp"):
@@ -184,7 +212,275 @@ def test_security_api_presence():
             else:
                 fail(f"PuntaSDK.h missing {sym}")
     else:
-        fail("Missing OS7Kit/PuntaSDK.h")
+        fail("Missing PuntaKit/PuntaSDK.h")
+
+
+def _discover_objc_targets():
+    makefiles = sorted(
+        glob.glob(os.path.join(ROOT, "Punta*/GNUmakefile"))
+        + glob.glob(os.path.join(ROOT, "PuntaPrefPanes/*/GNUmakefile"))
+        + glob.glob(os.path.join(ROOT, "sdk/templates/HelloPunta/GNUmakefile"))
+    )
+    targets = []
+    for mk in makefiles:
+        d = os.path.dirname(mk)
+        txt = open(mk, errors="replace").read()
+        joined = re.sub(r"\\\r?\n", " ", txt)
+        for m in re.finditer(r"^\s*[A-Za-z0-9_-]+_OBJC_FILES\s*=\s*(.+)$", joined, re.M):
+            for fn in m.group(1).split():
+                if fn.endswith(".m"):
+                    src = os.path.join(d, fn)
+                    if os.path.isfile(src):
+                        targets.append((d, src))
+    return targets
+
+
+def test_objc_syntax():
+    print("\n6. Objective-C Compile Check (chroot headers)")
+    gcc = shutil.which("gcc")
+    chroot = os.path.join(ROOT, "iso/work/chroot")
+    gs_inc = os.path.join(chroot, "usr/include/x86_64-linux-gnu/GNUstep")
+    if not gcc or not os.path.isdir(os.path.join(gs_inc, "AppKit")):
+        skip_or_fail("gcc or chroot GNUstep AppKit headers not found")
+        return
+    gcc_inc_candidates = sorted(glob.glob(os.path.join(chroot, "usr/lib/gcc/x86_64-linux-gnu/*/include")))
+    if not gcc_inc_candidates:
+        skip_or_fail("chroot GCC Objective-C runtime headers not found")
+        return
+    gcc_inc = gcc_inc_candidates[-1]
+
+    extra_inc_rel = [
+        "usr/include/glib-2.0",
+        "usr/lib/x86_64-linux-gnu/glib-2.0/include",
+        "usr/include/wpe-webkit-2.0",
+        "usr/include/wpe-1.0",
+        "usr/include/wpe-fdo-1.0",
+        "usr/include/libsoup-3.0",
+        "usr/include/cairo",
+        "usr/include/libdrm",
+        "usr/include/polkit-1",
+    ]
+    sys_incs = [f"-I{gs_inc}", f"-I{gcc_inc}"]
+    for r in extra_inc_rel:
+        p = os.path.join(chroot, r)
+        if os.path.isdir(p):
+            sys_incs.append(f"-I{p}")
+    sys_incs += [
+        f"-I{os.path.join(chroot, 'usr/include')}",
+        f"-I{os.path.join(chroot, 'usr/include/x86_64-linux-gnu')}",
+    ]
+
+    base_flags = [
+        gcc, "-fsyntax-only", "-x", "objective-c",
+        "-fconstant-string-class=NSConstantString",
+        "-DGNUSTEP", "-DGNUSTEP_BASE_LIBRARY=1", "-DGNU_RUNTIME=1", "-DGNU_GUI_LIBRARY=1",
+        "-fobjc-exceptions", "-Wall", "-Wno-import",
+    ]
+    env = {**os.environ, "LC_ALL": "C"}
+
+    targets = _discover_objc_targets()
+    if not targets:
+        fail("No Objective-C targets discovered in GNUmakefiles")
+        return
+
+    for mod_dir, src in targets:
+        rel = os.path.relpath(src, ROOT)
+        cmd = base_flags + [
+            f"-I{mod_dir}",
+            f"-I{ROOT}",
+            f"-I{os.path.join(ROOT, 'PuntaMenuServer')}",
+        ] + sys_incs + [src]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
+        except subprocess.TimeoutExpired:
+            fail(f"{rel}: timed out after 120s")
+            continue
+        err_lines = [ln for ln in r.stderr.splitlines() if ": error:" in ln or ": fatal error:" in ln]
+        warn_lines = [ln for ln in r.stderr.splitlines() if ": warning:" in ln]
+        if r.returncode != 0 or err_lines:
+            preview = "\n    ".join(err_lines[:6] if err_lines else r.stderr.splitlines()[:6])
+            fail(f"{rel}: compile error(s):\n    {preview}")
+        else:
+            ok(f"{rel}: syntax OK ({len(warn_lines)} warnings)")
+
+
+def _iter_regression_files():
+    for p in iter_source_files((".h", ".m", ".c")):
+        yield p
+    for pat in ("iso/*.sh", "PuntaInstaller/punta-install-backend", "sdk/punta-build", "PuntaFonts/punta-fonts.conf"):
+        for p in glob.glob(os.path.join(ROOT, pat)):
+            yield p
+    vm_dir = os.path.join(ROOT, "vm")
+    if os.path.isdir(vm_dir):
+        for fn in sorted(os.listdir(vm_dir)):
+            p = os.path.join(vm_dir, fn)
+            if os.path.isfile(p) and not fn.endswith((".txt", ".qcow2", ".raw")):
+                yield p
+    for d in ("PuntaPrefPanes", "PuntaTheme", "Punta*/"):
+        for mk in glob.glob(os.path.join(ROOT, d, "GNUmakefile")):
+            yield mk
+
+
+def test_regressions():
+    print("\n7. Regression Guards")
+    lsblk_conflicts = []
+    gnustep_user_hits = []
+    mnt_punta_hits = []
+
+    for p in _iter_regression_files():
+        rel = os.path.relpath(p, ROOT)
+        try:
+            txt = open(p, errors="replace").read()
+        except OSError:
+            continue
+        # Strip C/ObjC block comments for lsblk check so cautionary comments don't false-positive
+        code_txt = re.sub(r"/\*[\s\S]*?\*/", lambda m: "\n" * m.group(0).count("\n"), txt) if rel.endswith((".h", ".m", ".c")) else txt
+        for lineno, (raw_line, code_line) in enumerate(zip(txt.splitlines(), code_txt.splitlines()), 1):
+            stripped = code_line.strip()
+            if rel.endswith((".h", ".m", ".c")):
+                c_line = re.sub(r"//.*", "", code_line)
+            else:
+                c_line = "" if stripped.startswith("#") else code_line
+            if "lsblk" in c_line:
+                for seg in re.split(r"[;|&\n]", c_line):
+                    if "lsblk" in seg:
+                        has_l = bool(re.search(r"(?:^|\s)(?:-[a-zA-Z]*l|--list\b)", seg))
+                        has_p = bool(re.search(r"(?:^|\s)(?:-[a-zA-Z]*P|--pairs\b)", seg))
+                        if has_l and has_p:
+                            lsblk_conflicts.append(f"{rel}:{lineno}")
+            if "GNUstep/Library" in raw_line or "GNUstep/Defaults" in raw_line:
+                if rel == "vm/punta-session" and ('[ -d "$HOME/GNUstep/' in raw_line or 'cp -an "$HOME/GNUstep/' in raw_line or '-d "$HOME/GNUstep"' in raw_line):
+                    pass
+                else:
+                    gnustep_user_hits.append(f"{rel}:{lineno}")
+            if "/mnt/punta-" in raw_line:
+                if rel == "PuntaFinder/main.m" and '@"/mnt/punta-"' in raw_line:
+                    pass
+                else:
+                    mnt_punta_hits.append(f"{rel}:{lineno}")
+
+    if lsblk_conflicts:
+        fail(f"lsblk mutually exclusive -l and -P flags: {lsblk_conflicts[:5]}")
+    else:
+        ok("Zero lsblk -l/-P flag conflicts")
+
+    if gnustep_user_hits:
+        fail(f"Legacy ~/GNUstep/Library or ~/GNUstep/Defaults path found: {gnustep_user_hits[:5]}")
+    else:
+        ok("Zero legacy ~/GNUstep/Library or ~/GNUstep/Defaults references")
+
+    if mnt_punta_hits:
+        fail(f"Legacy /mnt/punta mount path found: {mnt_punta_hits[:5]}")
+    else:
+        ok("Zero legacy /mnt/punta mount paths")
+
+    legacy_pat = re.compile(r"os" + r"7", re.I)
+    branding_hits = []
+    check_files = list(_iter_regression_files())
+    check_files += sorted(glob.glob(os.path.join(ROOT, "*Info.plist")) + glob.glob(os.path.join(ROOT, "*/*Info.plist")))
+    check_files += [os.path.join(ROOT, "PuntaLocalization", l) for l in ("tr.strings", "en.strings")]
+    check_files += [os.path.join(ROOT, "Makefile"), os.path.join(ROOT, ".gitignore")]
+    for p in check_files:
+        if not os.path.isfile(p):
+            continue
+        rel = os.path.relpath(p, ROOT)
+        txt = open(p, errors="replace").read().replace("/" + "OS" + "7GEMINI", "")
+        if legacy_pat.search(txt):
+            branding_hits.append(rel)
+    if branding_hits:
+        fail(f"Legacy branding identifier found in: {branding_hits[:5]}")
+    else:
+        ok("Zero legacy branding identifiers across all source, scripts, Makefiles, plists & strings")
+
+    # Installer & build safety guards
+    backend = os.path.join(ROOT, "PuntaInstaller/punta-install-backend")
+    btxt = open(backend, errors="replace").read()
+    if (
+        'INSTALL_MODE=""' in btxt
+        and "verify_part_on_disk" in btxt
+        and "passwd -l root >/dev/null\n" in btxt
+        and "passwd -S root" in btxt
+        and "usermod -aG sudo \"$UN\"\n" in btxt
+        and "| chroot \"$TARGET_MNT\" /usr/sbin/chpasswd" in btxt
+        and "UEFI firmware detected but no EFI System Partition was found" in btxt
+    ):
+        ok("punta-install-backend enforces explicit mode, parent disk, strict root lock, sudo check, stdin chpasswd & UEFI ESP check")
+    else:
+        fail("punta-install-backend missing required safety/security hardening")
+    if "grub-install" in btxt and "update-grub || true" not in btxt and "grub-install --target=i386-pc --recheck \"$TARGET_DISK\" || true" not in btxt:
+        ok("punta-install-backend does not silently ignore GRUB / update-grub failures")
+    else:
+        fail("punta-install-backend still swallows GRUB errors with || true")
+
+    # Live negative tests: empty/unknown INSTALL_MODE and reserved usernames must abort before touching disks
+    m_val = re.search(r'(INSTALL_MODE=""[\s\S]*?# Strict validation\s+case "\$INSTALL_MODE"[\s\S]*?esac)', btxt)
+    if not m_val:
+        fail("Could not locate INSTALL_MODE validation block in punta-install-backend")
+    else:
+        val_snippet = m_val.group(1).replace('rm -f "$CFG"', 'true')
+        for bad_mode in ("", "bogus_mode"):
+            with tempfile.NamedTemporaryFile("w", delete=False) as tf:
+                tf.write(f"INSTALL_MODE={bad_mode}\nTARGET_DISK=/dev/null\n")
+                cfg_p = tf.name
+            try:
+                r = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", f'CFG="$1"\n{val_snippet}', "_", cfg_p],
+                    capture_output=True, text=True,
+                )
+                if r.returncode != 0 and "Invalid or missing INSTALL_MODE" in r.stderr:
+                    ok(f"punta-install-backend rejects INSTALL_MODE='{bad_mode}' safely")
+                else:
+                    fail(f"punta-install-backend did not reject INSTALL_MODE='{bad_mode}' (rc={r.returncode})")
+            finally:
+                if os.path.exists(cfg_p):
+                    os.unlink(cfg_p)
+
+    m_uval = re.search(r'(if \[ "\$INSTALL_MODE" != "upgrade" \]; then[\s\S]*?\nfi)', btxt)
+    if not m_uval:
+        fail("Could not locate USERNAME validation block in punta-install-backend")
+    else:
+        uval_snippet = m_uval.group(1)
+        reserved_ok = True
+        for bad_user in ("root", "daemon", "nobody", "www-data", "systemd-network"):
+            r = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", f'INSTALL_MODE="erase"; USERNAME="$1"; PASSWORD="secret"\n{uval_snippet}', "_", bad_user],
+                capture_output=True, text=True,
+            )
+            if r.returncode == 0 or "reserved by the system" not in r.stderr:
+                fail(f"punta-install-backend did not reject reserved username '{bad_user}'")
+                reserved_ok = False
+        if reserved_ok:
+            ok("punta-install-backend rejects reserved system usernames (root, daemon, nobody, www-data, systemd-*)")
+
+    # Installer UI partition confirmation & config write checks
+    inst_m = open(os.path.join(ROOT, "PuntaInstaller/main.m"), errors="replace").read()
+    if (
+        "PartitionEraseWarning" in inst_m
+        and "ConfirmPartitionTitle" in inst_m
+        and "ConfirmPartitionFmt" in inst_m
+        and "ReservedUsernameMsg" in inst_m
+        and "ConfigWriteErrorMsg" in inst_m
+    ):
+        ok("PuntaInstaller/main.m has distinct partition-format warnings, reserved username check & config write verification")
+    else:
+        fail("PuntaInstaller/main.m missing partition-format warnings or config write checks")
+
+    # ISO builder safety check
+    iso_sh = os.path.join(ROOT, "iso/build_punta_iso.sh")
+    itxt = open(iso_sh, errors="replace").read()
+    if "verify_chroot_unmounted" in itxt and "(\n        set +e" in itxt:
+        ok("iso/build_punta_iso.sh isolates cleanup set +e in subshell and verifies unmounts before rm -rf")
+    else:
+        fail("iso/build_punta_iso.sh missing subshell cleanup or unmount verification")
+
+    # Top-level Makefile apps loop check
+    env_clean = {k: v for k, v in os.environ.items() if k != "app"}
+    r_mk = subprocess.run(["make", "-C", ROOT, "apps", "MAKE=echo"], capture_output=True, text=True, env=env_clean)
+    built_apps = [ln.strip() for ln in r_mk.stdout.splitlines() if ln.strip().startswith("-C Punta")]
+    if r_mk.returncode == 0 and len(built_apps) == 17:
+        ok(f"Makefile apps target passes all {len(built_apps)} app directories cleanly")
+    else:
+        fail(f"Makefile apps target failed or missed apps (rc={r_mk.returncode}, count={len(built_apps)})")
 
 
 def main():
@@ -194,8 +490,10 @@ def main():
     test_localization()
     test_code_hygiene()
     test_shell_scripts()
-    test_os7wm_syntax()
+    test_puntawm_syntax()
     test_security_api_presence()
+    test_objc_syntax()
+    test_regressions()
 
     print("\n==========================================")
     if failures:

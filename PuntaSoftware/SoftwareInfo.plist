@@ -1,0 +1,13 @@
+{
+    ApplicationName = "Software";
+    ApplicationDescription = "Punta OS Software & Package Manager";
+    NSExecutable = "PuntaSoftware";
+    NSIcon = "PuntaSoftware.tiff";
+    CFBundleIdentifier = "org.punta.software";
+    NSTypes = (
+        {
+            NSUnixExtensions = ("deb");
+            NSRole = "Editor";
+        }
+    );
+}

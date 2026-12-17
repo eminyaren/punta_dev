@@ -1,7 +1,0 @@
-{
-    ApplicationName = "Calendar";
-    ApplicationDescription = "OS7 Gemini Calendar";
-    NSExecutable = "OS7Calendar";
-    NSIcon = "OS7Calendar.tiff";
-    CFBundleIdentifier = "org.os7.calendar";
-}

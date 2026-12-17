@@ -1,0 +1,298 @@
+#!/bin/bash
+# Punta OS - Bağımsız Masaüstü Oturum Yöneticisi (punta-session)
+
+[ -f /usr/share/GNUstep/Makefiles/GNUstep.sh ] && . /usr/share/GNUstep/Makefiles/GNUstep.sh
+
+UID_NUM=$(id -u)
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID_NUM}"
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || export XDG_RUNTIME_DIR="/tmp/punta-runtime-$UID_NUM"
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+LOG_DIR="$XDG_RUNTIME_DIR/punta-${USER:-$UID_NUM}"
+# Eski ~/GNUstep düzeninden doğrudan ~/Library + ~/Library/Defaults düzenine tek seferlik taşıma
+if [ -d "$HOME/GNUstep" ]; then
+    mkdir -p "$HOME/Library"
+    if [ -d "$HOME/GNUstep/Library" ]; then
+        cp -an "$HOME/GNUstep/Library/." "$HOME/Library/" 2>/dev/null || true
+    fi
+    if [ -d "$HOME/GNUstep/Defaults" ]; then
+        mkdir -p "$HOME/Library/Defaults"
+        cp -an "$HOME/GNUstep/Defaults/." "$HOME/Library/Defaults/" 2>/dev/null || true
+    fi
+    rm -rf "$HOME/GNUstep" 2>/dev/null || true
+fi
+mkdir -p "$LOG_DIR" "$XDG_RUNTIME_DIR/punta" "$HOME/Desktop" "$HOME/.local/share/Trash/files" "$HOME/Library/Defaults" "$HOME/Library/Fonts" "$HOME/Library/Icons" "$HOME/Library/Wallpapers" "$HOME/Library/Themes"
+chmod 700 "$XDG_RUNTIME_DIR/punta" 2>/dev/null || true
+
+# Oturum D-Bus ve PipeWire/WirePlumber ses sunucusu (runuser ile acilan oturumlarda zorunlu)
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-daemon >/dev/null 2>&1; then
+    _DBUS_SOCK="$XDG_RUNTIME_DIR/bus"
+    if [ ! -S "$_DBUS_SOCK" ]; then
+        dbus-daemon --session --address="unix:path=$_DBUS_SOCK" --nofork --nopidfile >"$LOG_DIR/dbus.log" 2>&1 &
+        for _i in $(seq 1 20); do [ -S "$_DBUS_SOCK" ] && break; sleep 0.05; done
+    fi
+    [ -S "$_DBUS_SOCK" ] && export DBUS_SESSION_BUS_ADDRESS="unix:path=$_DBUS_SOCK"
+fi
+
+if command -v pipewire >/dev/null 2>&1 && ! pgrep -u "$UID_NUM" -x pipewire >/dev/null 2>&1; then
+    pipewire >"$LOG_DIR/pipewire.log" 2>&1 &
+    (
+        sleep 0.3
+        command -v wireplumber >/dev/null 2>&1 && ! pgrep -u "$UID_NUM" -x wireplumber >/dev/null 2>&1 && wireplumber >"$LOG_DIR/wireplumber.log" 2>&1 &
+        command -v pipewire-pulse >/dev/null 2>&1 && ! pgrep -u "$UID_NUM" -x pipewire-pulse >/dev/null 2>&1 && pipewire-pulse >"$LOG_DIR/pipewire-pulse.log" 2>&1 &
+    ) &
+fi
+
+# Dağıtık bildirim (gdnc), uygulamalar arası pano (gpbs) ve servis önbelleği
+pgrep -u "$UID_NUM" -x gdnc >/dev/null 2>&1 || gdnc >"$LOG_DIR/gdnc.log" 2>&1 &
+pgrep -u "$UID_NUM" -x gpbs >/dev/null 2>&1 || gpbs >"$LOG_DIR/gpbs.log" 2>&1 &
+pkill -u "$UID_NUM" -9 GWorkspace 2>/dev/null || true
+
+# Punta Tema & Masaüstü Standartları
+mkdir -p "$HOME/Library/Themes"
+for _tdir in /usr/local/lib/GNUstep/Themes /usr/local/lib64/GNUstep/Themes /usr/GNUstep/Local/Library/Themes; do
+    if [ -d "$_tdir/Punta.theme" ]; then
+        ln -sfn "$_tdir/Punta.theme" "$HOME/Library/Themes/Punta.theme"
+        break
+    fi
+done
+
+NSG_DUMP=$(defaults read NSGlobalDomain 2>/dev/null || true)
+_nsg_val() {
+    printf '%s\n' "$NSG_DUMP" | awk -F'= ' -v k="$1" '
+        $0 ~ "^[[:space:]]*" k "[[:space:]]*=" {
+            v = $2
+            sub(/;[[:space:]]*$/, "", v)
+            gsub(/^["\047]|["\047]$/, "", v)
+            print v
+            exit
+        }'
+}
+
+if [ "$(_nsg_val PuntaDefaultsV2)" != "YES" ]; then
+    defaults write NSGlobalDomain GSTheme Punta 2>/dev/null || true
+    defaults write NSGlobalDomain NSMenuInterfaceStyle NSMacintoshInterfaceStyle 2>/dev/null || true
+    defaults write NSGlobalDomain NSScrollViewInterfaceStyle NSWindows95InterfaceStyle 2>/dev/null || true
+    defaults write NSGlobalDomain GSSuppressAppIcon YES 2>/dev/null || true
+    defaults write NSGlobalDomain GSWorkspaceApplication Lighthouse 2>/dev/null || true
+    defaults write NSGlobalDomain GSFirstCommandKey Control_L 2>/dev/null || true
+    defaults write NSGlobalDomain GSSecondCommandKey Control_R 2>/dev/null || true
+    defaults write NSGlobalDomain GSFirstControlKey Alt_L 2>/dev/null || true
+    defaults write NSGlobalDomain NSFont "Inter-Regular" 2>/dev/null || true
+    defaults write NSGlobalDomain NSBoldFont "Inter-Bold" 2>/dev/null || true
+    [ -z "$(_nsg_val NSUserFixedPitchFont)" ] && defaults write NSGlobalDomain NSUserFixedPitchFont "JetBrainsMono-Regular" 2>/dev/null || true
+    defaults write NSGlobalDomain PuntaDefaultsV2 YES 2>/dev/null || true
+fi
+[ "$(_nsg_val NSFont)" = "Inter" ] && defaults write NSGlobalDomain NSFont "Inter-Regular" 2>/dev/null || true
+[ "$(_nsg_val NSUserFixedPitchFont)" = "JetBrains Mono" ] && defaults write NSGlobalDomain NSUserFixedPitchFont "JetBrainsMono-Regular" 2>/dev/null || true
+
+# PuntaAuth (punta-askpass) kullanıldığı için lxpolkit başlatılmaz (logind oturumu olmadan Error penceresi açmasını önler).
+
+# Masaüstü Arka Planı, Çoklu Ekran Düzeni, İmleç ve Kayıtlı Klavye Düzeni
+xhost +SI:localuser:root >/dev/null 2>&1 || true
+if command -v xrandr >/dev/null 2>&1; then
+    # Hibrit çift GPU (Intel + NVIDIA / AMD) laptoplarda harici HDMI/DP çıkışlarını birincil GPU'ya bağla (Reverse-PRIME)
+    _PROV_CNT=$(xrandr --listproviders 2>/dev/null | grep -c '^Provider ' || echo 0)
+    if [ "${_PROV_CNT:-0}" -ge 2 ]; then
+        xrandr --setprovideroutputsource 1 0 2>/dev/null || true
+        sleep 0.2
+    fi
+    _CONN_MONS=$(xrandr --query 2>/dev/null | awk '/ connected/{print $1}')
+    _LAYOUT_FILE=""
+    if [ -f "$HOME/Library/Preferences/displays.conf" ]; then
+        _LAYOUT_FILE="$HOME/Library/Preferences/displays.conf"
+    elif [ -f /Library/Preferences/displays.conf ]; then
+        _LAYOUT_FILE="/Library/Preferences/displays.conf"
+    fi
+
+    _APPLIED_MULTI=0
+    if [ -n "$_LAYOUT_FILE" ] && [ -n "$_CONN_MONS" ]; then
+        _XR_MULTI=()
+        _APPLIED_LIST=" "
+        _LAST_OUT=""
+        while IFS='|' read -r _lout _lmode _lx _ly _lrot _lrate _lprim; do
+            case "$_lout" in ""|\#*) continue ;; esac
+            if printf '%s\n' "$_CONN_MONS" | grep -Fxq "$_lout"; then
+                _XR_MULTI+=(--output "$_lout")
+                if [ -n "$_lmode" ]; then
+                    _XR_MULTI+=(--mode "$_lmode")
+                else
+                    _XR_MULTI+=(--auto)
+                fi
+                _XR_MULTI+=(--pos "${_lx:-0}x${_ly:-0}" --rotate "${_lrot:-normal}")
+                [ -n "$_lrate" ] && _XR_MULTI+=(--rate "$_lrate")
+                [ "$_lprim" = "1" ] && _XR_MULTI+=(--primary)
+                _APPLIED_LIST="${_APPLIED_LIST}${_lout} "
+                _LAST_OUT="$_lout"
+            fi
+        done < "$_LAYOUT_FILE"
+
+        if [ "${#_XR_MULTI[@]}" -gt 0 ]; then
+            # Yeni takılan ve kayıtta olmayan monitörleri son monitörün sağına ekle
+            for _MON in $_CONN_MONS; do
+                case "$_APPLIED_LIST" in
+                    *" $_MON "*) ;;
+                    *)
+                        if [ -n "$_LAST_OUT" ]; then
+                            _XR_MULTI+=(--output "$_MON" --auto --right-of "$_LAST_OUT")
+                        else
+                            _XR_MULTI+=(--output "$_MON" --auto)
+                        fi
+                        _LAST_OUT="$_MON"
+                        ;;
+                esac
+            done
+            if xrandr "${_XR_MULTI[@]}" 2>/dev/null; then
+                _APPLIED_MULTI=1
+            fi
+        fi
+    fi
+
+    if [ "$_APPLIED_MULTI" -eq 0 ]; then
+        _OUT=$(_nsg_val PuntaDisplayOutput)
+        _MODE=$(_nsg_val PuntaDisplayMode)
+        _ROT=$(_nsg_val PuntaDisplayRotate)
+        _RATE=$(_nsg_val PuntaDisplayRate)
+        if [ -z "$_MODE" ] && [ -f /Library/Preferences/display.conf ]; then
+            _OUT=$(awk -F= '$1=="output"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
+            _MODE=$(awk -F= '$1=="mode"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
+            _ROT=$(awk -F= '$1=="rotate"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
+            _RATE=$(awk -F= '$1=="rate"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
+        fi
+        if [ -n "$_OUT" ] && [ -n "$_MODE" ]; then
+            _XR_ARGS=(--output "$_OUT" --mode "$_MODE" --rotate "${_ROT:-normal}")
+            [ -n "$_RATE" ] && _XR_ARGS+=(--rate "$_RATE")
+            xrandr "${_XR_ARGS[@]}" 2>/dev/null || true
+        fi
+        # Çift / çoklu ekran bağlıysa ikincil monitörleri otomatik sağa genişlet
+        _PREV_OUT=""
+        for _MON in $_CONN_MONS; do
+            if [ -z "$_PREV_OUT" ]; then
+                _PREV_OUT="$_MON"
+            else
+                xrandr --output "$_MON" --auto --right-of "$_PREV_OUT" 2>/dev/null || true
+                _PREV_OUT="$_MON"
+            fi
+        done
+    fi
+fi
+BG_COLOR=$(_nsg_val PuntaDesktopColor | awk '{print $NF}')
+[ -z "$BG_COLOR" ] && BG_COLOR="#4a6984"
+xsetroot -solid "$BG_COLOR" -cursor_name left_ptr
+
+# PuntaWM — Modernize System 7 Pencere Yöneticisi
+/usr/local/bin/puntawm >"$LOG_DIR/puntawm.log" 2>&1 &
+WM_PID=$!
+
+for _i in $(seq 1 40); do
+    xprop -root _NET_SUPPORTED >/dev/null 2>&1 && break
+    sleep 0.02
+done
+
+# Düşük RAM (<= 768 MB) sistemlerde picom'u atla; gerçek GPU'larda çoklu monitör + gölge + şeffaflık
+# için donanım hızlandırmalı GLX backend kullan, sanal makinelerde XRender'a düş
+TOTAL_RAM_KB=$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 2097152)
+if [ "${TOTAL_RAM_KB:-2097152}" -gt 786432 ] && command -v picom >/dev/null 2>&1 && ! pgrep -u "$UID_NUM" -x picom >/dev/null 2>&1; then
+    _PICOM_BACKEND="xrender"
+    if [ -e /dev/dri/renderD128 ]; then
+        for _drv in /sys/class/drm/card*/device/driver; do
+            _dname=$(basename "$(readlink -f "$_drv" 2>/dev/null)" 2>/dev/null || true)
+            case "$_dname" in
+                i915|xe|amdgpu|radeon|nouveau|nvidia) _PICOM_BACKEND="glx"; break ;;
+            esac
+        done
+    fi
+    if [ -f /usr/local/share/punta/picom.conf ]; then
+        picom --config /usr/local/share/punta/picom.conf --backend "$_PICOM_BACKEND" -b >"$LOG_DIR/picom.log" 2>&1 || \
+        picom --config /usr/local/share/punta/picom.conf --backend xrender -b >"$LOG_DIR/picom.log" 2>&1 || true
+    else
+        picom --backend "$_PICOM_BACKEND" -b >"$LOG_DIR/picom.log" 2>&1 || true
+    fi
+fi
+
+# Üst Menü Sunucusu, Dock ve Masaüstü Kabuğu (PuntaFinder) paralel başlatma
+_launch_app() {
+    local app="$1"
+    local log="$2"
+    local bin=""
+    for _d in /Library/CoreServices /Applications /usr/local/lib/GNUstep/Applications /usr/lib/GNUstep/Applications; do
+        if [ -x "$_d/$app.app/$app" ]; then
+            bin="$_d/$app.app/$app"
+            break
+        fi
+    done
+    if [ -n "$bin" ]; then
+        "$bin" >"$log" 2>&1 &
+    else
+        openapp "$app" >"$log" 2>&1 &
+    fi
+}
+
+_launch_app MenuServer "$LOG_DIR/menuserver.log"
+_launch_app Dock "$LOG_DIR/dock.log"
+_launch_app Lighthouse "$LOG_DIR/lighthouse.log"
+[ -x /usr/local/bin/punta-automount ] && /usr/local/bin/punta-automount >"$LOG_DIR/puntaautomount.log" 2>&1 &
+if [ -x /usr/local/bin/punta-polkit-agent ] && ! pgrep -u "$UID_NUM" -x punta-polkit-agent >/dev/null 2>&1; then
+    /usr/local/bin/punta-polkit-agent >"$LOG_DIR/punta-polkit-agent.log" 2>&1 &
+fi
+
+# Masaüstü çizildikten sonra X11/picom ilk kareyi tıklama beklemeden yenilesin
+(
+    for _i in $(seq 1 40); do
+        pgrep -u "$UID_NUM" -x Lighthouse >/dev/null 2>&1 && break
+        sleep 0.05
+    done
+    sleep 0.3
+    command -v xrefresh >/dev/null 2>&1 && xrefresh 2>/dev/null || true
+) &
+
+# Klavye, fare, DPMS ve servis önbelleğini arka planda uygula (masaüstü açılışını bekletmez)
+(
+    KB_LAYOUT=$(_nsg_val PuntaKeyboardLayout)
+    [ -z "$KB_LAYOUT" ] && KB_LAYOUT="tr"
+    setxkbmap "$KB_LAYOUT" 2>/dev/null || true
+    KB_RATE=$(_nsg_val PuntaKeyRepeatRate | awk '{print $NF}')
+    KB_DELAY=$(_nsg_val PuntaKeyRepeatDelay | awk '{print $NF}')
+    [ -z "$KB_DELAY" ] && KB_DELAY=260
+    [ -n "$KB_RATE" ] && [ "$KB_RATE" -gt 0 ] 2>/dev/null && xset r rate "$KB_DELAY" "$KB_RATE" 2>/dev/null || true
+
+    PTR_SP=$(_nsg_val PuntaPointerSpeed | awk '{print $NF}')
+    [ -n "$PTR_SP" ] && [ "$PTR_SP" -gt 0 ] 2>/dev/null && xset m "$PTR_SP" 4 2>/dev/null || true
+
+    NAT_SCR=$(_nsg_val PuntaNaturalScroll | awk '{print $NF}')
+    LEFT_HAND=$(_nsg_val PuntaMouseLeftHanded | awk '{print $NF}')
+    B1=1; B3=3; B4=4; B5=5
+    [ "$LEFT_HAND" = "YES" ] && { B1=3; B3=1; }
+    [ "$NAT_SCR" = "YES" ] && { B4=5; B5=4; }
+    xmodmap -e "pointer = $B1 2 $B3 $B4 $B5" 2>/dev/null || true
+
+    SLEEP_MINS=$(_nsg_val PuntaDisplaySleepMins)
+    if [ -n "$SLEEP_MINS" ] && [ "$SLEEP_MINS" -gt 0 ] 2>/dev/null; then
+        SEC=$((SLEEP_MINS * 60))
+        xset s "$SEC" +dpms dpms "$SEC" $((SEC + 60)) $((SEC + 120)) 2>/dev/null || true
+    fi
+
+    make_services 2>/dev/null || true
+
+    STARTUP_APPS=$(_nsg_val PuntaStartupApps)
+    if [ -n "$STARTUP_APPS" ]; then
+        IFS=',' read -ra _APPS <<< "$STARTUP_APPS"
+        for _app in "${_APPS[@]}"; do
+            [ -n "$_app" ] && openapp "$_app" >/dev/null 2>&1 &
+        done
+    fi
+) &
+
+# Oturum Gözetim Döngüsü
+while kill -0 "$WM_PID" 2>/dev/null; do
+    sleep 2
+    if ! pgrep -u "$UID_NUM" -x MenuServer >/dev/null 2>&1; then
+        _launch_app MenuServer "$LOG_DIR/menuserver.log"
+    fi
+    if ! pgrep -u "$UID_NUM" -x Dock >/dev/null 2>&1; then
+        _launch_app Dock "$LOG_DIR/dock.log"
+    fi
+    if ! pgrep -u "$UID_NUM" -x Lighthouse >/dev/null 2>&1; then
+        _launch_app Lighthouse "$LOG_DIR/lighthouse.log"
+    fi
+done

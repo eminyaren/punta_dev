@@ -1,0 +1,7 @@
+{
+    ApplicationName = "Notes";
+    ApplicationDescription = "Punta OS Simple Text Editor";
+    NSExecutable = "PuntaNotes";
+    NSIcon = "PuntaNotes.tiff";
+    CFBundleIdentifier = "org.punta.notes";
+}

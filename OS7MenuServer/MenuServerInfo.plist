@@ -1,6 +1,0 @@
-{
-    ApplicationName = "MenuServer";
-    ApplicationDescription = "OS7 Gemini Global Menu Bar Server";
-    NSPrincipalClass = "NSApplication";
-    GSSuppressAppIcon = YES;
-}

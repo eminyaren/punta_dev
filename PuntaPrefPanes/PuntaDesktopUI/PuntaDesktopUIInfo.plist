@@ -1,0 +1,6 @@
+{
+    CFBundleIdentifier = "org.punta.prefpane.desktopui";
+    NSPrincipalClass = PuntaDesktopUIPane;
+    NSPrefPaneIconLabel = "Punta Bar & Dock";
+    NSPrefPaneIconFile = "icon.tiff";
+}

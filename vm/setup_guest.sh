@@ -1,8 +1,8 @@
 #!/bin/bash
 # ==============================================================================
-# OS7 Gemini - Debian 13 VM İlk Kurulum & Yapılandırma Betiği
+# Punta OS - Debian 13 VM İlk Kurulum & Yapılandırma Betiği
 # Bu betik sanal makine içinde root olarak çalıştırılır:
-# bash /mnt/os7share/vm/setup_guest.sh
+# bash /mnt/puntashare/vm/setup_guest.sh
 # ==============================================================================
 
 set -e
@@ -23,14 +23,14 @@ if [ -b /dev/vdb ]; then
 fi
 
 echo ">>> [2/6] Paylaşımlı klasör (VirtFS) bağlanıyor..."
-mkdir -p /mnt/os7share
-if ! grep -q "os7share" /etc/fstab; then
-    echo "os7share /mnt/os7share 9p trans=virtio,version=9p2000.L,rw 0 0" >> /etc/fstab
+mkdir -p /mnt/puntashare
+if ! grep -q "puntashare" /etc/fstab; then
+    echo "puntashare /mnt/puntashare 9p trans=virtio,version=9p2000.L,rw 0 0" >> /etc/fstab
 fi
-mount -a || mount -t 9p -o trans=virtio,version=9p2000.L os7share /mnt/os7share
+mount -a || mount -t 9p -o trans=virtio,version=9p2000.L puntashare /mnt/puntashare
 
 mkdir -p /workspace
-ln -sfn /mnt/os7share /workspace/project
+ln -sfn /mnt/puntashare /workspace/project
 
 echo ">>> [3/6] Kullanıcı yapılandırması (gemini)..."
 if ! id "gemini" &>/dev/null; then
@@ -99,9 +99,9 @@ if command -v openapp &>/dev/null; then
     openapp Terminal &
 fi
 
-# OS7WM Başlat
-if [ -f /workspace/project/os7wm/os7wm ]; then
-    exec /workspace/project/os7wm/os7wm
+# PuntaWM Başlat
+if [ -f /workspace/project/puntawm/puntawm ]; then
+    exec /workspace/project/puntawm/puntawm
 else
     exec xterm
 fi
@@ -112,4 +112,4 @@ cp /home/gemini/.xinitrc /root/.xinitrc
 chown gemini:gemini /home/gemini/.xinitrc
 
 echo ">>> Kurulum Tamamlandı!"
-echo "Şimdi /workspace/project/os7wm dizinine gidip derleme yapabilir ve 'startx' diyerek test edebilirsiniz."
+echo "Şimdi /workspace/project/puntawm dizinine gidip derleme yapabilir ve 'startx' diyerek test edebilirsiniz."

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Generate crisp Platinum System 7 PNG assets for OS7 Gemini Plymouth theme (zero external deps)."""
+"""Generate crisp Platinum System 7 PNG assets for Punta OS Plymouth theme (zero external deps)."""
 import os
 import struct
 import zlib
 
-OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "os7-gemini")
+OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "punta")
 
 
 def write_png(path, w, h, pixels):
@@ -61,7 +61,7 @@ def build_logo():
     for py in range(7, 26, 3):
         fill_rect(buf, w, h, 12, py, cw - 20, 1, 178, 178, 188, 255)
     fill_rect(buf, w, h, 3, 29, cw - 2, 1, 90, 94, 104, 255)
-    # Centered diamond/star OS7 emblem inside card
+    # Centered diamond/star Punta emblem inside card
     cx, cy = 2 + cw // 2, 92
     for dy in range(-28, 29):
         for dx in range(-28, 29):
@@ -74,7 +74,7 @@ def build_logo():
                 set_px(buf, w, h, cx + dx, cy + dy, r, g, b, 255)
             if dist <= 10:
                 set_px(buf, w, h, cx + dx, cy + dy, 240, 244, 250, 255)
-    # Simple pixel-crisp "OS7 GEMINI" bars below emblem (clean decorative divider)
+    # Simple pixel-crisp "Punta GEMINI" bars below emblem (clean decorative divider)
     fill_rect(buf, w, h, cx - 70, 134, 140, 2, 150, 156, 168, 255)
     write_png(os.path.join(OUT_DIR, "logo.png"), w, h, buf)
 
@@ -105,4 +105,4 @@ if __name__ == "__main__":
     os.makedirs(OUT_DIR, exist_ok=True)
     build_logo()
     build_bars()
-    print("Generated OS7 Gemini Plymouth PNG assets in", OUT_DIR)
+    print("Generated Punta OS Plymouth PNG assets in", OUT_DIR)

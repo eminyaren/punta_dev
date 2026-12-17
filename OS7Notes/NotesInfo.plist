@@ -1,7 +1,0 @@
-{
-    ApplicationName = "Notes";
-    ApplicationDescription = "OS7 Gemini Simple Text Editor";
-    NSExecutable = "OS7Notes";
-    NSIcon = "OS7Notes.tiff";
-    CFBundleIdentifier = "org.os7.notes";
-}

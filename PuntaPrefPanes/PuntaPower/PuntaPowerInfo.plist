@@ -1,0 +1,6 @@
+{
+    CFBundleIdentifier = "org.punta.prefpane.power";
+    NSPrincipalClass = PuntaPowerPane;
+    NSPrefPaneIconLabel = "Punta Power";
+    NSPrefPaneIconFile = "icon.tiff";
+}

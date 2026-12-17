@@ -1,0 +1,52 @@
+# Punta OS Plymouth Boot Splash Script (Modernized System 7 Platinum)
+
+Window.SetBackgroundTopColor(0.29, 0.41, 0.52);
+Window.SetBackgroundBottomColor(0.22, 0.32, 0.42);
+
+logo.image = Image("logo.png");
+logo.sprite = Sprite(logo.image);
+logo.x = Window.GetX() + (Window.GetWidth()  - logo.image.GetWidth())  / 2;
+logo.y = Window.GetY() + (Window.GetHeight() - logo.image.GetHeight()) / 2 - 20;
+logo.sprite.SetPosition(logo.x, logo.y, 10);
+
+bar_bg.image = Image("bar_bg.png");
+bar_bg.sprite = Sprite(bar_bg.image);
+bar_bg.x = Window.GetX() + (Window.GetWidth() - bar_bg.image.GetWidth()) / 2;
+bar_bg.y = logo.y + logo.image.GetHeight() - 44;
+bar_bg.sprite.SetPosition(bar_bg.x, bar_bg.y, 15);
+
+bar_fill.orig = Image("bar_fill.png");
+bar_fill.sprite = Sprite();
+bar_fill.sprite.SetPosition(bar_bg.x + 2, bar_bg.y + 2, 20);
+
+cur_progress = 0.0;
+tick_count = 0;
+
+fun update_bar(pct) {
+    if (pct < 0.05) pct = 0.05;
+    if (pct > 1.0)  pct = 1.0;
+    max_w = bar_bg.image.GetWidth() - 4;
+    w = Math.Int(max_w * pct);
+    if (w < 4) w = 4;
+    scaled = bar_fill.orig.Scale(w, bar_bg.image.GetHeight() - 4);
+    bar_fill.sprite.SetImage(scaled);
+}
+
+fun progress_callback(duration, progress) {
+    if (progress > cur_progress) {
+        cur_progress = progress;
+    }
+    update_bar(cur_progress);
+}
+
+fun refresh_callback() {
+    tick_count++;
+    if (cur_progress < 0.92) {
+        cur_progress += 0.0025;
+        update_bar(cur_progress);
+    }
+}
+
+Plymouth.SetBootProgressFunction(progress_callback);
+Plymouth.SetRefreshFunction(refresh_callback);
+update_bar(0.08);

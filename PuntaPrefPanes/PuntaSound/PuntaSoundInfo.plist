@@ -1,0 +1,6 @@
+{
+    CFBundleIdentifier = "org.punta.prefpane.sound";
+    NSPrincipalClass = PuntaSoundPane;
+    NSPrefPaneIconLabel = "Punta Sound";
+    NSPrefPaneIconFile = "icon.tiff";
+}

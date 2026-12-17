@@ -1,0 +1,13 @@
+{
+    ApplicationName = "Preview";
+    ApplicationDescription = "Punta OS Image Viewer";
+    NSExecutable = "PuntaPreview";
+    NSIcon = "PuntaPreview.tiff";
+    CFBundleIdentifier = "org.punta.preview";
+    NSTypes = (
+        {
+            NSUnixExtensions = ("png", "jpg", "jpeg", "gif", "tiff", "tif", "bmp", "webp");
+            NSRole = "Viewer";
+        }
+    );
+}

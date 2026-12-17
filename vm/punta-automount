@@ -1,0 +1,116 @@
+#!/bin/bash
+# Punta OS - Hafif USB / Harici Disk ve Optik (CD/DVD) Otomatik Bağlama İzleyicisi
+# Takılan çıkarılabilir disk bölümlerini ve optik medya sürücülerini udisksctl ile bağlar
+# ve /Volumes altına otomatik kısayol oluşturur.
+
+command -v lsblk >/dev/null 2>&1 || exit 0
+command -v udisksctl >/dev/null 2>&1 || exit 0
+
+CUR_USER="${USER:-$(id -un)}"
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
+    PUNTA_RT="$XDG_RUNTIME_DIR/punta"
+else
+    PUNTA_RT="/tmp/punta-$(id -u)"
+fi
+mkdir -p "$PUNTA_RT" 2>/dev/null || true
+EJECTED_FILE="$PUNTA_RT/ejected_devs"
+
+declare -A LAST_MEDIA_SIG
+
+is_ejected() {
+    [ -f "$EJECTED_FILE" ] && grep -qxF "$1" "$EJECTED_FILE" 2>/dev/null
+}
+
+clear_ejected() {
+    [ -f "$EJECTED_FILE" ] || return 0
+    local tmp="${EJECTED_FILE}.tmp.$$"
+    grep -vxF "$1" "$EJECTED_FILE" > "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$EJECTED_FILE" 2>/dev/null || rm -f "$tmp"
+}
+
+prune_ejected_list() {
+    [ -f "$EJECTED_FILE" ] || return 0
+    local tmp="${EJECTED_FILE}.tmp.$$"
+    : > "$tmp"
+    while IFS= read -r edev; do
+        [ -z "$edev" ] && continue
+        # Cihaz sistemden tamamen ayrıldıysa (veya optik medyası çıkarıldıysa) listeden sil
+        # ki kullanıcı daha sonra yeniden taktığında otomatik bağlansın.
+        local info=""
+        info=$(lsblk -b -d -n -o TYPE,SIZE,FSTYPE "$edev" 2>/dev/null || true)
+        [ -z "$info" ] && continue
+        local etype esize efs
+        read -r etype esize efs <<< "$info"
+        if [ "$etype" = "rom" ] && [ "${esize:-0}" -le 1048576 ] && [ -z "$efs" ]; then
+            continue
+        fi
+        printf '%s\n' "$edev" >> "$tmp"
+    done < "$EJECTED_FILE"
+    mv -f "$tmp" "$EJECTED_FILE" 2>/dev/null || rm -f "$tmp"
+}
+
+sync_volumes_links() {
+    [ -d /Volumes ] && [ -w /Volumes ] || return 0
+    # Eject edilmiş / kırık kısayolları temizle
+    for lk in /Volumes/*; do
+        [ -L "$lk" ] || continue
+        [ -e "$lk" ] || rm -f "$lk" 2>/dev/null || true
+    done
+    # /media/$USER ve /run/media/$USER altındaki bağlı diskleri /Volumes içine yansıt
+    for base in "/media/$CUR_USER" "/run/media/$CUR_USER"; do
+        [ -d "$base" ] || continue
+        for mp in "$base"/*; do
+            [ -d "$mp" ] || continue
+            mountpoint -q "$mp" 2>/dev/null || continue
+            bn=$(basename "$mp")
+            [ -e "/Volumes/$bn" ] || ln -sfn "$mp" "/Volumes/$bn" 2>/dev/null || true
+        done
+    done
+}
+
+mount_device() {
+    local dev="$1"
+    local is_rom="$2"
+    if udisksctl mount -b "$dev" --no-user-interaction 2>&1; then
+        return 0
+    fi
+    # Hybrid bootable ISO'larda (xorriso/isohybrid) udisksctl otomatik FS bulamazsa iso9660 ile dene
+    if [ "$is_rom" = "1" ]; then
+        udisksctl mount -b "$dev" -t iso9660 --no-user-interaction 2>&1 || true
+    fi
+}
+
+while true; do
+    prune_ejected_list
+    while read -r line; do
+        NAME=""; TYPE=""; RM=""; HOTPLUG=""; MOUNTPOINT=""; FSTYPE=""; SIZE=""; LABEL=""; UUID=""
+        eval "$line" 2>/dev/null || continue
+        [ -z "$NAME" ] && continue
+
+        # Medya imzası değiştiyse (ör. VirtualBox'ta ISO doğrudan başka ISO ile değiştirildiyse)
+        # eski eject kilidini otomatik kaldır!
+        cur_sig="${SIZE}|${LABEL}|${UUID}|${FSTYPE}"
+        prev_sig="${LAST_MEDIA_SIG[$NAME]:-}"
+        if [ -n "$prev_sig" ] && [ "$prev_sig" != "$cur_sig" ]; then
+            clear_ejected "$NAME"
+        fi
+        LAST_MEDIA_SIG["$NAME"]="$cur_sig"
+
+        [ -n "$MOUNTPOINT" ] && continue
+        is_ejected "$NAME" && continue
+        if [ "$TYPE" = "part" ]; then
+            [ -z "$FSTYPE" ] && continue
+            [ "$FSTYPE" = "swap" ] && continue
+            if [ "$RM" = "1" ] || [ "$HOTPLUG" = "1" ]; then
+                mount_device "$NAME" "0"
+            fi
+        elif [ "$TYPE" = "rom" ]; then
+            # Optik sürücüde FSTYPE bazen boş dönse bile dolu diskte SIZE > 1 MB olur
+            if [ "${SIZE:-0}" -gt 1048576 ] || [ -n "$FSTYPE" ]; then
+                mount_device "$NAME" "1"
+            fi
+        fi
+    done < <(lsblk -b -P -p -o NAME,TYPE,RM,HOTPLUG,MOUNTPOINT,FSTYPE,SIZE,LABEL,UUID 2>/dev/null)
+    sync_volumes_links
+    sleep 2
+done

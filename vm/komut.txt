@@ -1,1 +1,1 @@
-ls -la /mnt/os7share/OS7Theme/OS7Theme.m /usr/local/lib*/GNUstep/Themes/OS7.theme/OS7 ~/GNUstep/Library/Themes/OS7.theme; tail -n 20 /run/user/*/os7-*/os7{finder,dock,menuserver}.log
+ls -la /mnt/puntashare/PuntaTheme/PuntaTheme.m /usr/local/lib*/GNUstep/Themes/Punta.theme/Punta ~/GNUstep/Library/Themes/Punta.theme; tail -n 20 /run/user/*/punta-*/punta{finder,dock,menuserver}.log

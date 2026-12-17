@@ -1,0 +1,7 @@
+{
+    CFBundleName = "PuntaDateTime";
+    CFBundleIdentifier = "org.punta.prefpane.datetime";
+    NSPrefPaneIconLabel = "Punta Date & Time";
+    NSPrefPaneIconFile = "icon.tiff";
+    NSPrincipalClass = "PuntaDateTimePane";
+}

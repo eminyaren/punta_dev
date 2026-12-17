@@ -1,0 +1,20 @@
+{
+    ApplicationName = "Web";
+    ApplicationDescription = "Punta OS Native Web Browser (WPE WebKit)";
+    NSPrincipalClass = "NSApplication";
+    NSExecutable = "PuntaWeb";
+    NSIcon = "PuntaWeb.tiff";
+    CFBundleIdentifier = "org.punta.web";
+    CFBundleURLTypes = (
+        {
+            CFBundleURLName = "Web URL";
+            CFBundleURLSchemes = ("http", "https");
+        }
+    );
+    NSTypes = (
+        {
+            NSUnixExtensions = ("html", "htm");
+            NSRole = "Viewer";
+        }
+    );
+}

@@ -1,6 +1,6 @@
 #!/bin/bash
 # ==============================================================================
-# OS7 Gemini - Debian 13 (Trixie) QEMU Sanal Makine Başlatıcı
+# Punta OS - Debian 13 (Trixie) QEMU Sanal Makine Başlatıcı
 # ==============================================================================
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,10 +56,10 @@ case "$MODE" in
 esac
 
 echo "============================================================"
-echo "OS7 Gemini VM Başlatılıyor..."
+echo "Punta OS VM Başlatılıyor..."
 echo "RAM: ${MEMORY}MB | CPU: ${CPUS} Çekirdek | KVM: Aktif"
 echo "SSH Port Yönlendirme: localhost:${SSH_PORT} -> VM:22"
-echo "Paylaşılan Dizin (VirtFS 9p): $BASE_DIR -> /mnt/os7share"
+echo "Paylaşılan Dizin (VirtFS 9p): $BASE_DIR -> /mnt/puntashare"
 echo "============================================================"
 
 exec qemu-system-x86_64 \
@@ -71,5 +71,5 @@ exec qemu-system-x86_64 \
     -netdev user,id=net0 \
     -device virtio-net-pci,netdev=net0 \
     -audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
-    -virtfs local,path="$BASE_DIR",mount_tag=os7share,security_model=none,id=os7share \
+    -virtfs local,path="$BASE_DIR",mount_tag=puntashare,security_model=none,id=puntashare \
     "${EXTRA_ARGS[@]}"

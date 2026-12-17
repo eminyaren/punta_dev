@@ -1,0 +1,7 @@
+{
+    CFBundleName = "PuntaFonts";
+    CFBundleIdentifier = "org.punta.prefpane.fonts";
+    NSPrefPaneIconLabel = "Punta Fonts";
+    NSPrefPaneIconFile = "icon.tiff";
+    NSPrincipalClass = "PuntaFontsPane";
+}

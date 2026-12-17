@@ -1,4 +1,4 @@
-#import <OS7Kit/PuntaSDK.h>
+#import <PuntaKit/PuntaSDK.h>
 
 @interface HelloPuntaController : NSObject <NSApplicationDelegate>
 {
@@ -23,7 +23,7 @@
     [cv addSubview: title];
 
     statusLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(24, 146, 432, 24)] autorelease];
-    [statusLabel setStringValue: @"Built with OS7Kit / PuntaSDK.h"];
+    [statusLabel setStringValue: @"Built with PuntaKit / PuntaSDK.h"];
     [statusLabel setAlignment: NSCenterTextAlignment];
     [statusLabel setBezeled: NO]; [statusLabel setDrawsBackground: NO]; [statusLabel setEditable: NO];
     [statusLabel setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
@@ -35,7 +35,7 @@
     [cv addSubview: toastBtn];
 
     NSButton *openBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(254, 76, 150, 30)] autorelease];
-    [openBtn setTitle: OS7L(@"Open", @"Open")];
+    [openBtn setTitle: PUNTAL(@"Open", @"Open")];
     [openBtn setTarget: self]; [openBtn setAction: @selector(onOpenFile:)];
     [cv addSubview: openBtn];
 

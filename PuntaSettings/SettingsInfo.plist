@@ -1,0 +1,7 @@
+{
+    ApplicationName = "Settings";
+    ApplicationDescription = "Punta OS System Settings";
+    NSExecutable = "PuntaSettings";
+    NSIcon = "PuntaSettings.tiff";
+    CFBundleIdentifier = "org.punta.settings";
+}

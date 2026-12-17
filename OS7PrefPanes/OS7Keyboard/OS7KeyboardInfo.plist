@@ -1,6 +1,0 @@
-{
-    CFBundleIdentifier = "org.os7.prefpane.keyboard";
-    NSPrincipalClass = OS7KeyboardPane;
-    NSPrefPaneIconLabel = "OS7 Keyboard";
-    NSPrefPaneIconFile = "icon.tiff";
-}

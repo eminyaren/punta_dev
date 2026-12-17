@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">
+  <defs>
+    <filter id="softShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5.5"/>
+    </filter>
+    <linearGradient id="platTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F7F7F7"/>
+      <stop offset="100%" stop-color="#E4E4E4"/>
+    </linearGradient>
+    <linearGradient id="platLeft" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E4E4E4"/>
+      <stop offset="100%" stop-color="#C9C9C9"/>
+    </linearGradient>
+    <linearGradient id="platRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#BEBEBE"/>
+      <stop offset="100%" stop-color="#9A9A9A"/>
+    </linearGradient>
+    <linearGradient id="platRecess" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#CCCCCC"/>
+      <stop offset="100%" stop-color="#E6E6E6"/>
+    </linearGradient>
+    <linearGradient id="blueFront" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#A8A8D4"/>
+      <stop offset="55%" stop-color="#8E8EBA"/>
+      <stop offset="100%" stop-color="#7676A4"/>
+    </linearGradient>
+    <linearGradient id="blueBack" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#B8B8DF"/>
+      <stop offset="100%" stop-color="#8C8CB8"/>
+    </linearGradient>
+    <linearGradient id="blueSpine" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#7575A4"/>
+      <stop offset="100%" stop-color="#585884"/>
+    </linearGradient>
+    <linearGradient id="creamTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FAF3DA"/>
+      <stop offset="100%" stop-color="#EFE3B8"/>
+    </linearGradient>
+    <linearGradient id="creamLeft" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#EFE3B8"/>
+      <stop offset="100%" stop-color="#DFCE98"/>
+    </linearGradient>
+    <linearGradient id="creamRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D4C38B"/>
+      <stop offset="100%" stop-color="#BFA96E"/>
+    </linearGradient>
+    <linearGradient id="creamPage" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="100%" stop-color="#F2E9CC"/>
+    </linearGradient>
+    <linearGradient id="crtGlass" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#4A4A4A"/>
+      <stop offset="45%" stop-color="#2E2E2E"/>
+      <stop offset="100%" stop-color="#1A1A1A"/>
+    </linearGradient>
+    <linearGradient id="grooveGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6A6A6A"/>
+      <stop offset="50%" stop-color="#9E9E9E"/>
+      <stop offset="100%" stop-color="#CFCFCF"/>
+    </linearGradient>
+    <linearGradient id="cylBody" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#D4D4D4"/>
+      <stop offset="22%" stop-color="#F2F2F2"/>
+      <stop offset="48%" stop-color="#DCDCDC"/>
+      <stop offset="78%" stop-color="#B0B0B0"/>
+      <stop offset="100%" stop-color="#969696"/>
+    </linearGradient>
+    <linearGradient id="cylRim" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#DCDCDC"/>
+      <stop offset="24%" stop-color="#F8F8F8"/>
+      <stop offset="55%" stop-color="#E2E2E2"/>
+      <stop offset="85%" stop-color="#B6B6B6"/>
+      <stop offset="100%" stop-color="#9E9E9E"/>
+    </linearGradient>
+    <linearGradient id="cylHole" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#484848"/>
+      <stop offset="55%" stop-color="#686868"/>
+      <stop offset="100%" stop-color="#9A9A9A"/>
+    </linearGradient>
+    <linearGradient id="discGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F7F7FA"/>
+      <stop offset="35%" stop-color="#E0E4F0"/>
+      <stop offset="65%" stop-color="#D7EAEA"/>
+      <stop offset="100%" stop-color="#EAEAF2"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="96.0" cy="170.0" rx="56.0" ry="8.0" fill="#232323" opacity="0.16" filter="url(#softShadow)"/>
+  <path d="M 42.00 35.00 Q 42.00 26.00 51.00 26.00 L 123.00 26.00 Q 126.00 26.00 128.12 28.12 L 153.88 53.88 Q 156.00 56.00 156.00 59.00 L 156.00 157.00 Q 156.00 166.00 147.00 166.00 L 51.00 166.00 Q 42.00 166.00 42.00 157.00 Z" fill="url(#creamRight)" stroke="#464646" stroke-width="2.20" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M 38.00 30.00 Q 38.00 22.00 46.00 22.00 L 120.00 22.00 Q 122.00 22.00 123.41 23.41 L 150.59 50.59 Q 152.00 52.00 152.00 54.00 L 152.00 154.00 Q 152.00 162.00 144.00 162.00 L 46.00 162.00 Q 38.00 162.00 38.00 154.00 Z" fill="url(#creamPage)" stroke="#464646" stroke-width="2.20" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M 122.00 52.00 L 152.00 52.00 L 152.00 58.00 L 126.00 58.00 Z" fill="#D4C38B" opacity="0.45"/>
+  <path d="M 123.41 23.41 Q 122.00 22.00 122.00 24.00 L 122.00 48.00 Q 122.00 52.00 126.00 52.00 L 150.00 52.00 Q 152.00 52.00 150.59 50.59 Z" fill="url(#creamTop)" stroke="#787878" stroke-width="1.72" stroke-linejoin="round" stroke-linecap="round"/>
+  <rect x="89.0" y="24.0" width="12.0" height="74.0" rx="2.0" fill="#D6D6D6" stroke="#787878" stroke-width="1.00"/>
+  <rect x="90.5" y="28.0" width="5.0" height="4.0" rx="0.8" fill="#505050"/>
+  <rect x="94.5" y="36.0" width="5.0" height="4.0" rx="0.8" fill="#505050"/>
+  <rect x="90.5" y="44.0" width="5.0" height="4.0" rx="0.8" fill="#505050"/>
+  <rect x="94.5" y="52.0" width="5.0" height="4.0" rx="0.8" fill="#505050"/>
+  <rect x="90.5" y="60.0" width="5.0" height="4.0" rx="0.8" fill="#505050"/>
+  <rect x="94.5" y="68.0" width="5.0" height="4.0" rx="0.8" fill="#505050"/>
+  <rect x="90.5" y="76.0" width="5.0" height="4.0" rx="0.8" fill="#505050"/>
+  <rect x="94.5" y="84.0" width="5.0" height="4.0" rx="0.8" fill="#505050"/>
+  <rect x="85.0" y="78.0" width="20.0" height="14.0" rx="3.5" fill="url(#platTop)" stroke="#464646" stroke-width="2.00"/>
+  <rect x="88.0" y="90.0" width="14.0" height="18.0" rx="4.0" fill="url(#platLeft)" stroke="#464646" stroke-width="2.00"/>
+  <circle cx="95.0" cy="101.0" r="3.2" fill="#F2E8C4" stroke="#787878" stroke-width="1.00"/>
+  <rect x="50.0" y="116.0" width="90.0" height="32.0" rx="6.0" fill="#8787B3" stroke="#5C5C8A" stroke-width="1.20"/>
+</svg>

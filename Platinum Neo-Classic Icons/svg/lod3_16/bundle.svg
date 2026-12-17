@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <rect x="2" y="2.5" width="12" height="11" rx="1.6" fill="#D6D6D6" stroke="#464646" stroke-width="1"/>
+  <rect x="6.5" y="3" width="3" height="10" fill="#8C8CB8"/>
+  <circle cx="8" cy="8" r="2" fill="#FEFEFA" stroke="#464646" stroke-width="0.9"/>
+</svg>

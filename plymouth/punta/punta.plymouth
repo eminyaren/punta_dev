@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Punta OS
+Description=Modernized System 7 Platinum Boot Splash for Punta OS
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/punta
+ScriptFile=/usr/share/plymouth/themes/punta/punta.script

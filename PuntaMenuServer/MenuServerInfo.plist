@@ -1,0 +1,6 @@
+{
+    ApplicationName = "MenuServer";
+    ApplicationDescription = "Punta OS Global Menu Bar Server";
+    NSPrincipalClass = "NSApplication";
+    GSSuppressAppIcon = YES;
+}

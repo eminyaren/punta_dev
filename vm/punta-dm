@@ -1,0 +1,113 @@
+#!/bin/bash
+# Punta OS - Çok Kullanıcılı Grafik Giriş Döngüsü (punta-dm)
+# xinit /usr/local/bin/punta-dm -- :0 vt1 ile root olarak çalıştırılır.
+
+export HOME="${HOME:-/root}"
+export USER="${USER:-root}"
+[ -f /usr/share/GNUstep/Makefiles/GNUstep.sh ] && . /usr/share/GNUstep/Makefiles/GNUstep.sh
+
+pgrep -u 0 -x gdnc >/dev/null 2>&1 || gdnc >/dev/null 2>&1 &
+make_services 2>/dev/null || true
+
+defaults write NSGlobalDomain GSTheme Punta 2>/dev/null || true
+defaults write NSGlobalDomain GSSuppressAppIcon YES 2>/dev/null || true
+
+xsetroot -solid "#4a6984" -cursor_name left_ptr
+command -v plymouth >/dev/null 2>&1 && plymouth quit >/dev/null 2>&1 || true
+setxkbmap tr 2>/dev/null || true
+
+# Kayıtlı sistem ekran çözünürlüğünü login ekranından önce uygula
+if [ -f /Library/Preferences/display.conf ]; then
+    _OUT=$(awk -F= '$1=="output"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
+    _MODE=$(awk -F= '$1=="mode"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
+    _ROT=$(awk -F= '$1=="rotate"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
+    _RATE=$(awk -F= '$1=="rate"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
+    if [ -n "$_OUT" ] && [ -n "$_MODE" ]; then
+        _XR_ARGS=(--output "$_OUT" --mode "$_MODE" --rotate "${_ROT:-normal}")
+        [ -n "$_RATE" ] && _XR_ARGS+=(--rate "$_RATE")
+        xrandr "${_XR_ARGS[@]}" 2>/dev/null || true
+    fi
+fi
+
+FIRST_BOOT=1
+while true; do
+    rm -f /run/punta-next-user
+    xsetroot -solid "#4a6984" -cursor_name left_ptr
+
+    if [ "$FIRST_BOOT" = "1" ] && [ -s /etc/punta-autologin ]; then
+        FIRST_BOOT=0
+        AUTO_U=$(tr -d '\r\n ' < /etc/punta-autologin)
+        if id "$AUTO_U" >/dev/null 2>&1; then
+            printf '%s\n' "$AUTO_U" > /run/punta-next-user
+        fi
+    fi
+    FIRST_BOOT=0
+
+    if [ ! -s /run/punta-next-user ]; then
+        /usr/local/bin/puntawm >/tmp/puntawm-dm.log 2>&1 &
+        DM_WM_PID=$!
+        for _i in $(seq 1 40); do
+            xprop -root _NET_SUPPORTED >/dev/null 2>&1 && break
+            sleep 0.05
+        done
+
+        if [ -x /Library/CoreServices/Greeter.app/Greeter ]; then
+            GREETER_BIN="/Library/CoreServices/Greeter.app/Greeter"
+        elif [ -x /Applications/Greeter.app/Greeter ]; then
+            GREETER_BIN="/Applications/Greeter.app/Greeter"
+        else
+            GREETER_BIN=$(command -v Greeter 2>/dev/null || find -L /Library/CoreServices /Applications /usr/local/lib*/GNUstep /usr/lib*/GNUstep /usr/GNUstep /root/GNUstep -name Greeter -type f -perm -111 2>/dev/null | head -n1)
+        fi
+        if [ -n "$GREETER_BIN" ]; then
+            "$GREETER_BIN" >/tmp/greeter.log 2>&1
+        else
+            openapp Greeter >/tmp/greeter.log 2>&1
+        fi
+
+        kill "$DM_WM_PID" 2>/dev/null || true
+        wait "$DM_WM_PID" 2>/dev/null || true
+        xsetroot -solid "#4a6984" -cursor_name left_ptr 2>/dev/null || true
+    fi
+
+    if [ ! -s /run/punta-next-user ]; then
+        sleep 1
+        continue
+    fi
+
+    TARGET_USER=$(tr -d '\r\n' < /run/punta-next-user)
+    rm -f /run/punta-next-user
+
+    if ! id "$TARGET_USER" >/dev/null 2>&1; then
+        sleep 1
+        continue
+    fi
+
+    TARGET_UID=$(id -u "$TARGET_USER")
+    TARGET_GID=$(id -g "$TARGET_USER")
+    TARGET_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
+    [ -z "$TARGET_HOME" ] && TARGET_HOME="/Users/$TARGET_USER"
+    RUNTIME_DIR="/run/user/$TARGET_UID"
+    mkdir -p "$RUNTIME_DIR"
+    chown "$TARGET_UID:$TARGET_GID" "$RUNTIME_DIR"
+    chmod 700 "$RUNTIME_DIR"
+
+    xhost +SI:localuser:"$TARGET_USER" >/dev/null 2>&1 || true
+
+    if [ "$TARGET_USER" = "root" ]; then
+        /usr/local/bin/punta-session
+    else
+        runuser -u "$TARGET_USER" -- env -i \
+            HOME="$TARGET_HOME" \
+            USER="$TARGET_USER" \
+            LOGNAME="$TARGET_USER" \
+            DISPLAY="$DISPLAY" \
+            XDG_RUNTIME_DIR="$RUNTIME_DIR" \
+            PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            /usr/local/bin/punta-session
+        pkill -u "$TARGET_UID" -TERM >/dev/null 2>&1 || true
+        sleep 0.2
+        pkill -u "$TARGET_UID" -KILL >/dev/null 2>&1 || true
+    fi
+
+    xhost -SI:localuser:"$TARGET_USER" >/dev/null 2>&1 || true
+done

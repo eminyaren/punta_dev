@@ -1,8 +1,0 @@
-include $(GNUSTEP_MAKEFILES)/common.make
-
-APP_NAME = Player
-Player_OBJC_FILES = main.m
-Player_RESOURCE_FILES = PlayerInfo.plist OS7Player.tiff
-Player_GUI_LIBS += -lX11 -lm
-
-include $(GNUSTEP_MAKEFILES)/application.make

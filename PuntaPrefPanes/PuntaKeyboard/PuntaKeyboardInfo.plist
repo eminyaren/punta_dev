@@ -1,0 +1,6 @@
+{
+    CFBundleIdentifier = "org.punta.prefpane.keyboard";
+    NSPrincipalClass = PuntaKeyboardPane;
+    NSPrefPaneIconLabel = "Punta Keyboard";
+    NSPrefPaneIconFile = "icon.tiff";
+}

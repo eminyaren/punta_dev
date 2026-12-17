@@ -1,0 +1,6 @@
+{
+    CFBundleIdentifier = "org.punta.prefpane.startupdisk";
+    NSPrincipalClass = PuntaStartupDiskPane;
+    NSPrefPaneIconLabel = "Punta Startup Disk";
+    NSPrefPaneIconFile = "icon.tiff";
+}

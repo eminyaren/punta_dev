@@ -1,6 +1,0 @@
-{
-    CFBundleIdentifier = "org.os7.prefpane.desktopui";
-    NSPrincipalClass = OS7DesktopUIPane;
-    NSPrefPaneIconLabel = "OS7 Bar & Dock";
-    NSPrefPaneIconFile = "icon.tiff";
-}

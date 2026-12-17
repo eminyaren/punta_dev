@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <rect x="2" y="2" width="12" height="12" rx="2" fill="#FEFEFA" stroke="#464646" stroke-width="1"/>
+  <text x="8" y="11" fill="#3F3F3F" font-family="DejaVu Serif, serif" font-weight="bold" font-size="8" text-anchor="middle">A</text>
+</svg>

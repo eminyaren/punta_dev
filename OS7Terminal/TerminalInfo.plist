@@ -1,7 +1,0 @@
-{
-    ApplicationName = "Terminal";
-    ApplicationDescription = "OS7 Gemini Modern GNUstep Terminal";
-    NSExecutable = "OS7Terminal";
-    NSIcon = "OS7Terminal.tiff";
-    CFBundleIdentifier = "org.os7.terminal";
-}

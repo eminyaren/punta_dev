@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">
+  <defs>
+    <filter id="softShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5.5"/>
+    </filter>
+    <linearGradient id="platTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F7F7F7"/>
+      <stop offset="100%" stop-color="#E4E4E4"/>
+    </linearGradient>
+    <linearGradient id="platLeft" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E4E4E4"/>
+      <stop offset="100%" stop-color="#C9C9C9"/>
+    </linearGradient>
+    <linearGradient id="platRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#BEBEBE"/>
+      <stop offset="100%" stop-color="#9A9A9A"/>
+    </linearGradient>
+    <linearGradient id="platRecess" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#CCCCCC"/>
+      <stop offset="100%" stop-color="#E6E6E6"/>
+    </linearGradient>
+    <linearGradient id="blueFront" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#A8A8D4"/>
+      <stop offset="55%" stop-color="#8E8EBA"/>
+      <stop offset="100%" stop-color="#7676A4"/>
+    </linearGradient>
+    <linearGradient id="blueBack" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#B8B8DF"/>
+      <stop offset="100%" stop-color="#8C8CB8"/>
+    </linearGradient>
+    <linearGradient id="blueSpine" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#7575A4"/>
+      <stop offset="100%" stop-color="#585884"/>
+    </linearGradient>
+    <linearGradient id="creamTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FAF3DA"/>
+      <stop offset="100%" stop-color="#EFE3B8"/>
+    </linearGradient>
+    <linearGradient id="creamLeft" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#EFE3B8"/>
+      <stop offset="100%" stop-color="#DFCE98"/>
+    </linearGradient>
+    <linearGradient id="creamRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D4C38B"/>
+      <stop offset="100%" stop-color="#BFA96E"/>
+    </linearGradient>
+    <linearGradient id="creamPage" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="100%" stop-color="#F2E9CC"/>
+    </linearGradient>
+    <linearGradient id="crtGlass" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#4A4A4A"/>
+      <stop offset="45%" stop-color="#2E2E2E"/>
+      <stop offset="100%" stop-color="#1A1A1A"/>
+    </linearGradient>
+    <linearGradient id="grooveGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6A6A6A"/>
+      <stop offset="50%" stop-color="#9E9E9E"/>
+      <stop offset="100%" stop-color="#CFCFCF"/>
+    </linearGradient>
+    <linearGradient id="cylBody" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#D4D4D4"/>
+      <stop offset="22%" stop-color="#F2F2F2"/>
+      <stop offset="48%" stop-color="#DCDCDC"/>
+      <stop offset="78%" stop-color="#B0B0B0"/>
+      <stop offset="100%" stop-color="#969696"/>
+    </linearGradient>
+    <linearGradient id="cylRim" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#DCDCDC"/>
+      <stop offset="24%" stop-color="#F8F8F8"/>
+      <stop offset="55%" stop-color="#E2E2E2"/>
+      <stop offset="85%" stop-color="#B6B6B6"/>
+      <stop offset="100%" stop-color="#9E9E9E"/>
+    </linearGradient>
+    <linearGradient id="cylHole" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#484848"/>
+      <stop offset="55%" stop-color="#686868"/>
+      <stop offset="100%" stop-color="#9A9A9A"/>
+    </linearGradient>
+    <linearGradient id="discGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F7F7FA"/>
+      <stop offset="35%" stop-color="#E0E4F0"/>
+      <stop offset="65%" stop-color="#D7EAEA"/>
+      <stop offset="100%" stop-color="#EAEAF2"/>
+    </linearGradient>
+  </defs>
+  <path d="M 102.66 169.00 Q 94.00 174.00 85.34 169.00 L 40.31 143.00 Q 31.65 138.00 40.31 133.00 L 61.09 121.00 Q 69.75 116.00 78.41 121.00 L 123.44 147.00 Q 132.11 152.00 123.44 157.00 Z" fill="#232323" opacity="0.16" filter="url(#softShadow)"/>
+  <clipPath id="cbox_29"><path d="M 102.66 163.00 Q 94.00 168.00 85.34 163.00 L 48.97 142.00 Q 40.31 137.00 40.31 127.00 L 40.31 79.00 Q 40.31 69.00 48.97 64.00 L 61.09 57.00 Q 69.75 52.00 78.41 57.00 L 114.78 78.00 Q 123.44 83.00 123.44 93.00 L 123.44 141.00 Q 123.44 151.00 114.78 156.00 Z"/></clipPath>
+  <g clip-path="url(#cbox_29)">
+  <path d="M 94.00 100.00 L 40.31 69.00 L 69.75 52.00 L 123.44 83.00 Z" fill="url(#platTop)"/>
+  <path d="M 94.00 168.00 L 40.31 137.00 L 40.31 69.00 L 94.00 100.00 Z" fill="url(#platLeft)"/>
+  <path d="M 94.00 168.00 L 123.44 151.00 L 123.44 83.00 L 94.00 100.00 Z" fill="url(#platRight)"/>
+  <line x1="94.00" y1="168.00" x2="94.00" y2="100.00" stroke="#787878" stroke-width="1.00" stroke-linecap="round" opacity="0.5"/>
+  <line x1="94.00" y1="100.00" x2="123.44" y2="83.00" stroke="#787878" stroke-width="1.00" stroke-linecap="round" opacity="0.45"/>
+  <line x1="94.00" y1="100.00" x2="40.31" y2="69.00" stroke="#787878" stroke-width="1.00" stroke-linecap="round" opacity="0.35"/>
+  <line x1="94.00" y1="100.00" x2="40.31" y2="69.00" stroke="#FFFFFF" stroke-width="1.40" stroke-linecap="round" opacity="0.8"/>
+  <line x1="94.00" y1="100.00" x2="123.44" y2="83.00" stroke="#FFFFFF" stroke-width="1.19" stroke-linecap="round" opacity="0.55"/>
+  <line x1="94.00" y1="168.00" x2="94.00" y2="100.00" stroke="#FFFFFF" stroke-width="0.91" stroke-linecap="round" opacity="0.35"/>
+  </g>
+  <path d="M 102.66 163.00 Q 94.00 168.00 85.34 163.00 L 48.97 142.00 Q 40.31 137.00 40.31 127.00 L 40.31 79.00 Q 40.31 69.00 48.97 64.00 L 61.09 57.00 Q 69.75 52.00 78.41 57.00 L 114.78 78.00 Q 123.44 83.00 123.44 93.00 L 123.44 141.00 Q 123.44 151.00 114.78 156.00 Z" fill="none" stroke="#464646" stroke-width="2.20" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M 90.71 80.90 L 92.50 80.20 L 94.68 79.90 L 97.06 80.04 L 99.39 80.59 L 101.45 81.50 L 103.03 82.69 L 103.98 84.03 L 104.21 85.40 L 103.70 86.67 L 102.49 87.70 L 100.70 88.40 L 98.51 88.70 L 96.14 88.56 L 93.81 88.01 L 91.75 87.10 L 90.17 85.91 L 89.21 84.57 L 88.98 83.20 L 89.50 81.93 Z" fill="#A8A8A8" stroke="#787878" stroke-width="1.00" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M 61.26 63.90 L 63.05 63.20 L 65.24 62.90 L 67.62 63.04 L 69.95 63.59 L 72.00 64.50 L 73.59 65.69 L 74.54 67.03 L 74.77 68.40 L 74.25 69.67 L 73.04 70.70 L 71.26 71.40 L 69.07 71.70 L 66.69 71.56 L 64.36 71.01 L 62.30 70.10 L 60.72 68.91 L 59.77 67.57 L 59.54 66.20 L 60.05 64.93 Z" fill="#A8A8A8" stroke="#787878" stroke-width="1.00" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M 66.03 63.45 L 66.03 39.65 L 66.26 35.79 L 66.94 32.30 L 68.06 29.24 L 69.58 26.71 L 71.48 24.77 L 73.70 23.45 L 76.19 22.80 L 78.89 22.83 L 81.73 23.53 L 84.65 24.90 L 87.56 26.90 L 90.40 29.47 L 93.10 32.56 L 95.59 36.09 L 97.81 39.97 L 99.71 44.11 L 101.24 48.40 L 102.36 52.74 L 103.04 57.03 L 103.27 61.15 L 103.27 84.95 L 95.47 80.45 L 95.47 56.65 L 95.34 53.99 L 94.94 51.25 L 94.29 48.48 L 93.40 45.76 L 92.30 43.15 L 91.01 40.72 L 89.56 38.54 L 87.99 36.64 L 86.34 35.08 L 84.65 33.90 L 82.95 33.13 L 81.30 32.78 L 79.73 32.86 L 78.28 33.38 L 76.99 34.31 L 75.89 35.65 L 75.00 37.34 L 74.35 39.36 L 73.95 41.65 L 73.82 44.15 L 73.82 67.95 Z" fill="url(#platRight)" stroke="#464646" stroke-width="2.20" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M 61.35 66.15 L 61.35 42.35 L 61.58 38.49 L 62.26 35.00 L 63.38 31.94 L 64.91 29.41 L 66.80 27.47 L 69.03 26.15 L 71.52 25.50 L 74.22 25.53 L 77.06 26.23 L 79.97 27.60 L 82.88 29.60 L 85.72 32.17 L 88.42 35.26 L 90.91 38.79 L 93.14 42.67 L 95.03 46.81 L 96.56 51.10 L 97.68 55.44 L 98.36 59.73 L 98.59 63.85 L 98.59 87.65 L 90.80 83.15 L 90.80 59.35 L 90.66 56.69 L 90.27 53.95 L 89.62 51.18 L 88.73 48.46 L 87.63 45.85 L 86.33 43.42 L 84.88 41.24 L 83.32 39.34 L 81.66 37.78 L 79.97 36.60 L 78.28 35.83 L 76.63 35.48 L 75.06 35.56 L 73.61 36.08 L 72.32 37.01 L 71.21 38.35 L 70.32 40.04 L 69.67 42.06 L 69.28 44.35 L 69.15 46.85 L 69.15 70.65 Z" fill="url(#platTop)" stroke="#464646" stroke-width="2.20" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M 65.97 38.53 L 66.85 35.99 L 68.06 33.88 L 69.56 32.24 L 71.32 31.11 L 73.29 30.53 L 75.42 30.50 L 77.67 31.03 L 79.97 32.10 L 82.27 33.69 L 84.52 35.75 L 86.65 38.25 L 88.62 41.11 L 90.38 44.26 L 91.88 47.63" fill="none" stroke="#FFFFFF" stroke-width="2.20" stroke-linejoin="round" stroke-linecap="round" opacity="0.72"/>
+  <path d="M 62.13 108.60 L 62.42 106.67 L 63.25 105.25 L 64.56 104.50 L 66.20 104.48 L 68.02 105.20 L 69.84 106.58 L 71.48 108.50 L 72.78 110.75 L 73.62 113.13 L 73.91 115.40 L 73.62 117.33 L 72.78 118.75 L 71.48 119.50 L 69.84 119.52 L 68.02 118.80 L 66.20 117.42 L 64.56 115.50 L 63.25 113.25 L 62.42 110.87 Z" fill="#FFFFFF" opacity="0.45"/>
+  <path d="M 61.78 107.40 L 62.05 105.64 L 62.81 104.35 L 64.00 103.66 L 65.49 103.65 L 67.15 104.30 L 68.81 105.56 L 70.31 107.31 L 71.50 109.36 L 72.26 111.53 L 72.52 113.60 L 72.26 115.36 L 71.50 116.65 L 70.31 117.34 L 68.81 117.35 L 67.15 116.70 L 65.49 115.44 L 64.00 113.69 L 62.81 111.64 L 62.05 109.47 Z" fill="#232323"/>
+  <path d="M 63.99 113.54 Q 64.12 111.75 65.68 112.65 L 68.63 114.35 Q 70.18 115.25 70.31 117.05 L 71.36 132.20 Q 71.48 134.00 69.92 133.10 L 64.38 129.90 Q 62.82 129.00 62.96 127.21 Z" fill="#232323"/>
+  <circle cx="86.21" cy="153.50" r="2.0" fill="#A8A8A8" stroke="#787878" stroke-width="0.8"/>
+  <circle cx="48.10" cy="131.50" r="2.0" fill="#A8A8A8" stroke="#787878" stroke-width="0.8"/>
+  <circle cx="86.21" cy="106.50" r="2.0" fill="#A8A8A8" stroke="#787878" stroke-width="0.8"/>
+  <circle cx="48.10" cy="84.50" r="2.0" fill="#A8A8A8" stroke="#787878" stroke-width="0.8"/>
+</svg>

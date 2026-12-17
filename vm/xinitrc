@@ -1,5 +1,5 @@
 #!/bin/bash
-# OS7 Gemini - %100 Yerli OS7 Masaüstü (OS7WM + OS7MenuServer + OS7Dock + OS7Finder)
+# Punta OS - %100 Yerli Punta Masaüstü (PuntaWM + PuntaMenuServer + PuntaDock + PuntaFinder)
 
 # GNUstep ortamını yükle
 [ -f /usr/share/GNUstep/Makefiles/GNUstep.sh ] && . /usr/share/GNUstep/Makefiles/GNUstep.sh
@@ -11,53 +11,53 @@ pgrep -x gdnc >/dev/null 2>&1 || gdnc >/dev/null 2>&1 &
 pkill -9 GWorkspace 2>/dev/null || true
 
 # Modernize System 7 Teması & Mac Menü Stili
-defaults write NSGlobalDomain GSTheme OS7 2>/dev/null || true
+defaults write NSGlobalDomain GSTheme Punta 2>/dev/null || true
 defaults write NSGlobalDomain NSMenuInterfaceStyle NSMacintoshInterfaceStyle 2>/dev/null || true
 defaults write NSGlobalDomain NSScrollViewInterfaceStyle NSWindows95InterfaceStyle 2>/dev/null || true
 defaults write NSGlobalDomain GSSuppressAppIcon YES 2>/dev/null || true
-defaults write NSGlobalDomain GSWorkspaceApplication OS7Finder 2>/dev/null || true
+defaults write NSGlobalDomain GSWorkspaceApplication PuntaFinder 2>/dev/null || true
 
 # Kayıtlı masaüstü rengini yükle (yoksa klasik mavi-gri)
-BG_COLOR=$(defaults read NSGlobalDomain OS7DesktopColor 2>/dev/null | tr -d "'\"")
+BG_COLOR=$(defaults read NSGlobalDomain PuntaDesktopColor 2>/dev/null | tr -d "'\"")
 [ -z "$BG_COLOR" ] && BG_COLOR="#4a6984"
 xsetroot -solid "$BG_COLOR" -cursor_name left_ptr
 setxkbmap tr 2>/dev/null || true
 
-# OS7WM — Modernize System 7 Pencere Yöneticisi
-/mnt/os7share/os7wm/os7wm >/tmp/os7wm.log 2>&1 &
+# PuntaWM — Modernize System 7 Pencere Yöneticisi
+/mnt/puntashare/puntawm/puntawm >/tmp/puntawm.log 2>&1 &
 WM_PID=$!
 
-# os7wm kök pencere atomlarını yayınlayana kadar deterministik bekleme
+# puntawm kök pencere atomlarını yayınlayana kadar deterministik bekleme
 for _i in $(seq 1 50); do
     xprop -root _NET_SUPPORTED >/dev/null 2>&1 && break
     sleep 0.05
 done
 
 # Oturum bileşenlerini başlat ve gözetim döngüsüyle ayakta tut
-if [ -d /mnt/os7share/OS7MenuServer/OS7MenuServer.app ]; then
-    openapp /mnt/os7share/OS7MenuServer/OS7MenuServer.app >/tmp/os7menuserver.log 2>&1 &
+if [ -d /mnt/puntashare/PuntaMenuServer/PuntaMenuServer.app ]; then
+    openapp /mnt/puntashare/PuntaMenuServer/PuntaMenuServer.app >/tmp/puntamenuserver.log 2>&1 &
     for _i in $(seq 1 40); do
-        pgrep -x OS7MenuServer >/dev/null 2>&1 && break
+        pgrep -x PuntaMenuServer >/dev/null 2>&1 && break
         sleep 0.05
     done
 fi
 
-[ -d /mnt/os7share/OS7Dock/OS7Dock.app ] && \
-    openapp /mnt/os7share/OS7Dock/OS7Dock.app >/tmp/os7dock.log 2>&1 &
+[ -d /mnt/puntashare/PuntaDock/PuntaDock.app ] && \
+    openapp /mnt/puntashare/PuntaDock/PuntaDock.app >/tmp/puntadock.log 2>&1 &
 
-[ -d /mnt/os7share/OS7Finder/OS7Finder.app ] && \
-    openapp /mnt/os7share/OS7Finder/OS7Finder.app >/tmp/os7finder.log 2>&1 &
+[ -d /mnt/puntashare/PuntaFinder/PuntaFinder.app ] && \
+    openapp /mnt/puntashare/PuntaFinder/PuntaFinder.app >/tmp/puntafinder.log 2>&1 &
 
-# Hafif oturum gözetimcisi (os7wm çalıştığı sürece kritik bar/dock çökerse yeniden başlat)
+# Hafif oturum gözetimcisi (puntawm çalıştığı sürece kritik bar/dock çökerse yeniden başlat)
 while kill -0 "$WM_PID" 2>/dev/null; do
     sleep 2
-    if ! pgrep -x OS7MenuServer >/dev/null 2>&1 && [ -d /mnt/os7share/OS7MenuServer/OS7MenuServer.app ]; then
-        openapp /mnt/os7share/OS7MenuServer/OS7MenuServer.app >/tmp/os7menuserver.log 2>&1 &
+    if ! pgrep -x PuntaMenuServer >/dev/null 2>&1 && [ -d /mnt/puntashare/PuntaMenuServer/PuntaMenuServer.app ]; then
+        openapp /mnt/puntashare/PuntaMenuServer/PuntaMenuServer.app >/tmp/puntamenuserver.log 2>&1 &
     fi
-    if ! pgrep -x OS7Dock >/dev/null 2>&1 && [ -d /mnt/os7share/OS7Dock/OS7Dock.app ]; then
-        openapp /mnt/os7share/OS7Dock/OS7Dock.app >/tmp/os7dock.log 2>&1 &
+    if ! pgrep -x PuntaDock >/dev/null 2>&1 && [ -d /mnt/puntashare/PuntaDock/PuntaDock.app ]; then
+        openapp /mnt/puntashare/PuntaDock/PuntaDock.app >/tmp/puntadock.log 2>&1 &
     fi
-    if ! pgrep -x OS7Finder >/dev/null 2>&1 && [ -d /mnt/os7share/OS7Finder/OS7Finder.app ]; then
-        openapp /mnt/os7share/OS7Finder/OS7Finder.app >/tmp/os7finder.log 2>&1 &
+    if ! pgrep -x PuntaFinder >/dev/null 2>&1 && [ -d /mnt/puntashare/PuntaFinder/PuntaFinder.app ]; then
+        openapp /mnt/puntashare/PuntaFinder/PuntaFinder.app >/tmp/puntafinder.log 2>&1 &
     fi
 done

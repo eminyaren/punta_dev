@@ -1,6 +1,0 @@
-{
-    CFBundleIdentifier = "org.os7.prefpane.network";
-    NSPrincipalClass = OS7NetworkPane;
-    NSPrefPaneIconLabel = "OS7 Network";
-    NSPrefPaneIconFile = "icon.tiff";
-}

@@ -1,7 +1,0 @@
-{
-    ApplicationName = "Settings";
-    ApplicationDescription = "OS7 Gemini System Settings";
-    NSExecutable = "OS7Settings";
-    NSIcon = "OS7Settings.tiff";
-    CFBundleIdentifier = "org.os7.settings";
-}

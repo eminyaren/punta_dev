@@ -1,0 +1,7 @@
+{
+    CFBundleName = "PuntaInternet";
+    CFBundleIdentifier = "org.punta.prefpane.internet";
+    NSPrefPaneIconLabel = "Punta Internet";
+    NSPrefPaneIconFile = "icon.tiff";
+    NSPrincipalClass = "PuntaInternetPane";
+}

@@ -1,6 +1,0 @@
-{
-    ApplicationName = "Greeter";
-    ApplicationDescription = "OS7 Gemini Graphical Login Screen";
-    NSExecutable = "OS7Greeter";
-    CFBundleIdentifier = "org.os7.greeter";
-}

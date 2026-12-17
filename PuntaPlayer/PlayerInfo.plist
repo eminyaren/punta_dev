@@ -1,0 +1,13 @@
+{
+    ApplicationName = "Player";
+    ApplicationDescription = "Punta OS Audio & Video Player";
+    NSExecutable = "PuntaPlayer";
+    NSIcon = "PuntaPlayer.tiff";
+    CFBundleIdentifier = "org.punta.player";
+    NSTypes = (
+        {
+            NSUnixExtensions = ("mp3", "wav", "ogg", "flac", "m4a", "aac", "mp4", "mkv", "webm", "avi", "mov");
+            NSRole = "Viewer";
+        }
+    );
+}

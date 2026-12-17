@@ -1,0 +1,6 @@
+{
+    CFBundleIdentifier = "org.punta.prefpane.mouse";
+    NSPrincipalClass = PuntaMousePane;
+    NSPrefPaneIconLabel = "Punta Mouse";
+    NSPrefPaneIconFile = "icon.tiff";
+}

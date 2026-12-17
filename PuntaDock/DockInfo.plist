@@ -1,0 +1,6 @@
+{
+    ApplicationName = "Dock";
+    ApplicationDescription = "Punta OS Native Dock";
+    NSPrincipalClass = "NSApplication";
+    GSSuppressAppIcon = YES;
+}
