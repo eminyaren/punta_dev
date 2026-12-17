@@ -32,11 +32,11 @@
 
 ### Masaüstü Kabuğu & Yerel Uygulamalar
 - **`Greeter.app`** (`/Library/CoreServices`): Grafik giriş ekranı (dil seçimi, kullanıcı resimleri, oturum açma ve deneme kilidi).
-- **`MenuServer.app`** (`/Library/CoreServices`): Tek merkezli üst menü çubuğu, klavye navigasyonu, Spotlight hızlı arama (`Ctrl+Space`), sistem tepsisi (ses, ağ, klavye, pil/parlaklık, saat), bildirim geçmişi + tam ekranda otomatik Rahatsız Etme (Auto-DND), ekran kilidi ve güvenli kapatma/zorla kapatma.
+- **`MenuServer.app`** (`/Library/CoreServices`): Tek merkezli üst menü çubuğu, klavye navigasyonu, Spotlight hızlı arama (`Ctrl+Space`), sistem tepsisi (ses, ağ, klavye, pil/güç `pref_power` ikonu, saat), bildirim geçmişi + tam ekranda otomatik Rahatsız Etme (Auto-DND), ekran kilidi, güvenli kapatma/zorla kapatma ve odak senkronizasyonu.
 - **`Dock.app`** (`/Library/CoreServices`): Uygulama çubuğu (sürükle-bırak ile dosya açma ve çöpe atma, otomatik gizlenme, dinamik boyut, birincil monitör hizalama, canlı pencere önizleme).
 - **`Lighthouse.app` (Fener)** (`/Library/CoreServices`): Masaüstü ve dosya yöneticisi (Simge, Liste, Ayrıntılı Liste ve Miller Sütun görünümleri, büyük dizinler için `O(görünür)` sanal çizim, çoklu pencerede aktif pencere takibi, bağlam duyarlı üst `Görünüm` menüsü, kenar çubuğu & masaüstü sağ tık + disk çıkarma `Eject`, `Sunucuya Bağlan...`, canlı önizleme, gizli dosya aç/kapa, sembolik bağlantı rozeti, kalıcı silme).
 - **`Settings.app` & 14 Ayar Modülü:** Tek merkezli Sistem Ayarları (Ekran, Ses, Ağ + Bluetooth, Klavye/Dil, Tarih & Saat + Saat Dilimi, Kullanıcılar, Güç, Sistem/Disk, **Başlangıç Diski**, Yazı Tipleri, Duvar Kağıdı, Masaüstü & Bar, Fare, İnternet).
-- **`Installer.app` (Punta Kurulum Sihirbazı):** Dil/Klavye/Saat Dilimi seçimi, Diski Sil, Yanına Kur / Dual-Boot, Doğrudan Bölüm Seçerek Kur, **Mevcut / Çalışan Punta OS'u Yerinde Yükselt & Onar**, isteğe bağlı ~2 GB **Punta Recovery** bölümü, ISO kökünde hazır `Installer.app`, UEFI + BIOS desteği ve varsayılan gizli / `Esc`-`Shift` ile açılan grafik GRUB2 önyükleyici.
+- **`Installer.app` (Punta Kurulum Sihirbazı):** Dil/Klavye/Saat Dilimi seçimi, 4 ayrı özet ve onay akışlı kurulum modu (**Diski Sil**, **Yanına Kur / Dual-Boot**, **Seçili Bölümü Biçimlendirerek Kur**, **Mevcut / Çalışan Punta OS'u Yerinde Yükselt & Onar**), zorunlu mod/ana-disk/sistem-hesabı/root-kilidi/UEFI-ESP ve çoklu-ESP belirsizlik korumaları, `stdin` üzerinden güvenli parola aktarımı, isteğe bağlı ~2 GB **Punta Recovery** bölümü, ISO kökünde hazır `Installer.app` ve UEFI + BIOS grafik GRUB2 önyükleyici.
 - **`DiskUtility.app` (Disk İzlencesi):** Orantılı disk çubuğu, Büyüt/Küçült (`ext4`/`NTFS`), çoklu dosya sistemi (`ext4`/`FAT32`/`exFAT`/`NTFS`/`Linux Swap`), Bağla/Ayır, `.img.gz` bölüm yedeği alma/geri yükleme, **bekleyen işlemler kuyruğu** ve yeni bölüm tablosu önizlemeli güvenli onay penceresi.
 - **`Web.app`:** WPE WebKit + GStreamer + PipeWire tabanlı yerel web tarayıcısı (tamamen simgesel araç çubuğu, modern açılır İndirmeler paneli, satır içi Duraklat/Devam/İptal ve dosya klasörüne gitme, gizli sekme, yer imleri ve indirme yöneticisi).
 - **`Terminal.app`:** Yerel terminal uygulaması.
@@ -61,8 +61,9 @@
 - **Otomatik Testler:**
   ```bash
   make test
+  python3 tests/run_tests.py --strict
   ```
-  (Yerelleştirme tutarlılığı, sözdizimi/güvenlik hijyeni, tüm kabuk betikleri için `bash -n`, pencere yöneticisi C derleme denetimi, Debian chroot başlıklarıyla 36 Objective-C uygulama/eklenti dosyasının derleme doğrulaması, ortak sistem API ihracı ve gerileme koruyucularını çalıştırır.)
+  (87/87 otomatik kontrol: 633/633 birebir Türkçe/İngilizce yerelleştirme eşitliği, sözdizimi/güvenlik hijyeni, 11 kabuk betiği için `bash -n`, `puntawm` C derleme denetimi, Debian chroot başlıklarıyla 36 Objective-C hedefinin derleme doğrulaması, `*Info.plist` `NSExecutable`/`APP_NAME` eşitliği, kurulum/UEFI/multi-ESP/fstab canlı güvenlik testleri ve sıfır eski marka gerileme koruyucusu.)
 
 ---
 
@@ -79,9 +80,10 @@ Debian 13 tabanlı önyüklenebilir Punta OS Live ISO imajını oluşturmak içi
 ```bash
 sudo bash iso/build_punta_iso.sh
 ```
-Üretilen ISO imajı:
+Üretilen ISO imajı ve taşınabilir SHA-256 doğrulama dosyası:
 ```text
 iso/out/punta-os-live-amd64.iso
+iso/out/punta-os-live-amd64.iso.sha256
 ```
 
 ### 2. VirtualBox / QEMU ile Çalıştırma

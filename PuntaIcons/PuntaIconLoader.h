@@ -151,6 +151,10 @@ static inline NSImage *puntaLoadFileTypeIcon(NSString *path, BOOL isDir, CGFloat
         if (volIcon) return puntaLoadIconForSize(volIcon, targetPx);
         if ([norm isEqualToString: @"/"]) return puntaLoadIconForSize(@"hdd", targetPx);
         if ([norm isEqualToString: @"/Applications"]) return puntaLoadIconForSize(@"applications", targetPx);
+        if ([norm isEqualToString: @"/Users"]) return puntaLoadIconForSize(@"users", targetPx);
+        if ([norm isEqualToString: @"/Library"] ||
+            [norm isEqualToString: [home stringByAppendingPathComponent: @"Library"]]) return puntaLoadIconForSize(@"library", targetPx);
+        if ([norm isEqualToString: @"/Volumes"]) return puntaLoadIconForSize(@"volumes", targetPx);
         if ([norm isEqualToString: home]) return puntaLoadIconForSize(@"home", targetPx);
         if ([norm isEqualToString: [home stringByAppendingPathComponent: @"Desktop"]]) return puntaLoadIconForSize(@"desktop", targetPx);
         if ([norm isEqualToString: [home stringByAppendingPathComponent: @"Documents"]]) return puntaLoadIconForSize(@"documents", targetPx);

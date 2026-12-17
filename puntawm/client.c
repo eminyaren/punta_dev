@@ -374,6 +374,7 @@ void client_manage(Window w) {
 
     XSetWindowAttributes fwa;
     fwa.background_pixel = WhitePixel(dpy, screen);
+    fwa.cursor = XCreateFontCursor(dpy, XC_left_ptr);
     fwa.event_mask = SubstructureRedirectMask | SubstructureNotifyMask |
                      ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
                      ExposureMask | EnterWindowMask;
@@ -381,7 +382,8 @@ void client_manage(Window w) {
     c->frame = XCreateWindow(dpy, root, c->x, c->y, fw, fh, 0,
                              DefaultDepth(dpy, screen), InputOutput,
                              DefaultVisual(dpy, screen),
-                             CWBackPixel | CWEventMask, &fwa);
+                             CWBackPixel | CWEventMask | CWCursor, &fwa);
+    XFreeCursor(dpy, fwa.cursor);
 
     /* İstemci penceresinin kendi sınırını sıfırla */
     XSetWindowBorderWidth(dpy, c->win, 0);
@@ -444,6 +446,7 @@ void client_manage(Window w) {
                                   CopyFromParent, InputOnly,
                                   CopyFromParent,
                                   CWEventMask | CWCursor, &rwa);
+    XFreeCursor(dpy, rwa.cursor);
 
     /* İstemciyi listeye ekle */
     c->next = clients;

@@ -623,6 +623,22 @@ def test_regressions():
     else:
         ok("All app *Info.plist NSExecutable values match GNUmakefile APP_NAME")
 
+    if (
+        "systemd-machine-id-setup" in btxt
+        and "--exclude='/var/lib/dbus/machine-id'" in btxt
+        and ": > /etc/machine-id" in itxt
+        and "ln -sfn /etc/machine-id /var/lib/dbus/machine-id" in itxt
+    ):
+        ok("Unique /etc/machine-id & D-Bus symlink enforced in ISO build, clean install & upgrade")
+    else:
+        fail("Missing unique machine-id handling in build_punta_iso.sh or punta-install-backend")
+
+    wm_client = open(os.path.join(ROOT, "puntawm/client.c"), errors="replace").read()
+    if wm_client.count("XCreateFontCursor") == wm_client.count("XFreeCursor") and wm_client.count("XFreeCursor") >= 2:
+        ok("puntawm/client.c frees all created X11 cursors cleanly (zero cursor leak)")
+    else:
+        fail("puntawm/client.c leaks X11 cursors (XCreateFontCursor != XFreeCursor)")
+
     # Top-level Makefile apps loop check
     env_clean = {k: v for k, v in os.environ.items() if k != "app"}
     r_mk = subprocess.run(["make", "-C", ROOT, "apps", "MAKE=echo"], capture_output=True, text=True, env=env_clean)

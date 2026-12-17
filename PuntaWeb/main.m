@@ -1234,6 +1234,8 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
  * ============================================================================ */
 - (BOOL) acceptsFirstResponder { return YES; }
 
+- (int) curCursorKind { return curCursorKind; }
+
 - (NSCursor *) cursorForKind: (int)kind
 {
     if (kind == 1) return [NSCursor pointingHandCursor];
@@ -1452,6 +1454,16 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
 
 - (void) rightMouseUp: (NSEvent *)ev { (void)ev; }
 
+- (void) mouseExited: (NSEvent *)ev
+{
+    (void)ev;
+    if (curCursorKind != 0) {
+        curCursorKind = 0;
+        [[NSCursor arrowCursor] set];
+        [[self window] invalidateCursorRectsForView: self];
+    }
+}
+
 static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_data)
 {
     GError *err = NULL;
@@ -1460,10 +1472,16 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
     if (val) {
         if (jsc_value_is_string(val)) {
             char *s = jsc_value_to_string(val);
-            if (s && strcmp(s, "text") == 0) {
-                [view updateCursorKind: 2 linkURI: NULL imageURI: NULL mediaURI: NULL];
+            if (s) {
+                if (strcmp(s, "text") == 0) {
+                    if ([view curCursorKind] != 1)
+                        [view updateCursorKind: 2 linkURI: NULL imageURI: NULL mediaURI: NULL];
+                } else if (strcmp(s, "arrow") == 0) {
+                    if ([view curCursorKind] == 2)
+                        [view updateCursorKind: 0 linkURI: NULL imageURI: NULL mediaURI: NULL];
+                }
+                g_free(s);
             }
-            g_free(s);
         }
         g_object_unref(val);
     }
@@ -2024,6 +2042,14 @@ static NSColor *puntaWebAccentColor(void)
 }
 @end
 
+@interface PuntaWebPopoverWindow : NSWindow
+@end
+
+@implementation PuntaWebPopoverWindow
+- (BOOL) canBecomeKeyWindow  { return YES; }
+- (BOOL) canBecomeMainWindow { return NO; }
+@end
+
 @interface PuntaWebDownloadsPopoverView : NSView
 {
     id delegate;
@@ -2033,6 +2059,8 @@ static NSColor *puntaWebAccentColor(void)
 
 @implementation PuntaWebDownloadsPopoverView
 - (BOOL) isFlipped { return YES; }
+- (BOOL) acceptsFirstMouse: (NSEvent *)ev { return YES; }
+- (BOOL) acceptsFirstResponder { return YES; }
 - (void) setDelegate: (id)d { delegate = d; }
 
 - (void) drawRect: (NSRect)dirty
@@ -2089,6 +2117,7 @@ static NSColor *puntaWebAccentColor(void)
             else if (isPaused) stDisp = [NSString stringWithFormat: @"Duraklatıldı — %d%%", (int)(prog * 100.0)];
             else if ([st isEqualToString: @"Completed"]) stDisp = @"Tamamlandı";
             else if ([st isEqualToString: @"Cancelled"]) stDisp = @"İptal edildi";
+            stDisp = puntaTruncateMiddle(stDisp, b.size.width - 108.0, stA);
             [stDisp drawAtPoint: NSMakePoint(12, ry + 23) withAttributes: stA];
 
             if (isActive || isPaused) {
@@ -2933,7 +2962,7 @@ static NSColor *puntaWebAccentColor(void)
     if (py < sr.origin.y + 6.0) py = sr.origin.y + 6.0;
 
     if (!dlPopoverWin) {
-        dlPopoverWin = [[NSWindow alloc]
+        dlPopoverWin = [[PuntaWebPopoverWindow alloc]
             initWithContentRect: NSMakeRect(px, py, popW, popH)
                       styleMask: NSBorderlessWindowMask
                         backing: NSBackingStoreBuffered

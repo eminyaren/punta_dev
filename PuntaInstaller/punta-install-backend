@@ -629,7 +629,7 @@ if [ "$INSTALL_MODE" = "upgrade" ]; then
         --exclude='/Users/***' --exclude='/home/***' \
         --exclude='/etc/passwd' --exclude='/etc/shadow' --exclude='/etc/group' --exclude='/etc/gshadow' \
         --exclude='/etc/fstab' --exclude='/etc/hostname' --exclude='/etc/hosts' \
-        --exclude='/etc/timezone' --exclude='/etc/localtime' --exclude='/etc/machine-id' \
+        --exclude='/etc/timezone' --exclude='/etc/localtime' --exclude='/etc/machine-id' --exclude='/var/lib/dbus/machine-id' \
         --exclude='/etc/punta-autologin' --exclude='/etc/NetworkManager/***' \
         --exclude='/Library/Preferences/***' --exclude='/Library/UserPictures/***' \
         --exclude='/var/log/***' --exclude='/var/lib/NetworkManager/***' \
@@ -782,6 +782,16 @@ if [ "$AL" = "1" ]; then
     printf '%s\n' "$UN" > /etc/punta-autologin
 else
     rm -f /etc/punta-autologin
+fi
+
+# Generate a unique machine-id for this installation and link D-Bus to it
+rm -f /etc/machine-id /var/lib/dbus/machine-id
+systemd-machine-id-setup
+mkdir -p /var/lib/dbus
+ln -sfn /etc/machine-id /var/lib/dbus/machine-id
+if [ ! -s /etc/machine-id ]; then
+    echo "ERROR: Failed to generate unique /etc/machine-id." >&2
+    exit 1
 fi
 
 if [ -n "$TZ" ] && [ -f "/usr/share/zoneinfo/$TZ" ]; then

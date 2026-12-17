@@ -173,6 +173,11 @@ systemctl enable NetworkManager 2>/dev/null || true
 systemctl enable bluetooth 2>/dev/null || true
 apt-get install -y --no-install-recommends intel-media-va-driver 2>/dev/null || true
 
+# Benzersiz machine-id: imajda sabit kimlik birakma, ilk acilista systemd uretsin
+: > /etc/machine-id
+mkdir -p /var/lib/dbus
+ln -sfn /etc/machine-id /var/lib/dbus/machine-id
+
 # Imaj boyutunu kucultmek icin kaynak ve apt onbellegi temizligi
 rm -rf /tmp/punta-src
 apt-get clean
