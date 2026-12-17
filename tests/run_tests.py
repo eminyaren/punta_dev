@@ -508,10 +508,36 @@ def test_regressions():
         if parted_ok:
             ok("find_efi_part parted fallback handles 'boot, esp;', 'esp;', and 'esp, boot;'")
 
-        if "is_valid_efi_part \"$_FSTAB_DEV\" \"$TARGET_DISK\"" in btxt:
-            ok("punta-install-backend strictly validates fstab /boot/efi candidate before mounting")
+        if "is_valid_efi_part \"$_FSTAB_DEV\" \"$TARGET_DISK\"" in btxt and "is_valid_efi_part \"$_MOUNTED_EFI\" \"$TARGET_DISK\"" in btxt:
+            ok("punta-install-backend strictly validates both offline fstab and live mounted /boot/efi before any writes")
         else:
-            fail("punta-install-backend does not validate fstab /boot/efi candidate")
+            fail("punta-install-backend missing strict validation for offline fstab or live mounted /boot/efi")
+
+        m_res = re.search(r'(resolve_fstab_dev\(\) \{[\s\S]*?\n\})', btxt)
+        if not m_res:
+            fail("Could not locate resolve_fstab_dev helper in punta-install-backend")
+        else:
+            res_test = (
+                m_res.group(1) + "\n"
+                "blkid() {\n"
+                "  case \"$1:$2\" in\n"
+                "    -U:1234-5678) echo /dev/vda1 ;;\n"
+                "    -L:PUNTA_EFI) echo /dev/vda1 ;;\n"
+                "    -t:PARTUUID=abcd) echo /dev/vda1 ;;\n"
+                "    -t:PARTLABEL=PUNTA_EFI) echo /dev/vda1 ;;\n"
+                "  esac\n"
+                "}\n"
+                "for s in UUID=1234-5678 PARTUUID=abcd LABEL=PUNTA_EFI PARTLABEL=PUNTA_EFI /dev/vda1; do\n"
+                "  out=$(resolve_fstab_dev \"$s\")\n"
+                "  [ \"$out\" = \"/dev/vda1\" ] || { echo \"FAIL:$s:$out\"; exit 1; }\n"
+                "done\n"
+                "echo OK\n"
+            )
+            r_res = subprocess.run(["bash", "-euo", "pipefail", "-c", res_test], capture_output=True, text=True)
+            if r_res.returncode == 0 and r_res.stdout.strip() == "OK":
+                ok("resolve_fstab_dev handles UUID=, PARTUUID=, LABEL=, PARTLABEL= and /dev/* cleanly")
+            else:
+                fail(f"resolve_fstab_dev failed: {r_res.stdout.strip()} {r_res.stderr.strip()}")
 
     if btxt.count("require_uefi_esp") >= 4 and "getent passwd \"$USERNAME\"" in btxt:
         ok("punta-install-backend checks UEFI ESP and system account collisions before formatting")

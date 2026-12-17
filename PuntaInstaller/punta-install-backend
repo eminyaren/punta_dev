@@ -202,6 +202,18 @@ is_valid_efi_part() {
     return 1
 }
 
+resolve_fstab_dev() {
+    local spec="$1"
+    case "$spec" in
+        UUID=*)      blkid -U "${spec#UUID=}" 2>/dev/null || true ;;
+        PARTUUID=*)  blkid -t "$spec" -o device 2>/dev/null | head -n1 || true ;;
+        LABEL=*)     blkid -L "${spec#LABEL=}" 2>/dev/null || true ;;
+        PARTLABEL=*) blkid -t "$spec" -o device 2>/dev/null | head -n1 || true ;;
+        /dev/*)      printf '%s\n' "$spec" ;;
+        *)           printf '%s\n' "" ;;
+    esac
+}
+
 require_uefi_esp() {
     if [ -d /sys/firmware/efi ] && [ -z "$EFI_PART" ]; then
         echo "ERROR: UEFI firmware detected but no valid EFI System Partition (FAT32 + ESP type/flag) was found on $TARGET_DISK. Aborting before any disk changes." >&2
@@ -239,9 +251,21 @@ if [ "$INSTALL_MODE" = "upgrade" ]; then
         umount -lf "$ROOT_PART" 2>/dev/null || true
     fi
     if [ -n "$CUR_ROOT_DEV" ] && [ "$ROOT_PART" = "$CUR_ROOT_DEV" ]; then
-        EFI_PART=$(findmnt -n -o SOURCE /boot/efi 2>/dev/null || true)
+        if [ -d /sys/firmware/efi ]; then
+            _MOUNTED_EFI=$(findmnt -n -o SOURCE /boot/efi 2>/dev/null || true)
+            if [ -z "$_MOUNTED_EFI" ]; then
+                echo "ERROR: /boot/efi is not mounted on the running UEFI system. Aborting before any disk writes." >&2
+                exit 1
+            fi
+            if ! is_valid_efi_part "$_MOUNTED_EFI" "$TARGET_DISK"; then
+                echo "ERROR: Mounted /boot/efi ('$_MOUNTED_EFI') is not a valid EFI System Partition on $TARGET_DISK. Aborting before any disk writes." >&2
+                exit 1
+            fi
+            EFI_PART="$_MOUNTED_EFI"
+        fi
+    else
+        EFI_PART=$(find_efi_part "$TARGET_DISK")
     fi
-    [ -z "$EFI_PART" ] && EFI_PART=$(find_efi_part "$TARGET_DISK")
     REC_PART=$(lsblk -lnpo NAME,LABEL "$TARGET_DISK" 2>/dev/null | awk '$2=="PUNTA_RECOVERY" {print $1; exit}' || true)
     require_uefi_esp
 elif [ "$INSTALL_MODE" = "partition" ]; then
@@ -512,12 +536,8 @@ if [ "$INSTALL_MODE" = "upgrade" ]; then
         if [ -f "$TARGET_MNT/etc/fstab" ]; then
             _FSTAB_EFI=$(awk '!/^[[:space:]]*#/ && $2 == "/boot/efi" { print $1; exit }' "$TARGET_MNT/etc/fstab" || true)
             _FSTAB_DEV=""
-            if [[ "$_FSTAB_EFI" =~ ^UUID= ]]; then
-                _FSTAB_DEV=$(blkid -U "${_FSTAB_EFI#UUID=}" 2>/dev/null || true)
-            elif [ -n "$_FSTAB_EFI" ]; then
-                _FSTAB_DEV="$_FSTAB_EFI"
-            fi
             if [ -n "$_FSTAB_EFI" ]; then
+                _FSTAB_DEV=$(resolve_fstab_dev "$_FSTAB_EFI")
                 if [ -n "$_FSTAB_DEV" ] && is_valid_efi_part "$_FSTAB_DEV" "$TARGET_DISK"; then
                     EFI_PART="$_FSTAB_DEV"
                 else
