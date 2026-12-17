@@ -202,16 +202,54 @@ is_valid_efi_part() {
     return 1
 }
 
-resolve_fstab_dev() {
+resolve_fstab_devs() {
     local spec="$1"
     case "$spec" in
-        UUID=*)      blkid -U "${spec#UUID=}" 2>/dev/null || true ;;
-        PARTUUID=*)  blkid -t "$spec" -o device 2>/dev/null | head -n1 || true ;;
-        LABEL=*)     blkid -L "${spec#LABEL=}" 2>/dev/null || true ;;
-        PARTLABEL=*) blkid -t "$spec" -o device 2>/dev/null | head -n1 || true ;;
-        /dev/*)      printf '%s\n' "$spec" ;;
-        *)           printf '%s\n' "" ;;
+        UUID=*|PARTUUID=*|LABEL=*|PARTLABEL=*)
+            blkid -t "$spec" -o device 2>/dev/null || true
+            ;;
+        /dev/*)
+            printf '%s\n' "$spec"
+            ;;
+        *)
+            ;;
     esac
+}
+
+read_fstab_efi_spec() {
+    local fstab="$1"
+    local spec=""
+    if command -v findmnt >/dev/null 2>&1; then
+        spec=$(findmnt --fstab --tab-file "$fstab" -n -o SOURCE --target /boot/efi 2>/dev/null | head -n1 || true)
+    fi
+    if [ -z "$spec" ]; then
+        spec=$(awk '!/^[[:space:]]*#/ && $2 == "/boot/efi" { print $1; exit }' "$fstab" || true)
+        spec="${spec//\\040/ }"
+        spec="${spec//\\011/$'\t'}"
+    fi
+    printf '%s\n' "$spec"
+}
+
+select_unique_fstab_efi() {
+    local spec="$1" expected_disk="$2"
+    local -a valid=()
+    local cand
+    while IFS= read -r cand; do
+        [ -z "$cand" ] && continue
+        if is_valid_efi_part "$cand" "$expected_disk"; then
+            valid+=("$cand")
+        fi
+    done < <(resolve_fstab_devs "$spec")
+    if [ "${#valid[@]}" -eq 1 ]; then
+        printf '%s\n' "${valid[0]}"
+        return 0
+    elif [ "${#valid[@]}" -gt 1 ]; then
+        echo "ERROR: Ambiguous /etc/fstab /boot/efi entry ('$spec') matches multiple EFI System Partitions on $expected_disk: ${valid[*]}. Aborting safely." >&2
+        return 1
+    else
+        echo "ERROR: Target /etc/fstab /boot/efi entry ('$spec') did not resolve to a valid EFI System Partition on $expected_disk. Aborting safely." >&2
+        return 1
+    fi
 }
 
 require_uefi_esp() {
@@ -532,16 +570,11 @@ if [ "$INSTALL_MODE" = "upgrade" ]; then
     else
         prog 26 "Mounting existing Punta OS partition (preserving all user files)..."
         mount "$ROOT_PART" "$TARGET_MNT"
-        # Prefer target system's recorded /boot/efi entry from /etc/fstab ONLY after strict ESP + disk validation
+        # Prefer target system's recorded /boot/efi entry from /etc/fstab ONLY after strict unique ESP + disk validation
         if [ -f "$TARGET_MNT/etc/fstab" ]; then
-            _FSTAB_EFI=$(awk '!/^[[:space:]]*#/ && $2 == "/boot/efi" { print $1; exit }' "$TARGET_MNT/etc/fstab" || true)
-            _FSTAB_DEV=""
+            _FSTAB_EFI=$(read_fstab_efi_spec "$TARGET_MNT/etc/fstab")
             if [ -n "$_FSTAB_EFI" ]; then
-                _FSTAB_DEV=$(resolve_fstab_dev "$_FSTAB_EFI")
-                if [ -n "$_FSTAB_DEV" ] && is_valid_efi_part "$_FSTAB_DEV" "$TARGET_DISK"; then
-                    EFI_PART="$_FSTAB_DEV"
-                else
-                    echo "ERROR: Target /etc/fstab /boot/efi entry ('$_FSTAB_EFI' -> '${_FSTAB_DEV:-missing}') is not a valid EFI System Partition on $TARGET_DISK. Aborting safely." >&2
+                if ! EFI_PART=$(select_unique_fstab_efi "$_FSTAB_EFI" "$TARGET_DISK"); then
                     exit 1
                 fi
             fi

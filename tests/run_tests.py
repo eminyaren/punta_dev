@@ -508,36 +508,52 @@ def test_regressions():
         if parted_ok:
             ok("find_efi_part parted fallback handles 'boot, esp;', 'esp;', and 'esp, boot;'")
 
-        if "is_valid_efi_part \"$_FSTAB_DEV\" \"$TARGET_DISK\"" in btxt and "is_valid_efi_part \"$_MOUNTED_EFI\" \"$TARGET_DISK\"" in btxt:
-            ok("punta-install-backend strictly validates both offline fstab and live mounted /boot/efi before any writes")
+        if "select_unique_fstab_efi \"$_FSTAB_EFI\" \"$TARGET_DISK\"" in btxt and "is_valid_efi_part \"$_MOUNTED_EFI\" \"$TARGET_DISK\"" in btxt:
+            ok("punta-install-backend strictly validates both offline fstab (unique ESP) and live mounted /boot/efi before any writes")
         else:
             fail("punta-install-backend missing strict validation for offline fstab or live mounted /boot/efi")
 
-        m_res = re.search(r'(resolve_fstab_dev\(\) \{[\s\S]*?\n\})', btxt)
+        m_res = re.search(r'(resolve_fstab_devs\(\) \{[\s\S]*?select_unique_fstab_efi\(\) \{[\s\S]*?\n\})', btxt)
         if not m_res:
-            fail("Could not locate resolve_fstab_dev helper in punta-install-backend")
+            fail("Could not locate resolve_fstab_devs / read_fstab_efi_spec / select_unique_fstab_efi helpers")
         else:
             res_test = (
                 m_res.group(1) + "\n"
+                "is_valid_efi_part() {\n"
+                "  [ \"$2\" = \"/dev/vda\" ] && { [ \"$1\" = \"/dev/vda1\" ] || [ \"$1\" = \"/dev/vda2\" ]; }\n"
+                "}\n"
                 "blkid() {\n"
-                "  case \"$1:$2\" in\n"
-                "    -U:1234-5678) echo /dev/vda1 ;;\n"
-                "    -L:PUNTA_EFI) echo /dev/vda1 ;;\n"
-                "    -t:PARTUUID=abcd) echo /dev/vda1 ;;\n"
-                "    -t:PARTLABEL=PUNTA_EFI) echo /dev/vda1 ;;\n"
+                "  case \"$2\" in\n"
+                "    'UUID=1234-5678'|'PARTUUID=abcd'|'LABEL=EFI SYS'|'PARTLABEL=EFI System Partition') echo /dev/vda1 ;;\n"
+                "    'PARTLABEL=DUP_FWD'|'LABEL=DUP_FWD') printf '/dev/vda2\\n/dev/vda1\\n' ;;\n"
+                "    'PARTLABEL=DUP_REV'|'LABEL=DUP_REV') printf '/dev/vda1\\n/dev/vda2\\n' ;;\n"
+                "    *) return 2 ;;\n"
                 "  esac\n"
                 "}\n"
-                "for s in UUID=1234-5678 PARTUUID=abcd LABEL=PUNTA_EFI PARTLABEL=PUNTA_EFI /dev/vda1; do\n"
-                "  out=$(resolve_fstab_dev \"$s\")\n"
-                "  [ \"$out\" = \"/dev/vda1\" ] || { echo \"FAIL:$s:$out\"; exit 1; }\n"
+                # 1. Valid unique specs including spaces
+                "for s in 'UUID=1234-5678' 'PARTUUID=abcd' 'LABEL=EFI SYS' 'PARTLABEL=EFI System Partition' '/dev/vda1'; do\n"
+                "  out=$(select_unique_fstab_efi \"$s\" /dev/vda)\n"
+                "  [ \"$out\" = \"/dev/vda1\" ] || { echo \"FAIL_VALID:$s:$out\"; exit 1; }\n"
                 "done\n"
+                # 2. Ambiguous multi-ESP labels (both orders) must fail
+                "for s in 'PARTLABEL=DUP_FWD' 'PARTLABEL=DUP_REV' 'LABEL=DUP_FWD' 'LABEL=DUP_REV' 'PARTLABEL=UNKNOWN'; do\n"
+                "  if select_unique_fstab_efi \"$s\" /dev/vda >/dev/null 2>&1; then\n"
+                "    echo \"FAIL_AMBIG:$s\"; exit 1;\n"
+                "  fi\n"
+                "done\n"
+                # 3. Octal-escaped space in fstab file
+                "tf=$(mktemp)\n"
+                "printf 'PARTLABEL=EFI\\\\040System\\\\040Partition /boot/efi vfat umask=0077 0 1\\n' > \"$tf\"\n"
+                "spec=$(read_fstab_efi_spec \"$tf\")\n"
+                "rm -f \"$tf\"\n"
+                "[ \"$spec\" = 'PARTLABEL=EFI System Partition' ] || { echo \"FAIL_FSTAB:$spec\"; exit 1; }\n"
                 "echo OK\n"
             )
             r_res = subprocess.run(["bash", "-euo", "pipefail", "-c", res_test], capture_output=True, text=True)
             if r_res.returncode == 0 and r_res.stdout.strip() == "OK":
-                ok("resolve_fstab_dev handles UUID=, PARTUUID=, LABEL=, PARTLABEL= and /dev/* cleanly")
+                ok("fstab EFI resolver handles spaces (\\040), all spec types, unknown labels & rejects ambiguous multi-ESP")
             else:
-                fail(f"resolve_fstab_dev failed: {r_res.stdout.strip()} {r_res.stderr.strip()}")
+                fail(f"fstab EFI resolver test failed: {r_res.stdout.strip()} {r_res.stderr.strip()}")
 
     if btxt.count("require_uefi_esp") >= 4 and "getent passwd \"$USERNAME\"" in btxt:
         ok("punta-install-backend checks UEFI ESP and system account collisions before formatting")
