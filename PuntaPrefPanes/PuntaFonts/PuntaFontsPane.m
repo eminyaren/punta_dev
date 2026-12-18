@@ -167,7 +167,7 @@ static NSInteger compareFontNames(id a, id b, void *ctx)
 {
     NSString *fam = [self _selectedFamily];
     if (!fam) {
-        [previewTitle setStringValue: @"No font selected"];
+        [previewTitle setStringValue: PUNTAL(@"No font selected", @"No font selected")];
         [previewBox setStringValue: @""];
         [removeBtn setEnabled: NO];
         return;
@@ -200,14 +200,13 @@ static NSInteger compareFontNames(id a, id b, void *ctx)
 {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [ud synchronize];
-    NSString *role = [rolePopup titleOfSelectedItem];
-    NSString *key = @"NSFont";
-    if ([role isEqualToString: @"Bold Font"]) key = @"NSBoldFont";
-    else if ([role isEqualToString: @"Fixed / Mono Font"]) key = @"NSUserFixedPitchFont";
+    NSString *role = [rolePopup titleOfSelectedItem] ?: @"";
+    NSInteger rIdx = [rolePopup indexOfSelectedItem];
+    NSString *key = (rIdx == 1) ? @"NSBoldFont" : ((rIdx == 2) ? @"NSUserFixedPitchFont" : @"NSFont");
 
     NSString *cur = [ud stringForKey: key];
     if (!cur || [cur length] == 0) cur = @"(System Default)";
-    [sysFontLabel setStringValue: [NSString stringWithFormat: @"Current %@: %@", role, cur]];
+    [sysFontLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Current %@: %@", @"Current %@: %@"), role, cur]];
 }
 
 - (NSView *) loadMainView
@@ -221,23 +220,23 @@ static NSInteger compareFontNames(id a, id b, void *ctx)
     NSView *v = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 580, 410)] autorelease];
 
     NSTextField *hdr = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 378, 280, 20)] autorelease];
-    [hdr setStringValue: @"Font Manager & System Fonts"];
+    [hdr setStringValue: PUNTAL(@"Font Manager & System Fonts", @"Font Manager & System Fonts")];
     [hdr setFont: [NSFont boldSystemFontOfSize: 13.0]];
     [hdr setBezeled: NO]; [hdr setDrawsBackground: NO]; [hdr setEditable: NO];
     [v addSubview: hdr];
 
     searchField = [[[NSSearchField alloc] initWithFrame: NSMakeRect(16, 344, 210, 24)] autorelease];
     [searchField setDelegate: (id<NSTextFieldDelegate>)self];
-    [[searchField cell] setPlaceholderString: @"Search fonts..."];
+    [[searchField cell] setPlaceholderString: PUNTAL(@"Search fonts...", @"Search fonts...")];
     [v addSubview: searchField];
 
     NSButton *instBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(236, 343, 114, 26)] autorelease];
-    [instBtn setTitle: @"+ Install Font..."];
+    [instBtn setTitle: PUNTAL(@"+ Install Font...", @"+ Install Font...")];
     [instBtn setTarget: self]; [instBtn setAction: @selector(onInstallFont:)];
     [v addSubview: instBtn];
 
     removeBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(356, 343, 94, 26)] autorelease];
-    [removeBtn setTitle: @"Remove"];
+    [removeBtn setTitle: PUNTAL(@"Remove", @"Remove")];
     [removeBtn setTarget: self]; [removeBtn setAction: @selector(onRemoveFont:)];
     [v addSubview: removeBtn];
 
@@ -255,7 +254,7 @@ static NSInteger compareFontNames(id a, id b, void *ctx)
 
     fontTable = [[[PuntaFontTableView alloc] initWithFrame: NSMakeRect(0, 0, 192, 218)] autorelease];
     NSTableColumn *col = [[[NSTableColumn alloc] initWithIdentifier: @"family"] autorelease];
-    [[col headerCell] setStringValue: @"Installed Fonts"];
+    [[col headerCell] setStringValue: PUNTAL(@"Installed Fonts", @"Installed Fonts")];
     [col setWidth: 188];
     [fontTable addTableColumn: col];
     [fontTable setDataSource: self];
@@ -281,12 +280,13 @@ static NSInteger compareFontNames(id a, id b, void *ctx)
 
     /* Bottom: Visual System Font Assignment */
     NSBox *sysBox = [[[NSBox alloc] initWithFrame: NSMakeRect(16, 30, 548, 76)] autorelease];
-    [sysBox setTitle: @"System Visual Fonts"];
+    [sysBox setTitle: PUNTAL(@"System Visual Fonts", @"System Visual Fonts")];
     [sysBox setTitleFont: [NSFont boldSystemFontOfSize: 11.5]];
     [v addSubview: sysBox];
 
     rolePopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(12, 22, 152, 26) pullsDown: NO] autorelease];
-    [rolePopup addItemsWithTitles: [NSArray arrayWithObjects: @"Default Font", @"Bold Font", @"Fixed / Mono Font", nil]];
+    [rolePopup addItemsWithTitles: [NSArray arrayWithObjects:
+        PUNTAL(@"Default Font", @"Default Font"), PUNTAL(@"Bold Font", @"Bold Font"), PUNTAL(@"Fixed / Mono Font", @"Fixed / Mono Font"), nil]];
     [rolePopup setTarget: self]; [rolePopup setAction: @selector(onChangeRole:)];
     [sysBox addSubview: rolePopup];
 
@@ -296,12 +296,12 @@ static NSInteger compareFontNames(id a, id b, void *ctx)
     [sysBox addSubview: sysFontLabel];
 
     NSButton *setSysBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(362, 22, 102, 26)] autorelease];
-    [setSysBtn setTitle: @"Use Selected"];
+    [setSysBtn setTitle: PUNTAL(@"Use Selected", @"Use Selected")];
     [setSysBtn setTarget: self]; [setSysBtn setAction: @selector(onSetSystemFont:)];
     [sysBox addSubview: setSysBtn];
 
     NSButton *rstBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(470, 22, 64, 26)] autorelease];
-    [rstBtn setTitle: @"Reset"];
+    [rstBtn setTitle: PUNTAL(@"Reset", @"Reset")];
     [rstBtn setTarget: self]; [rstBtn setAction: @selector(onResetSystemFont:)];
     [sysBox addSubview: rstBtn];
 
@@ -466,17 +466,16 @@ static NSString *shQuoteFontArg(NSString *s)
         capFontCmd(@"fc-cache -f >/dev/null 2>&1", &rc);
     }
     [self _scanFonts];
-    [statusLabel setStringValue: [NSString stringWithFormat: @"Removed %@ font: %@", (isSys ? @"system" : @"user"), fam]];
+    [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Removed %@ font: %@", @"Removed %@ font: %@"), (isSys ? PUNTAL(@"system", @"system") : PUNTAL(@"user", @"user")), fam]];
 }
 
 - (void) onSetSystemFont: (id)sender
 {
     NSString *fam = [self _selectedFamily];
     if (!fam) return;
-    NSString *role = [rolePopup titleOfSelectedItem];
-    NSString *key = @"NSFont";
-    if ([role isEqualToString: @"Bold Font"]) key = @"NSBoldFont";
-    else if ([role isEqualToString: @"Fixed / Mono Font"]) key = @"NSUserFixedPitchFont";
+    NSString *role = [rolePopup titleOfSelectedItem] ?: @"";
+    NSInteger rIdx = [rolePopup indexOfSelectedItem];
+    NSString *key = (rIdx == 1) ? @"NSBoldFont" : ((rIdx == 2) ? @"NSUserFixedPitchFont" : @"NSFont");
 
     int rc = 0;
     capFontCmd([NSString stringWithFormat: @"defaults write NSGlobalDomain %@ '%@'", key, fam], &rc);
@@ -486,14 +485,13 @@ static NSString *shQuoteFontArg(NSString *s)
 
 - (void) onResetSystemFont: (id)sender
 {
-    NSString *role = [rolePopup titleOfSelectedItem];
-    NSString *key = @"NSFont";
-    if ([role isEqualToString: @"Bold Font"]) key = @"NSBoldFont";
-    else if ([role isEqualToString: @"Fixed / Mono Font"]) key = @"NSUserFixedPitchFont";
+    NSString *role = [rolePopup titleOfSelectedItem] ?: @"";
+    NSInteger rIdx = [rolePopup indexOfSelectedItem];
+    NSString *key = (rIdx == 1) ? @"NSBoldFont" : ((rIdx == 2) ? @"NSUserFixedPitchFont" : @"NSFont");
 
     int rc = 0;
     capFontCmd([NSString stringWithFormat: @"defaults delete NSGlobalDomain %@ >/dev/null 2>&1", key], &rc);
     [self _refreshSystemFontLabel];
-    [statusLabel setStringValue: [NSString stringWithFormat: @"Reset %@ to system default", role]];
+    [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Reset %@ to system default", @"Reset %@ to system default"), role]];
 }
 @end

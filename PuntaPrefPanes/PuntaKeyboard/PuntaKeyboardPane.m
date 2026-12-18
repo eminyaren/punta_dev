@@ -1,3 +1,4 @@
+#import "../../PuntaKit/PuntaLocalize.h"
 #import <AppKit/AppKit.h>
 #import <PreferencePanes/PreferencePanes.h>
 #import "../../PuntaKit/PuntaSecurity.h"
@@ -26,8 +27,8 @@
 {
     int r = [rateSlider intValue];
     int d = [delaySlider intValue];
-    [rateLabel setStringValue: [NSString stringWithFormat: @"Key Repeat: %d cps", r]];
-    [delayLabel setStringValue: [NSString stringWithFormat: @"Delay Until Repeat: %d ms", d]];
+    [rateLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Key Repeat: %d cps", @"Key Repeat: %d cps"), r]];
+    [delayLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Delay Until Repeat: %d ms", @"Delay Until Repeat: %d ms"), d]];
     NSString *cmd = [NSString stringWithFormat:
         @"defaults write NSGlobalDomain PuntaKeyRepeatRate -int %d && "
         @"defaults write NSGlobalDomain PuntaKeyRepeatDelay -int %d && "
@@ -43,7 +44,7 @@
 
     /* Tab 1: Keyboard */
     NSTabViewItem *t1 = [[[NSTabViewItem alloc] initWithIdentifier: @"kb"] autorelease];
-    [t1 setLabel: @"Keyboard"];
+    [t1 setLabel: PUNTAL(@"Keyboard", @"Keyboard")];
     NSView *v1 = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 460, 260)] autorelease];
 
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
@@ -53,7 +54,7 @@
     if (savedDelay < 150 || savedDelay > 800) savedDelay = 260;
 
     rateLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 206, 200, 20)] autorelease];
-    [rateLabel setStringValue: [NSString stringWithFormat: @"Key Repeat: %ld cps", (long)savedRate]];
+    [rateLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Key Repeat: %ld cps", @"Key Repeat: %ld cps"), (long)savedRate]];
     [rateLabel setBezeled: NO]; [rateLabel setDrawsBackground: NO]; [rateLabel setEditable: NO];
     [v1 addSubview: rateLabel];
 
@@ -65,7 +66,7 @@
     [v1 addSubview: rateSlider];
 
     delayLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(240, 206, 210, 20)] autorelease];
-    [delayLabel setStringValue: [NSString stringWithFormat: @"Delay Until Repeat: %ld ms", (long)savedDelay]];
+    [delayLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Delay Until Repeat: %ld ms", @"Delay Until Repeat: %ld ms"), (long)savedDelay]];
     [delayLabel setBezeled: NO]; [delayLabel setDrawsBackground: NO]; [delayLabel setEditable: NO];
     [v1 addSubview: delayLabel];
 
@@ -78,7 +79,7 @@
 
     barKbCheck = [[[NSButton alloc] initWithFrame: NSMakeRect(20, 126, 320, 22)] autorelease];
     [barKbCheck setButtonType: NSSwitchButton];
-    [barKbCheck setTitle: @"Show keyboard indicator in menu bar"];
+    [barKbCheck setTitle: PUNTAL(@"Show keyboard indicator in menu bar", @"Show keyboard indicator in menu bar")];
     [barKbCheck setState: ([ud boolForKey: @"PuntaShowKeyboardInBar"] ? NSOnState : NSOffState)];
     [barKbCheck setTarget: self]; [barKbCheck setAction: @selector(onToggleBarKb:)];
     [v1 addSubview: barKbCheck];
@@ -88,11 +89,11 @@
 
     /* Tab 2: Language & Input */
     NSTabViewItem *t2 = [[[NSTabViewItem alloc] initWithIdentifier: @"input"] autorelease];
-    [t2 setLabel: @"Language & Input"];
+    [t2 setLabel: PUNTAL(@"Language & Input", @"Language & Input")];
     NSView *v2 = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 460, 260)] autorelease];
 
     NSTextField *l1 = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 200, 120, 20)] autorelease];
-    [l1 setStringValue: @"Primary Layout:"];
+    [l1 setStringValue: PUNTAL(@"Primary Layout:", @"Primary Layout:")];
     [l1 setBezeled: NO]; [l1 setDrawsBackground: NO]; [l1 setEditable: NO];
     [v2 addSubview: l1];
 
@@ -112,18 +113,18 @@
     [v2 addSubview: layoutPopup];
 
     NSButton *applyBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(342, 197, 100, 26)] autorelease];
-    [applyBtn setTitle: @"Apply"];
+    [applyBtn setTitle: PUNTAL(@"Apply", @"Apply")];
     [applyBtn setTarget: self]; [applyBtn setAction: @selector(onApplyLayout:)];
     [v2 addSubview: applyBtn];
 
     NSTextField *hint = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 140, 420, 40)] autorelease];
-    [hint setStringValue: @"Selected layout is saved to NSGlobalDomain and applied automatically at login."];
+    [hint setStringValue: PUNTAL(@"Selected layout is saved to NSGlobalDomain and applied automatically at login.", @"Selected layout is saved to NSGlobalDomain and applied automatically at login.")];
     [hint setFont: [NSFont systemFontOfSize: 11.0]];
     [hint setBezeled: NO]; [hint setDrawsBackground: NO]; [hint setEditable: NO];
     [v2 addSubview: hint];
 
     NSTextField *l2 = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 96, 120, 20)] autorelease];
-    [l2 setStringValue: @"System Language:"];
+    [l2 setStringValue: PUNTAL(@"System Language:", @"System Language:")];
     [l2 setBezeled: NO]; [l2 setDrawsBackground: NO]; [l2 setEditable: NO];
     [v2 addSubview: l2];
 
@@ -138,12 +139,12 @@
     [v2 addSubview: langPopup];
 
     NSButton *langBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(342, 93, 100, 26)] autorelease];
-    [langBtn setTitle: @"Apply"];
+    [langBtn setTitle: PUNTAL(@"Apply", @"Apply")];
     [langBtn setTarget: self]; [langBtn setAction: @selector(onApplyLanguage:)];
     [v2 addSubview: langBtn];
 
     NSTextField *langHint = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 44, 420, 40)] autorelease];
-    [langHint setStringValue: @"Language tables are loaded from /Library/Localization/. Reopen apps or log out to apply everywhere."];
+    [langHint setStringValue: PUNTAL(@"Language tables are loaded from /Library/Localization/. Reopen apps or log out to apply everywhere.", @"Language tables are loaded from /Library/Localization/. Reopen apps or log out to apply everywhere.")];
     [langHint setFont: [NSFont systemFontOfSize: 11.0]];
     [langHint setBezeled: NO]; [langHint setDrawsBackground: NO]; [langHint setEditable: NO];
     [v2 addSubview: langHint];
@@ -153,7 +154,7 @@
 
     /* Tab 3: Shortcuts */
     NSTabViewItem *t3 = [[[NSTabViewItem alloc] initWithIdentifier: @"short"] autorelease];
-    [t3 setLabel: @"Shortcuts"];
+    [t3 setLabel: PUNTAL(@"Shortcuts", @"Shortcuts")];
     NSView *v3 = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 460, 260)] autorelease];
 
     NSTextField *scList = [[[NSTextField alloc] initWithFrame: NSMakeRect(18, 24, 424, 210)] autorelease];

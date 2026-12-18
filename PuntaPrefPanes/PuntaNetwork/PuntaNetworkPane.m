@@ -174,7 +174,7 @@ static BOOL puntaIsValidBtMac(NSString *mac)
     [vn addSubview: refBtn];
 
     NSTextField *l1 = [[[NSTextField alloc] initWithFrame: NSMakeRect(168, 182, 86, 20)] autorelease];
-    [l1 setStringValue: @"IP / Prefix:"];
+    [l1 setStringValue: PUNTAL(@"IP / Prefix:", @"IP / Prefix:")];
     [l1 setBezeled: NO]; [l1 setDrawsBackground: NO]; [l1 setEditable: NO];
     [vn addSubview: l1];
     ipField = [[[NSTextField alloc] initWithFrame: NSMakeRect(258, 180, 218, 22)] autorelease];
@@ -182,7 +182,7 @@ static BOOL puntaIsValidBtMac(NSString *mac)
     [vn addSubview: ipField];
 
     NSTextField *l2 = [[[NSTextField alloc] initWithFrame: NSMakeRect(168, 150, 86, 20)] autorelease];
-    [l2 setStringValue: @"Gateway:"];
+    [l2 setStringValue: PUNTAL(@"Gateway:", @"Gateway:")];
     [l2 setBezeled: NO]; [l2 setDrawsBackground: NO]; [l2 setEditable: NO];
     [vn addSubview: l2];
     gwField = [[[NSTextField alloc] initWithFrame: NSMakeRect(258, 148, 218, 22)] autorelease];
@@ -190,7 +190,7 @@ static BOOL puntaIsValidBtMac(NSString *mac)
     [vn addSubview: gwField];
 
     NSTextField *l3 = [[[NSTextField alloc] initWithFrame: NSMakeRect(168, 118, 86, 20)] autorelease];
-    [l3 setStringValue: @"DNS Server:"];
+    [l3 setStringValue: PUNTAL(@"DNS Server:", @"DNS Server:")];
     [l3 setBezeled: NO]; [l3 setDrawsBackground: NO]; [l3 setEditable: NO];
     [vn addSubview: l3];
     dnsField = [[[NSTextField alloc] initWithFrame: NSMakeRect(258, 116, 218, 22)] autorelease];

@@ -1212,7 +1212,7 @@ static NSString *puntaFmtTime(double secs)
     [dcv addSubview: lbl];
 
     NSTextField *tf = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 54, 308, 24)] autorelease];
-    [tf setStringValue: @"My Playlist"];
+    [tf setStringValue: PUNTAL(@"My Playlist", @"My Playlist")];
     [dcv addSubview: tf];
 
     NSButton *cb = [[[NSButton alloc] initWithFrame: NSMakeRect(148, 14, 84, 26)] autorelease];

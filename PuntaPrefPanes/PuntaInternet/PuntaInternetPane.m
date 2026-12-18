@@ -1,3 +1,4 @@
+#import "../../PuntaKit/PuntaLocalize.h"
 #import <AppKit/AppKit.h>
 #import <PreferencePanes/NSPreferencePane.h>
 
@@ -209,7 +210,7 @@ static NSString *resolveDesktopIcon(NSString *iconName)
         [im setSize: NSMakeSize(44, 44)];
         [iconView setImage: im];
     }
-    [infoLabel setStringValue: [NSString stringWithFormat: @"Active: %@ (%@)",
+    [infoLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Active: %@ (%@)", @"Active: %@ (%@)"),
         [d objectForKey: @"name"], [d objectForKey: @"id"]]];
 }
 
@@ -222,7 +223,7 @@ static NSString *resolveDesktopIcon(NSString *iconName)
     NSView *v = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 520, 220)] autorelease];
 
     NSBox *box = [[[NSBox alloc] initWithFrame: NSMakeRect(20, 82, 396, 108)] autorelease];
-    [box setTitle: @"Default Web Browser"];
+    [box setTitle: PUNTAL(@"Default Web Browser", @"Default Web Browser")];
     [box setTitleFont: [NSFont boldSystemFontOfSize: 12.0]];
     [v addSubview: box];
 
@@ -270,7 +271,7 @@ static NSString *resolveDesktopIcon(NSString *iconName)
     }
 
     NSTextField *hint = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 34, 480, 32)] autorelease];
-    [hint setStringValue: @"Newly installed GNUstep or desktop web browsers appear here automatically."];
+    [hint setStringValue: PUNTAL(@"Newly installed GNUstep or desktop web browsers appear here automatically.", @"Newly installed GNUstep or desktop web browsers appear here automatically.")];
     [hint setFont: [NSFont systemFontOfSize: 11.0]];
     [hint setTextColor: [NSColor darkGrayColor]];
     [hint setBezeled: NO]; [hint setDrawsBackground: NO]; [hint setEditable: NO];

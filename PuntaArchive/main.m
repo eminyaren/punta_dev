@@ -129,7 +129,7 @@ static NSString *capArch(NSString *cmd, int *exitCode)
                             @"Archive Extracted", @"title",
                             [destDir lastPathComponent], @"message", nil]];
     } else {
-        [statusLabel setStringValue: @"Extraction failed (check if unrar/7z/unzip is installed)"];
+        [statusLabel setStringValue: PUNTAL(@"Extraction failed (check if unrar/7z/unzip is installed)", @"Extraction failed (check if unrar/7z/unzip is installed)")];
     }
 }
 
@@ -223,7 +223,7 @@ static NSString *capArch(NSString *cmd, int *exitCode)
         [self openArchiveAtPath: outPath];
         [statusLabel setStringValue: [NSString stringWithFormat: @"Created %@", [outPath lastPathComponent]]];
     } else {
-        [statusLabel setStringValue: @"Compression failed"];
+        [statusLabel setStringValue: PUNTAL(@"Compression failed", @"Compression failed")];
     }
 }
 
@@ -287,7 +287,7 @@ static NSString *capArch(NSString *cmd, int *exitCode)
 
     tableView = [[[NSTableView alloc] initWithFrame: NSMakeRect(0, 0, 640, 376)] autorelease];
     NSTableColumn *col = [[[NSTableColumn alloc] initWithIdentifier: @"name"] autorelease];
-    [[col headerCell] setStringValue: @"Archive Contents"];
+    [[col headerCell] setStringValue: PUNTAL(@"Archive Contents", @"Archive Contents")];
     [col setWidth: 620];
     [tableView addTableColumn: col];
     [tableView setDataSource: self];
@@ -296,7 +296,7 @@ static NSString *capArch(NSString *cmd, int *exitCode)
     [cv addSubview: sv];
 
     statusLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(10, 4, 640, 16)] autorelease];
-    [statusLabel setStringValue: @"Open an archive or click Create Archive... to compress files."];
+    [statusLabel setStringValue: PUNTAL(@"Open an archive or click Create Archive... to compress files.", @"Open an archive or click Create Archive... to compress files.")];
     [statusLabel setFont: [NSFont systemFontOfSize: 11.0]];
     [statusLabel setBezeled: NO]; [statusLabel setDrawsBackground: NO]; [statusLabel setEditable: NO];
     [statusLabel setAutoresizingMask: NSViewWidthSizable | NSViewMaxYMargin];
@@ -339,10 +339,10 @@ int main(int argc, const char **argv)
     NSApplication *app = [NSApplication sharedApplication];
 
     NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"MainMenu"] autorelease];
-    NSMenuItem *appItem = [[[NSMenuItem alloc] initWithTitle: @"PuntaArchive" action: NULL keyEquivalent: @""] autorelease];
-    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"PuntaArchive"] autorelease];
-    [appMenu addItemWithTitle: @"Open Archive..." action: @selector(onOpen:) keyEquivalent: @"o"];
-    [appMenu addItemWithTitle: @"Create Archive..." action: @selector(onCreateArchive:) keyEquivalent: @"n"];
+    NSMenuItem *appItem = [[[NSMenuItem alloc] initWithTitle: @"Archive" action: NULL keyEquivalent: @""] autorelease];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"Archive"] autorelease];
+    [appMenu addItemWithTitle: PUNTAL(@"Open Archive...", @"Open Archive...") action: @selector(onOpen:) keyEquivalent: @"o"];
+    [appMenu addItemWithTitle: PUNTAL(@"Create Archive...", @"Create Archive...") action: @selector(onCreateArchive:) keyEquivalent: @"n"];
     [appMenu addItem: [NSMenuItem separatorItem]];
     [appMenu addItemWithTitle: [NSString stringWithFormat: PUNTAL(@"QuitAppFmt", @"Quit %@"), PUNTAL(@"Archive", @"Archive")] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];

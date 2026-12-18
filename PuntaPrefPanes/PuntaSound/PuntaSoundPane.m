@@ -1,3 +1,4 @@
+#import "../../PuntaKit/PuntaLocalize.h"
 #import <AppKit/AppKit.h>
 #import <PreferencePanes/PreferencePanes.h>
 #import "../../PuntaKit/PuntaSecurity.h"
@@ -54,16 +55,17 @@ static NSString *capSnd(NSString *cmd)
 
     /* Tab 1: Sound Effects */
     NSTabViewItem *t1 = [[[NSTabViewItem alloc] initWithIdentifier: @"fx"] autorelease];
-    [t1 setLabel: @"Sound Effects"];
+    [t1 setLabel: PUNTAL(@"Sound Effects", @"Sound Effects")];
     NSView *v1 = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 460, 200)] autorelease];
 
     NSTextField *al = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 160, 120, 20)] autorelease];
-    [al setStringValue: @"Alert sound:"];
+    [al setStringValue: PUNTAL(@"Alert sound:", @"Alert sound:")];
     [al setBezeled: NO]; [al setDrawsBackground: NO]; [al setEditable: NO];
     [v1 addSubview: al];
 
     alertPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(140, 158, 170, 24) pullsDown: NO] autorelease];
-    [alertPopup addItemsWithTitles: [NSArray arrayWithObjects: @"Classic Beep", @"Platinum Chime", @"Soft Click", nil]];
+    [alertPopup addItemsWithTitles: [NSArray arrayWithObjects:
+        PUNTAL(@"Classic Beep", @"Classic Beep"), PUNTAL(@"Platinum Chime", @"Platinum Chime"), PUNTAL(@"Soft Click", @"Soft Click"), nil]];
     NSString *savedAlert = [[NSUserDefaults standardUserDefaults] stringForKey: @"PuntaAlertSound"];
     if (savedAlert && [alertPopup indexOfItemWithTitle: savedAlert] >= 0) {
         [alertPopup selectItemWithTitle: savedAlert];
@@ -73,21 +75,21 @@ static NSString *capSnd(NSString *cmd)
     [v1 addSubview: alertPopup];
 
     NSButton *testBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(322, 157, 110, 26)] autorelease];
-    [testBtn setTitle: @"Test Sound"];
+    [testBtn setTitle: PUNTAL(@"Test Sound", @"Test Sound")];
     [testBtn setTarget: self]; [testBtn setAction: @selector(onTest:)];
     [v1 addSubview: testBtn];
 
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     uiSndBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 114, 320, 22)] autorelease];
     [uiSndBtn setButtonType: NSSwitchButton];
-    [uiSndBtn setTitle: @"Play user interface sound effects"];
+    [uiSndBtn setTitle: PUNTAL(@"Play user interface sound effects", @"Play user interface sound effects")];
     [uiSndBtn setState: ([ud boolForKey: @"PuntaPlayUISounds"] ? NSOnState : NSOffState)];
     [uiSndBtn setTarget: self]; [uiSndBtn setAction: @selector(onToggleUISounds:)];
     [v1 addSubview: uiSndBtn];
 
     barVolBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 84, 320, 22)] autorelease];
     [barVolBtn setButtonType: NSSwitchButton];
-    [barVolBtn setTitle: @"Show volume in menu bar"];
+    [barVolBtn setTitle: PUNTAL(@"Show volume in menu bar", @"Show volume in menu bar")];
     BOOL showVol = ([ud objectForKey: @"PuntaShowVolumeInBar"] == nil) ? YES : [ud boolForKey: @"PuntaShowVolumeInBar"];
     [barVolBtn setState: (showVol ? NSOnState : NSOffState)];
     [barVolBtn setTarget: self]; [barVolBtn setAction: @selector(onToggleBarVol:)];
@@ -98,11 +100,11 @@ static NSString *capSnd(NSString *cmd)
 
     /* Tab 2: Output */
     NSTabViewItem *t2 = [[[NSTabViewItem alloc] initWithIdentifier: @"out"] autorelease];
-    [t2 setLabel: @"Output"];
+    [t2 setLabel: PUNTAL(@"Output", @"Output")];
     NSView *v2 = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 460, 200)] autorelease];
 
     NSTextField *odLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 162, 120, 20)] autorelease];
-    [odLbl setStringValue: @"Output device:"];
+    [odLbl setStringValue: PUNTAL(@"Output device:", @"Output device:")];
     [odLbl setBezeled: NO]; [odLbl setDrawsBackground: NO]; [odLbl setEditable: NO];
     [v2 addSubview: odLbl];
 
@@ -125,7 +127,7 @@ static NSString *capSnd(NSString *cmd)
         }
     }
     if ([outSinks count] == 0) {
-        [outPopup addItemWithTitle: @"Default ALSA / PipeWire Output"];
+        [outPopup addItemWithTitle: PUNTAL(@"Default ALSA / PipeWire Output", @"Default ALSA / PipeWire Output")];
         [outPopup setEnabled: NO];
     } else {
         [outPopup selectItemAtIndex: selIdx];
@@ -134,7 +136,7 @@ static NSString *capSnd(NSString *cmd)
     NSString *outDevs = capSnd(@"aplay -l 2>/dev/null | grep '^card '");
     if ([outDevs length] == 0) outDevs = @"Default ALSA Output (intel-hda / PCM)";
     NSTextField *ol = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 16, 428, 134)] autorelease];
-    [ol setStringValue: [NSString stringWithFormat: @"Detected Hardware Devices:\n\n%@", outDevs]];
+    [ol setStringValue: [NSString stringWithFormat: PUNTAL(@"Detected Hardware Devices:\n\n%@", @"Detected Hardware Devices:\n\n%@"), outDevs]];
     [ol setFont: [NSFont userFixedPitchFontOfSize: 10.5]];
     [ol setBezeled: YES]; [ol setEditable: NO];
     [v2 addSubview: ol];
@@ -143,18 +145,18 @@ static NSString *capSnd(NSString *cmd)
 
     /* Tab 3: Input */
     NSTabViewItem *t3 = [[[NSTabViewItem alloc] initWithIdentifier: @"in"] autorelease];
-    [t3 setLabel: @"Input"];
+    [t3 setLabel: PUNTAL(@"Input", @"Input")];
     NSView *v3 = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 460, 200)] autorelease];
     NSString *inDevs = capSnd(@"arecord -l 2>/dev/null | grep '^card '");
     if ([inDevs length] == 0) inDevs = @"Default Capture Device";
     NSTextField *il = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 86, 428, 96)] autorelease];
-    [il setStringValue: [NSString stringWithFormat: @"Detected Input Devices:\n\n%@", inDevs]];
+    [il setStringValue: [NSString stringWithFormat: PUNTAL(@"Detected Input Devices:\n\n%@", @"Detected Input Devices:\n\n%@"), inDevs]];
     [il setFont: [NSFont userFixedPitchFontOfSize: 10.5]];
     [il setBezeled: YES]; [il setEditable: NO];
     [v3 addSubview: il];
 
     micLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 52, 200, 20)] autorelease];
-    [micLabel setStringValue: @"Input volume: 70%"];
+    [micLabel setStringValue: PUNTAL(@"Input volume: 70%", @"Input volume: 70%")];
     [micLabel setBezeled: NO]; [micLabel setDrawsBackground: NO]; [micLabel setEditable: NO];
     [v3 addSubview: micLabel];
 
@@ -171,7 +173,7 @@ static NSString *capSnd(NSString *cmd)
 
     /* Bottom Output Volume bar (always visible) */
     volLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 42, 160, 20)] autorelease];
-    [volLabel setStringValue: [NSString stringWithFormat: @"Output volume: %d%%", cur]];
+    [volLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Output volume: %d%%", @"Output volume: %d%%"), cur]];
     [volLabel setBezeled: NO]; [volLabel setDrawsBackground: NO]; [volLabel setEditable: NO];
     [v addSubview: volLabel];
 
@@ -184,7 +186,7 @@ static NSString *capSnd(NSString *cmd)
 
     muteBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(404, 38, 76, 24)] autorelease];
     [muteBtn setButtonType: NSSwitchButton];
-    [muteBtn setTitle: @"Mute"];
+    [muteBtn setTitle: PUNTAL(@"Mute", @"Mute")];
     [muteBtn setTarget: self]; [muteBtn setAction: @selector(onMute:)];
     [v addSubview: muteBtn];
 
@@ -195,7 +197,7 @@ static NSString *capSnd(NSString *cmd)
 - (void) onSlide: (id)sender
 {
     int pct = [volSlider intValue];
-    [volLabel setStringValue: [NSString stringWithFormat: @"Output volume: %d%%", pct]];
+    [volLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Output volume: %d%%", @"Output volume: %d%%"), pct]];
     NSString *cmd = [NSString stringWithFormat:
         @"amixer -q sset Master %d%% unmute >/dev/null 2>&1 || amixer -q sset PCM %d%% unmute >/dev/null 2>&1", pct, pct];
     system([cmd UTF8String]);

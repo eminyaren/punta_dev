@@ -1,3 +1,4 @@
+#import "../../PuntaKit/PuntaLocalize.h"
 #import <AppKit/AppKit.h>
 #import <PreferencePanes/PreferencePanes.h>
 #import "../PuntaPrefIcon.h"
@@ -75,13 +76,13 @@ static int runPrivilegedCmd(NSString *cmd)
     NSView *v = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 520, 368)] autorelease];
 
     NSTextField *hdr = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 334, 480, 22)] autorelease];
-    [hdr setStringValue: @"Users & Groups"];
+    [hdr setStringValue: PUNTAL(@"Users & Groups", @"Users & Groups")];
     [hdr setFont: [NSFont boldSystemFontOfSize: 13.0]];
     [hdr setBezeled: NO]; [hdr setDrawsBackground: NO]; [hdr setEditable: NO];
     [v addSubview: hdr];
 
     NSTextField *ulbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 298, 86, 20)] autorelease];
-    [ulbl setStringValue: @"Account:"];
+    [ulbl setStringValue: PUNTAL(@"Account:", @"Account:")];
     [ulbl setBezeled: NO]; [ulbl setDrawsBackground: NO]; [ulbl setEditable: NO];
     [v addSubview: ulbl];
 
@@ -90,12 +91,12 @@ static int runPrivilegedCmd(NSString *cmd)
     [v addSubview: userPopup];
 
     NSButton *refBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(324, 295, 84, 26)] autorelease];
-    [refBtn setTitle: @"Refresh"];
+    [refBtn setTitle: PUNTAL(@"Refresh", @"Refresh")];
     [refBtn setTarget: self]; [refBtn setAction: @selector(onRefresh:)];
     [v addSubview: refBtn];
 
     delBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(416, 295, 84, 26)] autorelease];
-    [delBtn setTitle: @"Delete"];
+    [delBtn setTitle: PUNTAL(@"Delete", @"Delete")];
     [delBtn setTarget: self]; [delBtn setAction: @selector(onDeleteUser:)];
     [v addSubview: delBtn];
 
@@ -110,12 +111,12 @@ static int runPrivilegedCmd(NSString *cmd)
     [v addSubview: avatarView];
 
     NSButton *picBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(418, 194, 80, 24)] autorelease];
-    [picBtn setTitle: @"Picture..."];
+    [picBtn setTitle: PUNTAL(@"Picture...", @"Picture...")];
     [picBtn setTarget: self]; [picBtn setAction: @selector(onChangePicture:)];
     [v addSubview: picBtn];
 
     NSTextField *plbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 210, 96, 20)] autorelease];
-    [plbl setStringValue: @"New Password:"];
+    [plbl setStringValue: PUNTAL(@"New Password:", @"New Password:")];
     [plbl setBezeled: NO]; [plbl setDrawsBackground: NO]; [plbl setEditable: NO];
     [v addSubview: plbl];
 
@@ -123,22 +124,22 @@ static int runPrivilegedCmd(NSString *cmd)
     [v addSubview: chgPassField];
 
     NSButton *chgBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(286, 206, 120, 26)] autorelease];
-    [chgBtn setTitle: @"Set Password"];
+    [chgBtn setTitle: PUNTAL(@"Set Password", @"Set Password")];
     [chgBtn setTarget: self]; [chgBtn setAction: @selector(onSetPassword:)];
     [v addSubview: chgBtn];
 
     adminCheck = [[[NSButton alloc] initWithFrame: NSMakeRect(20, 176, 260, 22)] autorelease];
     [adminCheck setButtonType: NSSwitchButton];
-    [adminCheck setTitle: @"Allow user to administer (sudo)"];
+    [adminCheck setTitle: PUNTAL(@"Allow user to administer (sudo)", @"Allow user to administer (sudo)")];
     [adminCheck setTarget: self]; [adminCheck setAction: @selector(onToggleAdmin:)];
     [v addSubview: adminCheck];
 
     NSBox *addBox = [[[NSBox alloc] initWithFrame: NSMakeRect(20, 66, 480, 98)] autorelease];
-    [addBox setTitle: @"Create New User"];
+    [addBox setTitle: PUNTAL(@"Create New User", @"Create New User")];
     NSView *bv = [addBox contentView];
 
     NSTextField *nl1 = [[[NSTextField alloc] initWithFrame: NSMakeRect(10, 46, 72, 18)] autorelease];
-    [nl1 setStringValue: @"Username:"];
+    [nl1 setStringValue: PUNTAL(@"Username:", @"Username:")];
     [nl1 setBezeled: NO]; [nl1 setDrawsBackground: NO]; [nl1 setEditable: NO];
     [bv addSubview: nl1];
 
@@ -146,7 +147,7 @@ static int runPrivilegedCmd(NSString *cmd)
     [bv addSubview: newUserField];
 
     NSTextField *nl2 = [[[NSTextField alloc] initWithFrame: NSMakeRect(228, 46, 68, 18)] autorelease];
-    [nl2 setStringValue: @"Password:"];
+    [nl2 setStringValue: PUNTAL(@"Password:", @"Password:")];
     [nl2 setBezeled: NO]; [nl2 setDrawsBackground: NO]; [nl2 setEditable: NO];
     [bv addSubview: nl2];
 
@@ -155,18 +156,18 @@ static int runPrivilegedCmd(NSString *cmd)
 
     newAdminCheck = [[[NSButton alloc] initWithFrame: NSMakeRect(10, 12, 220, 22)] autorelease];
     [newAdminCheck setButtonType: NSSwitchButton];
-    [newAdminCheck setTitle: @"Administrator (sudo)"];
+    [newAdminCheck setTitle: PUNTAL(@"Administrator (sudo)", @"Administrator (sudo)")];
     [bv addSubview: newAdminCheck];
 
     NSButton *addBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(348, 10, 106, 26)] autorelease];
-    [addBtn setTitle: @"Add User"];
+    [addBtn setTitle: PUNTAL(@"Add User", @"Add User")];
     [addBtn setTarget: self]; [addBtn setAction: @selector(onAddUser:)];
     [bv addSubview: addBtn];
 
     [v addSubview: addBox];
 
     NSTextField *albl = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 34, 150, 20)] autorelease];
-    [albl setStringValue: @"Automatically log in as:"];
+    [albl setStringValue: PUNTAL(@"Automatically log in as:", @"Automatically log in as:")];
     [albl setBezeled: NO]; [albl setDrawsBackground: NO]; [albl setEditable: NO];
     [v addSubview: albl];
 
@@ -202,7 +203,7 @@ static int runPrivilegedCmd(NSString *cmd)
             (int)pw->pw_uid, pw->pw_dir, pw->pw_shell,
             ([groups length] > 0 ? groups : @"-")]];
     } else {
-        [detailLabel setStringValue: @"User information unavailable."];
+        [detailLabel setStringValue: PUNTAL(@"User information unavailable.", @"User information unavailable.")];
     }
 
     [adminCheck setState: (isAdmin ? NSOnState : NSOffState)];
@@ -236,7 +237,7 @@ static int runPrivilegedCmd(NSString *cmd)
     setpwent();
     struct passwd *pw;
     [autoLoginPopup removeAllItems];
-    [autoLoginPopup addItemWithTitle: @"Off (Login Screen)"];
+    [autoLoginPopup addItemWithTitle: PUNTAL(@"Off (Login Screen)", @"Off (Login Screen)")];
     while ((pw = getpwent()) != NULL) {
         if (pw->pw_uid == 0 || (pw->pw_uid >= 1000 && pw->pw_uid < 65534)) {
             NSString *un = [NSString stringWithUTF8String: pw->pw_name];
@@ -263,7 +264,7 @@ static int runPrivilegedCmd(NSString *cmd)
 - (void) onAutoLoginChanged: (id)sender
 {
     NSString *sel = [autoLoginPopup titleOfSelectedItem];
-    if (!sel || [sel hasPrefix: @"Off"]) {
+    if ([autoLoginPopup indexOfSelectedItem] <= 0 || !sel) {
         int rc = runPrivilegedCmd(@"rm -f /etc/punta-autologin");
         [statusLabel setStringValue: (rc == 0) ? @"Auto-login disabled (Greeter active)." : @"Authorization failed."];
     } else if (isValidUnixUsername(sel)) {
@@ -405,7 +406,7 @@ static NSImage *makePresetAvatar(int idx)
     NSView *pv = [p contentView];
 
     NSTextField *lbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, h - 32, w - 32, 18)] autorelease];
-    [lbl setStringValue: @"Choose a preset picture or select an image file:"];
+    [lbl setStringValue: PUNTAL(@"Choose a preset picture or select an image file:", @"Choose a preset picture or select an image file:")];
     [lbl setBezeled: NO]; [lbl setDrawsBackground: NO]; [lbl setEditable: NO];
     [lbl setFont: [NSFont systemFontOfSize: 11.5]];
     [pv addSubview: lbl];
@@ -438,12 +439,12 @@ static NSImage *makePresetAvatar(int idx)
     }
 
     NSButton *fileBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 10, 128, 26)] autorelease];
-    [fileBtn setTitle: @"Choose Image..."];
+    [fileBtn setTitle: PUNTAL(@"Choose Image...", @"Choose Image...")];
     [fileBtn setTarget: self]; [fileBtn setAction: @selector(_onPickAvatarFile:)];
     [pv addSubview: fileBtn];
 
     NSButton *canBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 96, 10, 80, 26)] autorelease];
-    [canBtn setTitle: @"Cancel"];
+    [canBtn setTitle: PUNTAL(@"Cancel", @"Cancel")];
     [canBtn setKeyEquivalent: @"\033"];
     [canBtn setTarget: self]; [canBtn setAction: @selector(_onPickAvatarCancel:)];
     [pv addSubview: canBtn];
@@ -483,7 +484,7 @@ static NSImage *makePresetAvatar(int idx)
     NSString *sel = [userPopup titleOfSelectedItem];
     NSString *pw = [chgPassField stringValue] ? [chgPassField stringValue] : @"";
     if (!sel || !isValidUnixUsername(sel) || [pw length] == 0) {
-        [statusLabel setStringValue: @"Enter a non-empty password first."];
+        [statusLabel setStringValue: PUNTAL(@"Enter a non-empty password first.", @"Enter a non-empty password first.")];
         return;
     }
     NSString *escPw = [pw stringByReplacingOccurrencesOfString: @"'" withString: @"'\"'\"'"];
@@ -527,7 +528,7 @@ static NSImage *makePresetAvatar(int idx)
     NSString *u = [[newUserField stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSString *p = [newPassField stringValue] ? [newPassField stringValue] : @"";
     if (!isValidUnixUsername(u)) {
-        [statusLabel setStringValue: @"Invalid username (use lowercase letters, digits, _ or -)."];
+        [statusLabel setStringValue: PUNTAL(@"Invalid username (use lowercase letters, digits, _ or -).", @"Invalid username (use lowercase letters, digits, _ or -).")];
         return;
     }
     NSString *groups = ([newAdminCheck state] == NSOnState) ? @"-G sudo,audio,video" : @"-G audio,video";
@@ -544,7 +545,7 @@ static NSImage *makePresetAvatar(int idx)
         [self updateDetails];
         [statusLabel setStringValue: [NSString stringWithFormat: @"Created user %@.", u]];
     } else {
-        [statusLabel setStringValue: @"Failed to create user."];
+        [statusLabel setStringValue: PUNTAL(@"Failed to create user.", @"Failed to create user.")];
     }
 }
 

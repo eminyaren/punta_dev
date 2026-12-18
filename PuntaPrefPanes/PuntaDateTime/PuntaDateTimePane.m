@@ -1,3 +1,4 @@
+#import "../../PuntaKit/PuntaLocalize.h"
 #import <AppKit/AppKit.h>
 #import <PreferencePanes/NSPreferencePane.h>
 #import "../../PuntaKit/PuntaSecurity.h"
@@ -127,7 +128,7 @@ static int runPrivDT(NSString *subcmd)
     NSView *v = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 520, 310)] autorelease];
 
     NSTextField *hdr = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 276, 480, 20)] autorelease];
-    [hdr setStringValue: @"System Date, Time & Time Zone"];
+    [hdr setStringValue: PUNTAL(@"System Date, Time & Time Zone", @"System Date, Time & Time Zone")];
     [hdr setFont: [NSFont boldSystemFontOfSize: 13.0]];
     [hdr setBezeled: NO]; [hdr setDrawsBackground: NO]; [hdr setEditable: NO];
     [v addSubview: hdr];
@@ -140,18 +141,18 @@ static int runPrivDT(NSString *subcmd)
 
     ntpCheck = [[[NSButton alloc] initWithFrame: NSMakeRect(20, 208, 420, 22)] autorelease];
     [ntpCheck setButtonType: NSSwitchButton];
-    [ntpCheck setTitle: @"Set date and time automatically (Internet NTP sync)"];
+    [ntpCheck setTitle: PUNTAL(@"Set date and time automatically (Internet NTP sync)", @"Set date and time automatically (Internet NTP sync)")];
     [ntpCheck setTarget: self];
     [ntpCheck setAction: @selector(onToggleNTP:)];
     [v addSubview: ntpCheck];
 
     NSBox *dtBox = [[[NSBox alloc] initWithFrame: NSMakeRect(20, 122, 480, 76)] autorelease];
-    [dtBox setTitle: @"Manual Date & Time"];
+    [dtBox setTitle: PUNTAL(@"Manual Date & Time", @"Manual Date & Time")];
     [dtBox setTitleFont: [NSFont boldSystemFontOfSize: 11.5]];
     [v addSubview: dtBox];
 
     NSTextField *dl = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, 18, 42, 18)] autorelease];
-    [dl setStringValue: @"Date:"];
+    [dl setStringValue: PUNTAL(@"Date:", @"Date:")];
     [dl setBezeled: NO]; [dl setDrawsBackground: NO]; [dl setEditable: NO];
     [dtBox addSubview: dl];
 
@@ -159,7 +160,7 @@ static int runPrivDT(NSString *subcmd)
     [dtBox addSubview: dateField];
 
     NSTextField *tl = [[[NSTextField alloc] initWithFrame: NSMakeRect(182, 18, 44, 18)] autorelease];
-    [tl setStringValue: @"Time:"];
+    [tl setStringValue: PUNTAL(@"Time:", @"Time:")];
     [tl setBezeled: NO]; [tl setDrawsBackground: NO]; [tl setEditable: NO];
     [dtBox addSubview: tl];
 
@@ -167,13 +168,13 @@ static int runPrivDT(NSString *subcmd)
     [dtBox addSubview: timeField];
 
     applyTimeBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(338, 14, 126, 26)] autorelease];
-    [applyTimeBtn setTitle: @"Apply Date & Time"];
+    [applyTimeBtn setTitle: PUNTAL(@"Apply Date & Time", @"Apply Date & Time")];
     [applyTimeBtn setTarget: self];
     [applyTimeBtn setAction: @selector(onApplyDateTime:)];
     [dtBox addSubview: applyTimeBtn];
 
     NSBox *tzBox = [[[NSBox alloc] initWithFrame: NSMakeRect(20, 40, 480, 72)] autorelease];
-    [tzBox setTitle: @"Time Zone"];
+    [tzBox setTitle: PUNTAL(@"Time Zone", @"Time Zone")];
     [tzBox setTitleFont: [NSFont boldSystemFontOfSize: 11.5]];
     [v addSubview: tzBox];
 
@@ -196,7 +197,7 @@ static int runPrivDT(NSString *subcmd)
     }
 
     applyTzBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(338, 14, 126, 26)] autorelease];
-    [applyTzBtn setTitle: @"Apply Time Zone"];
+    [applyTzBtn setTitle: PUNTAL(@"Apply Time Zone", @"Apply Time Zone")];
     [applyTzBtn setTarget: self];
     [applyTzBtn setAction: @selector(onApplyTimezone:)];
     [tzBox addSubview: applyTzBtn];
@@ -243,18 +244,18 @@ static int runPrivDT(NSString *subcmd)
     if ([d length] < 8 || [t length] < 5 ||
         [[d stringByTrimmingCharactersInSet: dtAllowed] length] > 0 ||
         [[t stringByTrimmingCharactersInSet: dtAllowed] length] > 0) {
-        [statusLabel setStringValue: @"Format must be YYYY-MM-DD and HH:MM:SS"];
+        [statusLabel setStringValue: PUNTAL(@"Format must be YYYY-MM-DD and HH:MM:SS", @"Format must be YYYY-MM-DD and HH:MM:SS")];
         return;
     }
     NSString *cmd = [NSString stringWithFormat: @"timedatectl set-time %@",
         puntaShellQuote([NSString stringWithFormat: @"%@ %@", d, t])];
     int rc = runPrivDT(cmd);
     if (rc == 0) {
-        [statusLabel setStringValue: [NSString stringWithFormat: @"Date & time updated to %@ %@", d, t]];
+        [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Date & time updated to %@ %@", @"Date & time updated to %@ %@"), d, t]];
         [[NSDistributedNotificationCenter defaultCenter]
             postNotificationName: @"PuntaMenuBarConfigChanged" object: nil];
     } else {
-        [statusLabel setStringValue: @"Failed to set date & time (disable NTP first or check format)."];
+        [statusLabel setStringValue: PUNTAL(@"Failed to set date & time (disable NTP first or check format).", @"Failed to set date & time (disable NTP first or check format).")];
     }
     [self _refreshState];
 }
@@ -265,7 +266,7 @@ static int runPrivDT(NSString *subcmd)
     if (!tz || [tz length] == 0) return;
     int rc = runPrivDT([NSString stringWithFormat: @"timedatectl set-timezone '%@'", tz]);
     if (rc == 0) {
-        [statusLabel setStringValue: [NSString stringWithFormat: @"Time zone set to %@", tz]];
+        [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Time zone set to %@", @"Time zone set to %@"), tz]];
         [[NSDistributedNotificationCenter defaultCenter]
             postNotificationName: @"PuntaMenuBarConfigChanged" object: nil];
     } else {

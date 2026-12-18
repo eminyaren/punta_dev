@@ -83,13 +83,13 @@
     NSUInteger cnt = [updates count];
     if (cnt == 0) {
         [headlineLabel setStringValue: PUNTAL(@"PuntaUpToDate", @"Punta OS is up to date")];
-        [subLabel setStringValue: @"Base system components and GNUstep runtime are current."];
+        [subLabel setStringValue: PUNTAL(@"Base system components and GNUstep runtime are current.", @"Base system components and GNUstep runtime are current.")];
         [updateBtn setEnabled: NO];
         [listScroll setHidden: YES];
     } else {
         [headlineLabel setStringValue: [NSString stringWithFormat: @"%lu System %@ Available",
             (unsigned long)cnt, (cnt == 1 ? @"Update" : @"Updates")]];
-        [subLabel setStringValue: @"Base Debian 13 & GNUstep infrastructure updates are ready to install."];
+        [subLabel setStringValue: PUNTAL(@"Base Debian 13 & GNUstep infrastructure updates are ready to install.", @"Base Debian 13 & GNUstep infrastructure updates are ready to install.")];
         [updateBtn setEnabled: !busy];
         [listScroll setHidden: NO];
     }
@@ -102,7 +102,7 @@
     [checkBtn setEnabled: NO];
     [updateBtn setEnabled: NO];
     [headlineLabel setStringValue: msg];
-    [subLabel setStringValue: @"Please wait..."];
+    [subLabel setStringValue: PUNTAL(@"Please wait...", @"Please wait...")];
     [progBar setHidden: NO];
     [progBar setIndeterminate: YES];
     [progBar startAnimation: nil];
@@ -187,7 +187,7 @@
     [self scanUpgradablePackages];
     [self refreshStatusUI];
     if (rc != 0 && [mode isEqualToString: @"check"]) {
-        [subLabel setStringValue: @"Could not refresh update catalog (check network or permissions)."];
+        [subLabel setStringValue: PUNTAL(@"Could not refresh update catalog (check network or permissions).", @"Could not refresh update catalog (check network or permissions).")];
     }
 }
 
@@ -233,20 +233,20 @@
 
 - (void) setupMenu
 {
-    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"PuntaSoftware"] autorelease];
+    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"Software"] autorelease];
 
-    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"PuntaSoftware" action: NULL keyEquivalent: @""];
-    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"PuntaSoftware"] autorelease];
-    [appMenu addItemWithTitle: @"Info Panel..." action: @selector(orderFrontStandardInfoPanel:) keyEquivalent: @""];
+    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"Software" action: NULL keyEquivalent: @""];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"Software"] autorelease];
+    [appMenu addItemWithTitle: PUNTAL(@"Info Panel...", @"Info Panel...") action: @selector(orderFrontStandardInfoPanel:) keyEquivalent: @""];
     [appMenu addItem: [NSMenuItem separatorItem]];
     [appMenu addItemWithTitle: [NSString stringWithFormat: PUNTAL(@"QuitAppFmt", @"Quit %@"), PUNTAL(@"Software", @"Software")] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
 
-    NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];
-    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: @"File"] autorelease];
-    [[fileMenu addItemWithTitle: @"Check for Updates" action: @selector(onCheckUpdates:) keyEquivalent: @"r"] setTarget: self];
+    NSMenuItem *fileItem = [mainMenu addItemWithTitle: PUNTAL(@"File", @"File") action: NULL keyEquivalent: @""];
+    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"File", @"File")] autorelease];
+    [[fileMenu addItemWithTitle: PUNTAL(@"Check for Updates", @"Check for Updates") action: @selector(onCheckUpdates:) keyEquivalent: @"r"] setTarget: self];
     [fileMenu addItem: [NSMenuItem separatorItem]];
-    [fileMenu addItemWithTitle: @"Close Window" action: @selector(performClose:) keyEquivalent: @"w"];
+    [fileMenu addItemWithTitle: PUNTAL(@"Close Window", @"Close Window") action: @selector(performClose:) keyEquivalent: @"w"];
     [fileItem setSubmenu: fileMenu];
 
     [NSApp setMainMenu: mainMenu];
@@ -269,7 +269,7 @@
                   styleMask: NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask
                     backing: NSBackingStoreBuffered
                       defer: NO];
-    [mainWin setTitle: @"Software Update"];
+    [mainWin setTitle: PUNTAL(@"Software Update", @"Software Update")];
     [mainWin setReleasedWhenClosed: NO];
 
     NSView *cv = [mainWin contentView];
@@ -309,12 +309,12 @@
     [updTable setRowHeight: 22.0];
 
     NSTableColumn *cName = [[[NSTableColumn alloc] initWithIdentifier: @"name"] autorelease];
-    [[cName headerCell] setStringValue: @"Component"];
+    [[cName headerCell] setStringValue: PUNTAL(@"Component", @"Component")];
     [cName setWidth: 230];
     [updTable addTableColumn: cName];
 
     NSTableColumn *cVer = [[[NSTableColumn alloc] initWithIdentifier: @"version"] autorelease];
-    [[cVer headerCell] setStringValue: @"Update"];
+    [[cVer headerCell] setStringValue: PUNTAL(@"Update", @"Update")];
     [cVer setWidth: 220];
     [updTable addTableColumn: cVer];
 
@@ -334,17 +334,17 @@
     [cv addSubview: logScroll];
 
     detailsBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(22, 14, 92, 26)] autorelease];
-    [detailsBtn setTitle: @"Details..."];
+    [detailsBtn setTitle: PUNTAL(@"Details...", @"Details...")];
     [detailsBtn setTarget: self]; [detailsBtn setAction: @selector(onToggleDetails:)];
     [cv addSubview: detailsBtn];
 
     checkBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 252, 14, 126, 26)] autorelease];
-    [checkBtn setTitle: @"Check Now"];
+    [checkBtn setTitle: PUNTAL(@"Check Now", @"Check Now")];
     [checkBtn setTarget: self]; [checkBtn setAction: @selector(onCheckUpdates:)];
     [cv addSubview: checkBtn];
 
     updateBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 118, 14, 96, 26)] autorelease];
-    [updateBtn setTitle: @"Update Now"];
+    [updateBtn setTitle: PUNTAL(@"Update Now", @"Update Now")];
     [updateBtn setKeyEquivalent: @"\r"];
     [updateBtn setTarget: self]; [updateBtn setAction: @selector(onInstallUpdates:)];
     [cv addSubview: updateBtn];

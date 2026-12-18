@@ -1,3 +1,4 @@
+#import "../../PuntaKit/PuntaLocalize.h"
 #import <AppKit/AppKit.h>
 #import <PreferencePanes/NSPreferencePane.h>
 
@@ -700,7 +701,7 @@ static NSString *defaultCustomPattern(void)
         [customImageLabel setStringValue: fn];
     } else {
         [statusLabel setStringValue: [NSString stringWithFormat: @"Color: %@  |  Style: %@", hex, mode]];
-        [imagePathLabel setStringValue: @"Wallpaper: (Colors & Patterns mode)"];
+        [imagePathLabel setStringValue: PUNTAL(@"Wallpaper: (Colors & Patterns mode)", @"Wallpaper: (Colors & Patterns mode)")];
         [customImageLabel setStringValue: imgPath ? [imgPath lastPathComponent] : @"No external image"];
     }
 
@@ -847,7 +848,7 @@ static NSString *defaultCustomPattern(void)
     [v addSubview: preview];
 
     NSTextField *hdr = [[[NSTextField alloc] initWithFrame: NSMakeRect(234, 384, 300, 20)] autorelease];
-    [hdr setStringValue: @"Desktop Preview"];
+    [hdr setStringValue: PUNTAL(@"Desktop Preview", @"Desktop Preview")];
     [hdr setFont: [NSFont boldSystemFontOfSize: 13.0]];
     [hdr setBezeled: NO]; [hdr setDrawsBackground: NO]; [hdr setEditable: NO];
     [v addSubview: hdr];
@@ -865,7 +866,7 @@ static NSString *defaultCustomPattern(void)
     [v addSubview: imagePathLabel];
 
     NSTextField *tipLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(234, 304, 306, 22)] autorelease];
-    [tipLbl setStringValue: @"Choose a preset wallpaper, custom image, or color/pattern tab below."];
+    [tipLbl setStringValue: PUNTAL(@"Choose a preset wallpaper, custom image, or color/pattern tab below.", @"Choose a preset wallpaper, custom image, or color/pattern tab below.")];
     [tipLbl setFont: [NSFont systemFontOfSize: 10.0]];
     [tipLbl setTextColor: [NSColor colorWithCalibratedWhite: 0.45 alpha: 1.0]];
     [tipLbl setBezeled: NO]; [tipLbl setDrawsBackground: NO]; [tipLbl setEditable: NO];
@@ -877,7 +878,7 @@ static NSString *defaultCustomPattern(void)
 
     /* TAB 1: Wallpapers (List view: thumbnail left + filename right) */
     NSTabViewItem *wpTab = [[[NSTabViewItem alloc] initWithIdentifier: @"wallpapers"] autorelease];
-    [wpTab setLabel: @"Wallpapers"];
+    [wpTab setLabel: PUNTAL(@"Wallpapers", @"Wallpapers")];
     NSView *wpView = [wpTab view];
 
     wpScroll = [[[NSScrollView alloc] initWithFrame: NSMakeRect(16, 44, 496, 186)] autorelease];
@@ -891,7 +892,7 @@ static NSString *defaultCustomPattern(void)
     [self _reloadWallpaperList];
 
     NSTextField *fitLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 12, 28, 18)] autorelease];
-    [fitLbl setStringValue: @"Fit:"];
+    [fitLbl setStringValue: PUNTAL(@"Fit:", @"Fit:")];
     [fitLbl setFont: [NSFont boldSystemFontOfSize: 11.0]];
     [fitLbl setBezeled: NO]; [fitLbl setDrawsBackground: NO]; [fitLbl setEditable: NO];
     [wpView addSubview: fitLbl];
@@ -903,13 +904,13 @@ static NSString *defaultCustomPattern(void)
     [wpView addSubview: fitPopup];
 
     PuntaWpFlatButton *imgBtn = [[[PuntaWpFlatButton alloc] initWithFrame: NSMakeRect(160, 8, 118, 26)] autorelease];
-    [imgBtn setTitle: @"Choose Image..."];
+    [imgBtn setTitle: PUNTAL(@"Choose Image...", @"Choose Image...")];
     [imgBtn setTarget: self];
     [imgBtn setAction: @selector(onPickImage:)];
     [wpView addSubview: imgBtn];
 
     removeWpBtn = [[[PuntaWpFlatButton alloc] initWithFrame: NSMakeRect(284, 8, 76, 26)] autorelease];
-    [removeWpBtn setTitle: @"Remove"];
+    [removeWpBtn setTitle: PUNTAL(@"Remove", @"Remove")];
     [removeWpBtn setTarget: self];
     [removeWpBtn setAction: @selector(onRemoveWallpaper:)];
     [wpView addSubview: removeWpBtn];
@@ -924,11 +925,11 @@ static NSString *defaultCustomPattern(void)
 
     /* TAB 2: Colors & Patterns */
     NSTabViewItem *patTab = [[[NSTabViewItem alloc] initWithIdentifier: @"patterns"] autorelease];
-    [patTab setLabel: @"Colors & Patterns"];
+    [patTab setLabel: PUNTAL(@"Colors & Patterns", @"Colors & Patterns")];
     NSView *patView = [patTab view];
 
     NSTextField *cLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 212, 200, 18)] autorelease];
-    [cLbl setStringValue: @"Backdrop Colors:"];
+    [cLbl setStringValue: PUNTAL(@"Backdrop Colors:", @"Backdrop Colors:")];
     [cLbl setFont: [NSFont boldSystemFontOfSize: 11.5]];
     [cLbl setBezeled: NO]; [cLbl setDrawsBackground: NO]; [cLbl setEditable: NO];
     [patView addSubview: cLbl];
@@ -950,7 +951,7 @@ static NSString *defaultCustomPattern(void)
     }
 
     NSTextField *cwLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(222, 194, 110, 16)] autorelease];
-    [cwLbl setStringValue: @"Custom Color:"];
+    [cwLbl setStringValue: PUNTAL(@"Custom Color:", @"Custom Color:")];
     [cwLbl setFont: [NSFont systemFontOfSize: 11.0]];
     [cwLbl setBezeled: NO]; [cwLbl setDrawsBackground: NO]; [cwLbl setEditable: NO];
     [patView addSubview: cwLbl];
@@ -965,7 +966,7 @@ static NSString *defaultCustomPattern(void)
     [patView addSubview: sep];
 
     NSTextField *pLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 108, 220, 18)] autorelease];
-    [pLbl setStringValue: @"Patterns:"];
+    [pLbl setStringValue: PUNTAL(@"Patterns:", @"Patterns:")];
     [pLbl setFont: [NSFont boldSystemFontOfSize: 11.5]];
     [pLbl setBezeled: NO]; [pLbl setDrawsBackground: NO]; [pLbl setEditable: NO];
     [patView addSubview: pLbl];
@@ -989,7 +990,7 @@ static NSString *defaultCustomPattern(void)
     }
 
     NSTextField *edLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(276, 108, 220, 18)] autorelease];
-    [edLbl setStringValue: @"Custom 8x8 Pattern Editor:"];
+    [edLbl setStringValue: PUNTAL(@"Custom 8x8 Pattern Editor:", @"Custom 8x8 Pattern Editor:")];
     [edLbl setFont: [NSFont boldSystemFontOfSize: 11.5]];
     [edLbl setBezeled: NO]; [edLbl setDrawsBackground: NO]; [edLbl setEditable: NO];
     [patView addSubview: edLbl];
@@ -999,19 +1000,19 @@ static NSString *defaultCustomPattern(void)
     [patView addSubview: patEditor];
 
     PuntaWpFlatButton *invBtn = [[[PuntaWpFlatButton alloc] initWithFrame: NSMakeRect(386, 80, 96, 24)] autorelease];
-    [invBtn setTitle: @"Invert"];
+    [invBtn setTitle: PUNTAL(@"Invert", @"Invert")];
     [invBtn setTarget: patEditor];
     [invBtn setAction: @selector(invertPattern)];
     [patView addSubview: invBtn];
 
     PuntaWpFlatButton *clrBtn = [[[PuntaWpFlatButton alloc] initWithFrame: NSMakeRect(386, 50, 96, 24)] autorelease];
-    [clrBtn setTitle: @"Clear"];
+    [clrBtn setTitle: PUNTAL(@"Clear", @"Clear")];
     [clrBtn setTarget: patEditor];
     [clrBtn setAction: @selector(clearPattern)];
     [patView addSubview: clrBtn];
 
     NSTextField *brLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(386, 18, 48, 16)] autorelease];
-    [brLbl setStringValue: @"Brush:"];
+    [brLbl setStringValue: PUNTAL(@"Brush:", @"Brush:")];
     [brLbl setFont: [NSFont systemFontOfSize: 10.5]];
     [brLbl setBezeled: NO]; [brLbl setDrawsBackground: NO]; [brLbl setEditable: NO];
     [patView addSubview: brLbl];

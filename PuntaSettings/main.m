@@ -680,9 +680,9 @@ int main(int argc, const char **argv)
     NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"MainMenu"] autorelease];
     NSMenuItem *appItem = [[[NSMenuItem alloc] initWithTitle: appTitle action: NULL keyEquivalent: @""] autorelease];
     NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: appTitle] autorelease];
-    [appMenu addItemWithTitle: @"Show All" action: @selector(showAll:) keyEquivalent: @"a"];
+    [appMenu addItemWithTitle: PUNTAL(@"Show All", @"Show All") action: @selector(showAll:) keyEquivalent: @"a"];
     [appMenu addItem: [NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle: @"Quit System Settings" action: @selector(terminate:) keyEquivalent: @"q"];
+    [appMenu addItemWithTitle: PUNTAL(@"Quit System Settings", @"Quit System Settings") action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
     [mainMenu addItem: appItem];
     [app setMainMenu: mainMenu];

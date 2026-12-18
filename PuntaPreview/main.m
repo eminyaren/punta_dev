@@ -172,12 +172,12 @@ static void punta_prev_segv(int sig)
     id del = [[self window] delegate];
     if (!del) return;
     NSMenu *m = [[[NSMenu alloc] initWithTitle: @"Preview"] autorelease];
-    [[m addItemWithTitle: @"Zoom In" action: @selector(onZoomIn:) keyEquivalent: @""] setTarget: del];
-    [[m addItemWithTitle: @"Zoom Out" action: @selector(onZoomOut:) keyEquivalent: @""] setTarget: del];
-    [[m addItemWithTitle: @"Actual Size" action: @selector(onActualSize:) keyEquivalent: @""] setTarget: del];
+    [[m addItemWithTitle: PUNTAL(@"Zoom In", @"Zoom In") action: @selector(onZoomIn:) keyEquivalent: @""] setTarget: del];
+    [[m addItemWithTitle: PUNTAL(@"Zoom Out", @"Zoom Out") action: @selector(onZoomOut:) keyEquivalent: @""] setTarget: del];
+    [[m addItemWithTitle: PUNTAL(@"Actual Size", @"Actual Size") action: @selector(onActualSize:) keyEquivalent: @""] setTarget: del];
     [m addItem: [NSMenuItem separatorItem]];
-    [[m addItemWithTitle: @"Rotate Left" action: @selector(onRotateLeft:) keyEquivalent: @""] setTarget: del];
-    [[m addItemWithTitle: @"Rotate Right" action: @selector(onRotateRight:) keyEquivalent: @""] setTarget: del];
+    [[m addItemWithTitle: PUNTAL(@"Rotate Left", @"Rotate Left") action: @selector(onRotateLeft:) keyEquivalent: @""] setTarget: del];
+    [[m addItemWithTitle: PUNTAL(@"Rotate Right", @"Rotate Right") action: @selector(onRotateRight:) keyEquivalent: @""] setTarget: del];
     [NSMenu popUpContextMenu: m withEvent: ev forView: self];
 }
 @end
@@ -209,7 +209,7 @@ static void punta_prev_segv(int sig)
 {
     NSImage *img = [canvas image];
     if (!img) {
-        [statusLabel setStringValue: @"No image loaded"];
+        [statusLabel setStringValue: PUNTAL(@"No image loaded", @"No image loaded")];
         return;
     }
     NSSize sz = [img size];
@@ -392,21 +392,21 @@ static void punta_prev_segv(int sig)
 
     CGFloat x = 10.0;
     NSButton *openBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(x, 6, 70, 26)] autorelease];
-    [openBtn setTitle: @"Open..."];
+    [openBtn setTitle: PUNTAL(@"Open...", @"Open...")];
     [openBtn setTarget: self]; [openBtn setAction: @selector(onOpen:)];
     [bar addSubview: openBtn];
     x += 76.0;
 
     PuntaPrevSymButton *prevBtn = [[[PuntaPrevSymButton alloc] initWithFrame: NSMakeRect(x, 6, 28, 26)] autorelease];
     [prevBtn setSymbolName: @"prev"];
-    [prevBtn setToolTip: @"Previous Image"];
+    [prevBtn setToolTip: PUNTAL(@"Previous Image", @"Previous Image")];
     [prevBtn setTarget: self]; [prevBtn setAction: @selector(onPrev:)];
     [bar addSubview: prevBtn];
     x += 32.0;
 
     PuntaPrevSymButton *nextBtn = [[[PuntaPrevSymButton alloc] initWithFrame: NSMakeRect(x, 6, 28, 26)] autorelease];
     [nextBtn setSymbolName: @"next"];
-    [nextBtn setToolTip: @"Next Image"];
+    [nextBtn setToolTip: PUNTAL(@"Next Image", @"Next Image")];
     [nextBtn setTarget: self]; [nextBtn setAction: @selector(onNext:)];
     [bar addSubview: nextBtn];
     x += 38.0;
@@ -486,10 +486,10 @@ int main(int argc, const char **argv)
     NSApplication *app = [NSApplication sharedApplication];
 
     NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"MainMenu"] autorelease];
-    NSMenuItem *appItem = [[[NSMenuItem alloc] initWithTitle: @"PuntaPreview" action: NULL keyEquivalent: @""] autorelease];
-    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"PuntaPreview"] autorelease];
-    [appMenu addItemWithTitle: @"Open..." action: @selector(onOpen:) keyEquivalent: @"o"];
-    [appMenu addItemWithTitle: @"Print..." action: @selector(onPrint:) keyEquivalent: @"p"];
+    NSMenuItem *appItem = [[[NSMenuItem alloc] initWithTitle: @"Preview" action: NULL keyEquivalent: @""] autorelease];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"Preview"] autorelease];
+    [appMenu addItemWithTitle: PUNTAL(@"Open...", @"Open...") action: @selector(onOpen:) keyEquivalent: @"o"];
+    [appMenu addItemWithTitle: PUNTAL(@"Print...", @"Print...") action: @selector(onPrint:) keyEquivalent: @"p"];
     [appMenu addItem: [NSMenuItem separatorItem]];
     [appMenu addItemWithTitle: [NSString stringWithFormat: PUNTAL(@"QuitAppFmt", @"Quit %@"), PUNTAL(@"Preview", @"Preview")] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];

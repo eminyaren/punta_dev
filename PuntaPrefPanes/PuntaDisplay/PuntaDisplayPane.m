@@ -716,11 +716,12 @@ static NSString *runCap(NSString *cmd)
     [v addSubview: resPopup];
 
     rotPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(168, 38, 106, 26) pullsDown: NO] autorelease];
-    [rotPopup addItemsWithTitles: [NSArray arrayWithObjects: @"Normal", @"90° Left", @"180°", @"270° Right", nil]];
+    [rotPopup addItemsWithTitles: [NSArray arrayWithObjects:
+        PUNTAL(@"Normal", @"Normal"), PUNTAL(@"90° Left", @"90° Left"), @"180°", PUNTAL(@"270° Right", @"270° Right"), nil]];
     [v addSubview: rotPopup];
 
     hzPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(282, 38, 92, 26) pullsDown: NO] autorelease];
-    [hzPopup addItemsWithTitles: [NSArray arrayWithObjects: @"Auto Hz", @"60 Hz", @"75 Hz", @"120 Hz", @"144 Hz", nil]];
+    [hzPopup addItemsWithTitles: [NSArray arrayWithObjects: PUNTAL(@"Auto Hz", @"Auto Hz"), @"60 Hz", @"75 Hz", @"120 Hz", @"144 Hz", nil]];
     [v addSubview: hzPopup];
 
     PuntaDispFlatButton *applyBtn = [[[PuntaDispFlatButton alloc] initWithFrame: NSMakeRect(384, 38, 116, 26)] autorelease];

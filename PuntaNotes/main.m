@@ -613,46 +613,46 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
 
 - (void) setupMenu
 {
-    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"PuntaNotes"] autorelease];
+    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"Notes"] autorelease];
 
-    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"PuntaNotes" action: NULL keyEquivalent: @""];
-    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"PuntaNotes"] autorelease];
-    [appMenu addItemWithTitle: @"Info Panel..." action: @selector(orderFrontStandardAboutPanel:) keyEquivalent: @""];
+    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"Notes" action: NULL keyEquivalent: @""];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"Notes"] autorelease];
+    [appMenu addItemWithTitle: PUNTAL(@"Info Panel...", @"Info Panel...") action: @selector(orderFrontStandardAboutPanel:) keyEquivalent: @""];
     [appMenu addItem: [NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle: @"Quit PuntaNotes" action: @selector(terminate:) keyEquivalent: @"q"];
+    [appMenu addItemWithTitle: PUNTAL(@"Quit PuntaNotes", @"Quit PuntaNotes") action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
 
-    NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];
-    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: @"File"] autorelease];
-    [fileMenu addItemWithTitle: @"New Tab" action: @selector(onNew:) keyEquivalent: @"n"];
-    [fileMenu addItemWithTitle: @"Open..." action: @selector(onOpen:) keyEquivalent: @"o"];
-    [fileMenu addItemWithTitle: @"Save" action: @selector(onSave:) keyEquivalent: @"s"];
-    [fileMenu addItemWithTitle: @"Save As..." action: @selector(onSaveAs:) keyEquivalent: @"S"];
+    NSMenuItem *fileItem = [mainMenu addItemWithTitle: PUNTAL(@"File", @"File") action: NULL keyEquivalent: @""];
+    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"File", @"File")] autorelease];
+    [fileMenu addItemWithTitle: PUNTAL(@"New Tab", @"New Tab") action: @selector(onNew:) keyEquivalent: @"n"];
+    [fileMenu addItemWithTitle: PUNTAL(@"Open...", @"Open...") action: @selector(onOpen:) keyEquivalent: @"o"];
+    [fileMenu addItemWithTitle: PUNTAL(@"Save", @"Save") action: @selector(onSave:) keyEquivalent: @"s"];
+    [fileMenu addItemWithTitle: PUNTAL(@"Save As...", @"Save As...") action: @selector(onSaveAs:) keyEquivalent: @"S"];
     [fileMenu addItem: [NSMenuItem separatorItem]];
-    [fileMenu addItemWithTitle: @"Print..." action: @selector(onPrint:) keyEquivalent: @"p"];
+    [fileMenu addItemWithTitle: PUNTAL(@"Print...", @"Print...") action: @selector(onPrint:) keyEquivalent: @"p"];
     [fileMenu addItem: [NSMenuItem separatorItem]];
-    [fileMenu addItemWithTitle: @"Close Tab" action: @selector(onCloseCurrentTab:) keyEquivalent: @"w"];
+    [fileMenu addItemWithTitle: PUNTAL(@"Close Tab", @"Close Tab") action: @selector(onCloseCurrentTab:) keyEquivalent: @"w"];
     [fileItem setSubmenu: fileMenu];
 
-    NSMenuItem *editItem = [mainMenu addItemWithTitle: @"Edit" action: NULL keyEquivalent: @""];
-    NSMenu *editMenu = [[[NSMenu alloc] initWithTitle: @"Edit"] autorelease];
-    [editMenu addItemWithTitle: @"Undo" action: @selector(undo:) keyEquivalent: @"z"];
+    NSMenuItem *editItem = [mainMenu addItemWithTitle: PUNTAL(@"Edit", @"Edit") action: NULL keyEquivalent: @""];
+    NSMenu *editMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"Edit", @"Edit")] autorelease];
+    [editMenu addItemWithTitle: PUNTAL(@"Undo", @"Undo") action: @selector(undo:) keyEquivalent: @"z"];
     [editMenu addItem: [NSMenuItem separatorItem]];
-    [editMenu addItemWithTitle: @"Cut" action: @selector(cut:) keyEquivalent: @"x"];
-    [editMenu addItemWithTitle: @"Copy" action: @selector(copy:) keyEquivalent: @"c"];
-    [editMenu addItemWithTitle: @"Paste" action: @selector(paste:) keyEquivalent: @"v"];
-    [editMenu addItemWithTitle: @"Select All" action: @selector(selectAll:) keyEquivalent: @"a"];
+    [editMenu addItemWithTitle: PUNTAL(@"Cut", @"Cut") action: @selector(cut:) keyEquivalent: @"x"];
+    [editMenu addItemWithTitle: PUNTAL(@"Copy", @"Copy") action: @selector(copy:) keyEquivalent: @"c"];
+    [editMenu addItemWithTitle: PUNTAL(@"Paste", @"Paste") action: @selector(paste:) keyEquivalent: @"v"];
+    [editMenu addItemWithTitle: PUNTAL(@"Select All", @"Select All") action: @selector(selectAll:) keyEquivalent: @"a"];
     [editItem setSubmenu: editMenu];
 
-    NSMenuItem *viewItem = [mainMenu addItemWithTitle: @"View" action: NULL keyEquivalent: @""];
-    NSMenu *viewMenu = [[[NSMenu alloc] initWithTitle: @"View"] autorelease];
-    [[viewMenu addItemWithTitle: @"Theme: Light" action: @selector(onThemeLight:) keyEquivalent: @""] setTarget: self];
-    [[viewMenu addItemWithTitle: @"Theme: Dark" action: @selector(onThemeDark:) keyEquivalent: @""] setTarget: self];
-    [[viewMenu addItemWithTitle: @"Theme: Solarized Light" action: @selector(onThemeSolLight:) keyEquivalent: @""] setTarget: self];
-    [[viewMenu addItemWithTitle: @"Theme: Solarized Dark" action: @selector(onThemeSolDark:) keyEquivalent: @""] setTarget: self];
+    NSMenuItem *viewItem = [mainMenu addItemWithTitle: PUNTAL(@"View", @"View") action: NULL keyEquivalent: @""];
+    NSMenu *viewMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"View", @"View")] autorelease];
+    [[viewMenu addItemWithTitle: PUNTAL(@"Theme: Light", @"Theme: Light") action: @selector(onThemeLight:) keyEquivalent: @""] setTarget: self];
+    [[viewMenu addItemWithTitle: PUNTAL(@"Theme: Dark", @"Theme: Dark") action: @selector(onThemeDark:) keyEquivalent: @""] setTarget: self];
+    [[viewMenu addItemWithTitle: PUNTAL(@"Theme: Solarized Light", @"Theme: Solarized Light") action: @selector(onThemeSolLight:) keyEquivalent: @""] setTarget: self];
+    [[viewMenu addItemWithTitle: PUNTAL(@"Theme: Solarized Dark", @"Theme: Solarized Dark") action: @selector(onThemeSolDark:) keyEquivalent: @""] setTarget: self];
     [viewMenu addItem: [NSMenuItem separatorItem]];
-    [[viewMenu addItemWithTitle: @"Larger Font" action: @selector(onFontPlus:) keyEquivalent: @"="] setTarget: self];
-    [[viewMenu addItemWithTitle: @"Smaller Font" action: @selector(onFontMinus:) keyEquivalent: @"-"] setTarget: self];
+    [[viewMenu addItemWithTitle: PUNTAL(@"Larger Font", @"Larger Font") action: @selector(onFontPlus:) keyEquivalent: @"="] setTarget: self];
+    [[viewMenu addItemWithTitle: PUNTAL(@"Smaller Font", @"Smaller Font") action: @selector(onFontMinus:) keyEquivalent: @"-"] setTarget: self];
     [viewItem setSubmenu: viewMenu];
 
     [NSApp setMainMenu: mainMenu];
@@ -711,7 +711,7 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
     }
 
     pathLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(bx + 4, 5, w - bx - 12, 18)] autorelease];
-    [pathLabel setStringValue: @"Untitled"];
+    [pathLabel setStringValue: PUNTAL(@"Untitled", @"Untitled")];
     [pathLabel setFont: [NSFont systemFontOfSize: 10.5]];
     [pathLabel setBezeled: NO]; [pathLabel setDrawsBackground: NO]; [pathLabel setEditable: NO];
     [pathLabel setAutoresizingMask: NSViewWidthSizable];

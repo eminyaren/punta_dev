@@ -1841,7 +1841,7 @@ static void puntaSetBacklightPct(int pct)
 
         volMuteBtn = [[NSButton alloc] initWithFrame: NSMakeRect(12, ph - 76, 90, 20)];
         [volMuteBtn setButtonType: NSSwitchButton];
-        [volMuteBtn setTitle: @"Mute"];
+        [volMuteBtn setTitle: PUNTAL(@"Mute", @"Mute")];
         [volMuteBtn setTarget: self]; [volMuteBtn setAction: @selector(onVolumeMuteToggle:)];
 
         volOutPopup = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(12, ph - 108, pw - 24, 24) pullsDown: NO];
@@ -1849,7 +1849,7 @@ static void puntaSetBacklightPct(int pct)
         [volOutPopup setAction: @selector(onVolumeOutputChanged:)];
 
         NSButton *sndBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(12, 8, pw - 24, 24)] autorelease];
-        [sndBtn setTitle: @"Sound Settings..."];
+        [sndBtn setTitle: PUNTAL(@"Sound Settings...", @"Sound Settings...")];
         [sndBtn setTarget: self]; [sndBtn setAction: @selector(onVolumeOpenSettings:)];
 
         [cv addSubview: volLabel];
@@ -1863,7 +1863,7 @@ static void puntaSetBacklightPct(int pct)
 
     [volOutPopup removeAllItems];
     if ([sinkLabels count] == 0) {
-        [volOutPopup addItemWithTitle: @"Default Output"];
+        [volOutPopup addItemWithTitle: PUNTAL(@"Default Output", @"Default Output")];
         [volOutPopup setEnabled: NO];
     } else {
         [volOutPopup setEnabled: YES];
@@ -2043,23 +2043,23 @@ static void puntaSetBacklightPct(int pct)
         [sep setBoxType: NSBoxSeparator];
 
         NSButton *sleepBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(12, ph - 122, (pw - 30) / 2.0, 24)] autorelease];
-        [sleepBtn setTitle: @"Sleep Display"];
+        [sleepBtn setTitle: PUNTAL(@"Sleep Display", @"Sleep Display")];
         [sleepBtn setTarget: self]; [sleepBtn setAction: @selector(onPowerSleepDisplay:)];
 
         NSButton *lockBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(18 + (pw - 30) / 2.0, ph - 122, (pw - 30) / 2.0, 24)] autorelease];
-        [lockBtn setTitle: @"Lock Screen"];
+        [lockBtn setTitle: PUNTAL(@"Lock Screen", @"Lock Screen")];
         [lockBtn setTarget: self]; [lockBtn setAction: @selector(onPowerLockScreen:)];
 
         NSButton *rstBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(12, ph - 152, (pw - 30) / 2.0, 24)] autorelease];
-        [rstBtn setTitle: @"Restart..."];
+        [rstBtn setTitle: PUNTAL(@"Restart...", @"Restart...")];
         [rstBtn setTarget: self]; [rstBtn setAction: @selector(onPopoverRestart:)];
 
         NSButton *sdBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(18 + (pw - 30) / 2.0, ph - 152, (pw - 30) / 2.0, 24)] autorelease];
-        [sdBtn setTitle: @"Shut Down..."];
+        [sdBtn setTitle: PUNTAL(@"Shut Down...", @"Shut Down...")];
         [sdBtn setTarget: self]; [sdBtn setAction: @selector(onPopoverShutdown:)];
 
         NSButton *pwrBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(12, 10, pw - 24, 26)] autorelease];
-        [pwrBtn setTitle: @"Power & Sleep Settings..."];
+        [pwrBtn setTitle: PUNTAL(@"Power & Sleep Settings...", @"Power & Sleep Settings...")];
         [pwrBtn setTarget: self]; [pwrBtn setAction: @selector(onPowerOpenSettings:)];
 
         [cv addSubview: powerStatusLabel];
@@ -2776,9 +2776,9 @@ static void puntaSetBacklightPct(int pct)
         if (lockFailCount >= 5) {
             lockBlockedUntil = time(NULL) + 15;
             lockFailCount = 0;
-            [lockErrLabel setStringValue: @"Too many failed attempts. Locked for 15s."];
+            [lockErrLabel setStringValue: PUNTAL(@"Too many failed attempts. Locked for 15s.", @"Too many failed attempts. Locked for 15s.")];
         } else {
-            [lockErrLabel setStringValue: @"Incorrect password. Try again."];
+            [lockErrLabel setStringValue: PUNTAL(@"Incorrect password. Try again.", @"Incorrect password. Try again.")];
         }
         [lockPassField setStringValue: @""];
     }
@@ -2829,7 +2829,7 @@ static void puntaSetBacklightPct(int pct)
     [lockErrLabel setFont: [NSFont systemFontOfSize: 10.5]];
 
     NSButton *unlockBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(bw - 122, 16, 90, 28)] autorelease];
-    [unlockBtn setTitle: @"Unlock"];
+    [unlockBtn setTitle: PUNTAL(@"Unlock", @"Unlock")];
     [unlockBtn setKeyEquivalent: @"\r"];
     [unlockBtn setTarget: self]; [unlockBtn setAction: @selector(onUnlockAttempt:)];
 
@@ -3108,7 +3108,7 @@ static void puntaSendGracefulCloseToApps(void)
                       styleMask: NSTitledWindowMask | NSClosableWindowMask
                         backing: NSBackingStoreBuffered
                           defer: NO];
-        [clipWin setTitle: @"Clipboard History"];
+        [clipWin setTitle: PUNTAL(@"Clipboard History", @"Clipboard History")];
         [clipWin setReleasedWhenClosed: NO];
         NSView *cv = [clipWin contentView];
 
@@ -3116,13 +3116,13 @@ static void puntaSendGracefulCloseToApps(void)
         [cv addSubview: clipPopup];
 
         NSButton *cpBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 136, 16, 120, 26)] autorelease];
-        [cpBtn setTitle: @"Copy Selected"];
+        [cpBtn setTitle: PUNTAL(@"Copy Selected", @"Copy Selected")];
         [cpBtn setTarget: self]; [cpBtn setAction: @selector(onCopyClipItem:)];
         [cv addSubview: cpBtn];
     }
     [clipPopup removeAllItems];
     if ([clipHistory count] == 0) {
-        [clipPopup addItemWithTitle: @"(Clipboard history is empty)"];
+        [clipPopup addItemWithTitle: PUNTAL(@"(Clipboard history is empty)", @"(Clipboard history is empty)")];
     } else {
         NSUInteger i;
         for (i = 0; i < [clipHistory count]; i++) {
@@ -3311,16 +3311,16 @@ static void puntaSendGracefulCloseToApps(void)
     [cv addSubview: lbl];
 
     NSButton *bCancel = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 16, 78, 26)] autorelease];
-    [bCancel setTitle: @"Cancel"]; [bCancel setTarget: pw]; [bCancel setAction: @selector(performClose:)];
+    [bCancel setTitle: PUNTAL(@"Cancel", @"Cancel")]; [bCancel setTarget: pw]; [bCancel setAction: @selector(performClose:)];
 
     NSButton *bOut = [[[NSButton alloc] initWithFrame: NSMakeRect(104, 16, 78, 26)] autorelease];
-    [bOut setTitle: @"Log Out"]; [bOut setTarget: self]; [bOut setAction: @selector(onDlgLogOut:)];
+    [bOut setTitle: PUNTAL(@"Log Out", @"Log Out")]; [bOut setTarget: self]; [bOut setAction: @selector(onDlgLogOut:)];
 
     NSButton *bReb = [[[NSButton alloc] initWithFrame: NSMakeRect(192, 16, 78, 26)] autorelease];
-    [bReb setTitle: @"Restart"]; [bReb setTarget: self]; [bReb setAction: @selector(onDlgRestart:)];
+    [bReb setTitle: PUNTAL(@"Restart", @"Restart")]; [bReb setTarget: self]; [bReb setAction: @selector(onDlgRestart:)];
 
     NSButton *bOff = [[[NSButton alloc] initWithFrame: NSMakeRect(280, 16, 84, 26)] autorelease];
-    [bOff setTitle: @"Shut Down"]; [bOff setTarget: self]; [bOff setAction: @selector(onDlgShutDown:)];
+    [bOff setTitle: PUNTAL(@"Shut Down", @"Shut Down")]; [bOff setTarget: self]; [bOff setAction: @selector(onDlgShutDown:)];
 
     [cv addSubview: bCancel];
     [cv addSubview: bOut];
@@ -3443,21 +3443,21 @@ static int gActiveToastCount = 0;
                   styleMask: NSTitledWindowMask | NSClosableWindowMask
                     backing: NSBackingStoreBuffered
                       defer: NO];
-    [sw setTitle: @"Bar & Desktop Settings"];
+    [sw setTitle: PUNTAL(@"Bar & Desktop Settings", @"Bar & Desktop Settings")];
     [sw setReleasedWhenClosed: YES];
 
     NSView *cv = [sw contentView];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
 
     NSTextField *hdr1 = [[[NSTextField alloc] initWithFrame: NSMakeRect(18.0, h - 34.0, w - 36.0, 20.0)] autorelease];
-    [hdr1 setStringValue: @"Top Bar Clock"];
+    [hdr1 setStringValue: PUNTAL(@"Top Bar Clock", @"Top Bar Clock")];
     [hdr1 setFont: [NSFont boldSystemFontOfSize: 12.5]];
     [hdr1 setBezeled: NO]; [hdr1 setDrawsBackground: NO]; [hdr1 setEditable: NO];
     [cv addSubview: hdr1];
 
     NSButton *cbSec = [[[NSButton alloc] initWithFrame: NSMakeRect(22.0, h - 62.0, 260.0, 22.0)] autorelease];
     [cbSec setButtonType: NSSwitchButton];
-    [cbSec setTitle: @"Show Seconds (HH:MM:SS)"];
+    [cbSec setTitle: PUNTAL(@"Show Seconds (HH:MM:SS)", @"Show Seconds (HH:MM:SS)")];
     [cbSec setAlternateTitle: @"ShowSeconds"];
     [cbSec setState: [ud boolForKey: @"ShowSeconds"] ? NSOnState : NSOffState];
     [cbSec setTarget: self]; [cbSec setAction: @selector(onTogglePrefCheckbox:)];
@@ -3465,7 +3465,7 @@ static int gActiveToastCount = 0;
 
     NSButton *cbDate = [[[NSButton alloc] initWithFrame: NSMakeRect(22.0, h - 88.0, 260.0, 22.0)] autorelease];
     [cbDate setButtonType: NSSwitchButton];
-    [cbDate setTitle: @"Show Date (24 Nov)"];
+    [cbDate setTitle: PUNTAL(@"Show Date (24 Nov)", @"Show Date (24 Nov)")];
     [cbDate setAlternateTitle: @"ShowDate"];
     [cbDate setState: [ud boolForKey: @"ShowDate"] ? NSOnState : NSOffState];
     [cbDate setTarget: self]; [cbDate setAction: @selector(onTogglePrefCheckbox:)];
@@ -3473,14 +3473,14 @@ static int gActiveToastCount = 0;
 
     NSButton *cb12h = [[[NSButton alloc] initWithFrame: NSMakeRect(22.0, h - 114.0, 260.0, 22.0)] autorelease];
     [cb12h setButtonType: NSSwitchButton];
-    [cb12h setTitle: @"Use 12-Hour Clock (AM/PM)"];
+    [cb12h setTitle: PUNTAL(@"Use 12-Hour Clock (AM/PM)", @"Use 12-Hour Clock (AM/PM)")];
     [cb12h setAlternateTitle: @"Use12Hour"];
     [cb12h setState: [ud boolForKey: @"Use12Hour"] ? NSOnState : NSOffState];
     [cb12h setTarget: self]; [cb12h setAction: @selector(onTogglePrefCheckbox:)];
     [cv addSubview: cb12h];
 
     NSTextField *hdr2 = [[[NSTextField alloc] initWithFrame: NSMakeRect(18.0, h - 148.0, w - 36.0, 20.0)] autorelease];
-    [hdr2 setStringValue: @"Desktop Backdrop Color"];
+    [hdr2 setStringValue: PUNTAL(@"Desktop Backdrop Color", @"Desktop Backdrop Color")];
     [hdr2 setFont: [NSFont boldSystemFontOfSize: 12.5]];
     [hdr2 setBezeled: NO]; [hdr2 setDrawsBackground: NO]; [hdr2 setEditable: NO];
     [cv addSubview: hdr2];
@@ -3502,7 +3502,7 @@ static int gActiveToastCount = 0;
     }
 
     NSButton *closeBtn = [[[NSButton alloc] initWithFrame: NSMakeRect((w - 84.0) / 2.0, 14.0, 84.0, 26.0)] autorelease];
-    [closeBtn setTitle: @"Close"];
+    [closeBtn setTitle: PUNTAL(@"Close", @"Close")];
     [closeBtn setTarget: sw];
     [closeBtn setAction: @selector(performClose:)];
     [cv addSubview: closeBtn];
@@ -3532,14 +3532,14 @@ static int gActiveToastCount = 0;
     }
 
     NSTextField *titleLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(20.0, h - 112.0, w - 40.0, 28.0)] autorelease];
-    [titleLbl setStringValue: @"Punta Operating System"];
+    [titleLbl setStringValue: PUNTAL(@"Punta Operating System", @"Punta Operating System")];
     [titleLbl setFont: [NSFont boldSystemFontOfSize: 17.0]];
     [titleLbl setAlignment: NSCenterTextAlignment];
     [titleLbl setBezeled: NO]; [titleLbl setDrawsBackground: NO];
     [titleLbl setEditable: NO]; [titleLbl setSelectable: NO];
 
     NSTextField *infoLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(20.0, 48.0, w - 40.0, 52.0)] autorelease];
-    [infoLbl setStringValue: @"Debian 13 (Trixie) · GNUstep · Punta Desktop\nLighthouse File Manager · Global Menu Bar · WPE WebKit"];
+    [infoLbl setStringValue: PUNTAL(@"Debian 13 (Trixie) · GNUstep · Punta Desktop\nLighthouse File Manager · Global Menu Bar · WPE WebKit", @"Debian 13 (Trixie) · GNUstep · Punta Desktop\nLighthouse File Manager · Global Menu Bar · WPE WebKit")];
     [infoLbl setFont: [NSFont systemFontOfSize: 11.5]];
     [infoLbl setAlignment: NSCenterTextAlignment];
     [infoLbl setBezeled: NO]; [infoLbl setDrawsBackground: NO];

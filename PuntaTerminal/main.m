@@ -378,10 +378,10 @@ static NSColor *colorFromUInt(unsigned int c)
 - (void) rightMouseDown: (NSEvent *)ev
 {
     NSMenu *m = [[[NSMenu alloc] initWithTitle: @"Terminal"] autorelease];
-    [m addItemWithTitle: @"Copy" action: @selector(copySelection:) keyEquivalent: @""];
-    [m addItemWithTitle: @"Paste" action: @selector(pasteClipboard:) keyEquivalent: @""];
+    [m addItemWithTitle: PUNTAL(@"Copy", @"Copy") action: @selector(copySelection:) keyEquivalent: @""];
+    [m addItemWithTitle: PUNTAL(@"Paste", @"Paste") action: @selector(pasteClipboard:) keyEquivalent: @""];
     [m addItem: [NSMenuItem separatorItem]];
-    [m addItemWithTitle: @"Clear" action: @selector(clearTerm:) keyEquivalent: @""];
+    [m addItemWithTitle: PUNTAL(@"Clear", @"Clear") action: @selector(clearTerm:) keyEquivalent: @""];
     [NSMenu popUpContextMenu: m withEvent: ev forView: self];
 }
 
@@ -722,34 +722,34 @@ static NSColor *colorFromUInt(unsigned int c)
 
 - (void) setupMenu
 {
-    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"PuntaTerminal"] autorelease];
+    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"Terminal"] autorelease];
 
-    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"PuntaTerminal" action: NULL keyEquivalent: @""];
-    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"PuntaTerminal"] autorelease];
-    [appMenu addItemWithTitle: @"Info Panel..." action: @selector(orderFrontStandardAboutPanel:) keyEquivalent: @""];
+    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"Terminal" action: NULL keyEquivalent: @""];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"Terminal"] autorelease];
+    [appMenu addItemWithTitle: PUNTAL(@"Info Panel...", @"Info Panel...") action: @selector(orderFrontStandardAboutPanel:) keyEquivalent: @""];
     [appMenu addItem: [NSMenuItem separatorItem]];
     [appMenu addItemWithTitle: [NSString stringWithFormat: PUNTAL(@"QuitAppFmt", @"Quit %@"), @"Terminal"] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
 
-    NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];
-    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: @"File"] autorelease];
-    [fileMenu addItemWithTitle: @"New Window" action: @selector(onNewWindow:) keyEquivalent: @"n"];
-    [fileMenu addItemWithTitle: @"New Tab" action: @selector(onNewTab:) keyEquivalent: @"t"];
-    [fileMenu addItemWithTitle: @"Close Tab" action: @selector(onCloseTab:) keyEquivalent: @"w"];
+    NSMenuItem *fileItem = [mainMenu addItemWithTitle: PUNTAL(@"File", @"File") action: NULL keyEquivalent: @""];
+    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"File", @"File")] autorelease];
+    [fileMenu addItemWithTitle: PUNTAL(@"New Window", @"New Window") action: @selector(onNewWindow:) keyEquivalent: @"n"];
+    [fileMenu addItemWithTitle: PUNTAL(@"New Tab", @"New Tab") action: @selector(onNewTab:) keyEquivalent: @"t"];
+    [fileMenu addItemWithTitle: PUNTAL(@"Close Tab", @"Close Tab") action: @selector(onCloseTab:) keyEquivalent: @"w"];
     [fileItem setSubmenu: fileMenu];
 
-    NSMenuItem *editItem = [mainMenu addItemWithTitle: @"Edit" action: NULL keyEquivalent: @""];
-    NSMenu *editMenu = [[[NSMenu alloc] initWithTitle: @"Edit"] autorelease];
-    [editMenu addItemWithTitle: @"Copy" action: @selector(onCopy:) keyEquivalent: @"C"];
-    [editMenu addItemWithTitle: @"Paste" action: @selector(onPaste:) keyEquivalent: @"V"];
-    [editMenu addItemWithTitle: @"Clear" action: @selector(onClear:) keyEquivalent: @"k"];
+    NSMenuItem *editItem = [mainMenu addItemWithTitle: PUNTAL(@"Edit", @"Edit") action: NULL keyEquivalent: @""];
+    NSMenu *editMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"Edit", @"Edit")] autorelease];
+    [editMenu addItemWithTitle: PUNTAL(@"Copy", @"Copy") action: @selector(onCopy:) keyEquivalent: @"C"];
+    [editMenu addItemWithTitle: PUNTAL(@"Paste", @"Paste") action: @selector(onPaste:) keyEquivalent: @"V"];
+    [editMenu addItemWithTitle: PUNTAL(@"Clear", @"Clear") action: @selector(onClear:) keyEquivalent: @"k"];
     [editItem setSubmenu: editMenu];
 
-    NSMenuItem *viewItem = [mainMenu addItemWithTitle: @"View" action: NULL keyEquivalent: @""];
-    NSMenu *viewMenu = [[[NSMenu alloc] initWithTitle: @"View"] autorelease];
-    [viewMenu addItemWithTitle: @"Larger Font" action: @selector(onLargerFont:) keyEquivalent: @"+"];
-    [viewMenu addItemWithTitle: @"Smaller Font" action: @selector(onSmallerFont:) keyEquivalent: @"-"];
-    [viewMenu addItemWithTitle: @"Toggle Dark / Light" action: @selector(onToggleTheme:) keyEquivalent: @""];
+    NSMenuItem *viewItem = [mainMenu addItemWithTitle: PUNTAL(@"View", @"View") action: NULL keyEquivalent: @""];
+    NSMenu *viewMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"View", @"View")] autorelease];
+    [viewMenu addItemWithTitle: PUNTAL(@"Larger Font", @"Larger Font") action: @selector(onLargerFont:) keyEquivalent: @"+"];
+    [viewMenu addItemWithTitle: PUNTAL(@"Smaller Font", @"Smaller Font") action: @selector(onSmallerFont:) keyEquivalent: @"-"];
+    [viewMenu addItemWithTitle: PUNTAL(@"Toggle Dark / Light", @"Toggle Dark / Light") action: @selector(onToggleTheme:) keyEquivalent: @""];
     [viewItem setSubmenu: viewMenu];
 
     [NSApp setMainMenu: mainMenu];

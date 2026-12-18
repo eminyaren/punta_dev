@@ -105,6 +105,36 @@ def test_localization():
     else:
         ok("0 unlocalized NSRunAlertPanel calls across codebase")
 
+    # Enforce zero hardcoded UI setter literals in all 14 Control Panel preference panes & Settings
+    ui_pat = re.compile(
+        r'\b(?:setTitle|setStringValue|setLabel|setPlaceholderString|'
+        r'addItemWithTitle|initWithTitle|setMessageText|setInformativeText|setToolTip)\s*:\s*@"([^"\\]*(?:\\.[^"\\]*)*)"'
+    )
+    skip_toks = {
+        "MainMenu", "PID", "URL", "HTTP", "HTTPS", "UTF-8", "IP", "IPv4", "IPv6", "MAC",
+        "DNS", "DHCP", "SSID", "SSH", "SMB", "VNC", "SFTP", "FTP", "NTP", "UUID", "GRUB",
+        "UEFI", "BIOS", "RAM", "CPU", "GPU", "OS", "OK", "px", "MB", "GB", "Hz", "ms",
+        "tr", "en", "us", "de", "fr", "ru", "ext4", "vfat", "exfat", "ntfs", "swap",
+        "180°", "60 Hz", "75 Hz", "120 Hz", "144 Hz", "en (English)", "tr (Türkçe)",
+    }
+    pref_unloc = []
+    for p in sorted(glob.glob(os.path.join(ROOT, "PuntaPrefPanes/*/*.m")) + glob.glob(os.path.join(ROOT, "PuntaSettings/*.m"))):
+        rel = os.path.relpath(p, ROOT)
+        for lineno, line in enumerate(open(p, errors="replace"), 1):
+            if line.strip().startswith(("//", "/*", "*")):
+                continue
+            for m in ui_pat.finditer(line):
+                val = m.group(1).strip()
+                if not val or len(val) <= 1 or val in skip_toks or val.startswith(("/", "%", "0x")):
+                    continue
+                if re.fullmatch(r'[\d\s.:/%+\-—–•×x<>()\[\]|▲▼★✓✗!?]+', val):
+                    continue
+                pref_unloc.append(f"{rel}:{lineno} (\"{val[:28]}\")")
+    if pref_unloc:
+        fail(f"Unlocalized UI literals in Control Panel panes/Settings: {pref_unloc[:5]}")
+    else:
+        ok("0 unlocalized UI setter literals across all 14 Control Panel panes & Settings")
+
 
 def test_code_hygiene():
     print("\n2. Syntax Balance & Security Hygiene")

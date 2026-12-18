@@ -298,18 +298,18 @@ static int puntaWeekdayMonFirst(int y, int m, int day)
 
 - (void) setupMenu
 {
-    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"PuntaCalendar"] autorelease];
-    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"PuntaCalendar" action: NULL keyEquivalent: @""];
-    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"PuntaCalendar"] autorelease];
-    [appMenu addItemWithTitle: @"Info Panel..." action: @selector(orderFrontStandardInfoPanel:) keyEquivalent: @""];
+    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"Calendar"] autorelease];
+    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"Calendar" action: NULL keyEquivalent: @""];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"Calendar"] autorelease];
+    [appMenu addItemWithTitle: PUNTAL(@"Info Panel...", @"Info Panel...") action: @selector(orderFrontStandardInfoPanel:) keyEquivalent: @""];
     [appMenu addItem: [NSMenuItem separatorItem]];
     [appMenu addItemWithTitle: [NSString stringWithFormat: PUNTAL(@"QuitAppFmt", @"Quit %@"), PUNTAL(@"Calendar", @"Calendar")] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
 
-    NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];
-    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: @"File"] autorelease];
-    [[fileMenu addItemWithTitle: @"Go to Today" action: @selector(onToday:) keyEquivalent: @"t"] setTarget: self];
-    [[fileMenu addItemWithTitle: @"Close Window" action: @selector(performClose:) keyEquivalent: @"w"] setTarget: self];
+    NSMenuItem *fileItem = [mainMenu addItemWithTitle: PUNTAL(@"File", @"File") action: NULL keyEquivalent: @""];
+    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"File", @"File")] autorelease];
+    [[fileMenu addItemWithTitle: PUNTAL(@"Go to Today", @"Go to Today") action: @selector(onToday:) keyEquivalent: @"t"] setTarget: self];
+    [[fileMenu addItemWithTitle: PUNTAL(@"Close Window", @"Close Window") action: @selector(performClose:) keyEquivalent: @"w"] setTarget: self];
     [fileItem setSubmenu: fileMenu];
 
     [NSApp setMainMenu: mainMenu];
@@ -355,7 +355,7 @@ static int puntaWeekdayMonFirst(int y, int m, int day)
     [cv addSubview: nextBtn];
 
     NSButton *todayBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(306, h - 38, 68, 24)] autorelease];
-    [todayBtn setTitle: @"Today"];
+    [todayBtn setTitle: PUNTAL(@"Today", @"Today")];
     [todayBtn setTarget: self]; [todayBtn setAction: @selector(onToday:)];
     [cv addSubview: todayBtn];
 
@@ -383,12 +383,12 @@ static int puntaWeekdayMonFirst(int y, int m, int day)
     [evTable setRowHeight: 22.0];
 
     NSTableColumn *cTime = [[[NSTableColumn alloc] initWithIdentifier: @"time"] autorelease];
-    [[cTime headerCell] setStringValue: @"Time"];
+    [[cTime headerCell] setStringValue: PUNTAL(@"Time", @"Time")];
     [cTime setWidth: 64];
     [evTable addTableColumn: cTime];
 
     NSTableColumn *cTit = [[[NSTableColumn alloc] initWithIdentifier: @"title"] autorelease];
-    [[cTit headerCell] setStringValue: @"Event"];
+    [[cTit headerCell] setStringValue: PUNTAL(@"Event", @"Event")];
     [cTit setWidth: 180];
     [evTable addTableColumn: cTit];
 
@@ -404,13 +404,13 @@ static int puntaWeekdayMonFirst(int y, int m, int day)
     [cv addSubview: titleField];
 
     NSButton *addBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(410, 18, 120, 26)] autorelease];
-    [addBtn setTitle: @"Add Event"];
+    [addBtn setTitle: PUNTAL(@"Add Event", @"Add Event")];
     [addBtn setKeyEquivalent: @"\r"];
     [addBtn setTarget: self]; [addBtn setAction: @selector(onAddEvent:)];
     [cv addSubview: addBtn];
 
     NSButton *delBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(546, 18, 120, 26)] autorelease];
-    [delBtn setTitle: @"Delete"];
+    [delBtn setTitle: PUNTAL(@"Delete", @"Delete")];
     [delBtn setTarget: self]; [delBtn setAction: @selector(onDeleteEvent:)];
     [cv addSubview: delBtn];
 

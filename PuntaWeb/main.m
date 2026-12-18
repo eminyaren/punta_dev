@@ -420,7 +420,7 @@ static gboolean on_tls_error(WebKitWebView *wv,
     NSString *host = [u host] ? [u host] : uriStr;
 
     NSAlert *al = [[[NSAlert alloc] init] autorelease];
-    [al setMessageText: @"Security Warning — Invalid Certificate"];
+    [al setMessageText: PUNTAL(@"Security Warning — Invalid Certificate", @"Security Warning — Invalid Certificate")];
     [al setInformativeText: [NSString stringWithFormat:
         @"The certificate for \"%@\" is not trusted or has expired.", host]];
     [al addButtonWithTitle: @"Go Back"];
@@ -2509,18 +2509,18 @@ static NSColor *puntaWebAccentColor(void)
 
 - (void) setupMenu
 {
-    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"PuntaWeb"] autorelease];
+    NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"Web"] autorelease];
 
-    /* PuntaWeb */
-    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"PuntaWeb" action: NULL keyEquivalent: @""];
-    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"PuntaWeb"] autorelease];
+    /* Web */
+    NSMenuItem *appItem = [mainMenu addItemWithTitle: @"Web" action: NULL keyEquivalent: @""];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"Web"] autorelease];
     NSMenuItem *infoItem = [appMenu addItemWithTitle: @"Info" action: NULL keyEquivalent: @""];
     NSMenu *infoMenu = [[[NSMenu alloc] initWithTitle: @"Info"] autorelease];
-    [infoMenu addItemWithTitle: @"Info Panel..." action: @selector(actionAbout:) keyEquivalent: @""];
+    [infoMenu addItemWithTitle: PUNTAL(@"Info Panel...", @"Info Panel...") action: @selector(actionAbout:) keyEquivalent: @""];
     [appMenu setSubmenu: infoMenu forItem: infoItem];
 
-    NSMenuItem *engItem = [appMenu addItemWithTitle: @"Search Engine" action: NULL keyEquivalent: @""];
-    searchEngineMenu = [[NSMenu alloc] initWithTitle: @"Search Engine"];
+    NSMenuItem *engItem = [appMenu addItemWithTitle: PUNTAL(@"Search Engine", @"Search Engine") action: NULL keyEquivalent: @""];
+    searchEngineMenu = [[NSMenu alloc] initWithTitle: PUNTAL(@"Search Engine", @"Search Engine")];
     NSArray *engines = [NSArray arrayWithObjects: @"DuckDuckGo", @"Google", @"Wikipedia", @"Bing", nil];
     NSUInteger ei;
     for (ei = 0; ei < [engines count]; ei++) {
@@ -2531,70 +2531,70 @@ static NSColor *puntaWebAccentColor(void)
     }
     [self rebuildSearchEngineMenu];
     [appMenu setSubmenu: searchEngineMenu forItem: engItem];
-    [appMenu addItemWithTitle: @"Settings..." action: @selector(actionShowSettings:) keyEquivalent: @","];
+    [appMenu addItemWithTitle: PUNTAL(@"Settings...", @"Settings...") action: @selector(actionShowSettings:) keyEquivalent: @","];
     [appMenu addItem: [NSMenuItem separatorItem]];
     [appMenu addItemWithTitle: [NSString stringWithFormat: PUNTAL(@"QuitAppFmt", @"Quit %@"), @"Web"] action: @selector(terminate:) keyEquivalent: @"q"];
     [mainMenu setSubmenu: appMenu forItem: appItem];
 
     /* File */
-    NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];
-    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: @"File"] autorelease];
-    [fileMenu addItemWithTitle: @"New Window"       action: @selector(actionNewWindow:)     keyEquivalent: @"n"];
-    [fileMenu addItemWithTitle: @"New Tab"          action: @selector(actionNewTab:)        keyEquivalent: @"t"];
-    [fileMenu addItemWithTitle: @"New Private Tab"  action: @selector(actionNewPrivateTab:) keyEquivalent: @"N"];
-    [fileMenu addItemWithTitle: @"Close Tab"        action: @selector(actionCloseTab:)      keyEquivalent: @"w"];
+    NSMenuItem *fileItem = [mainMenu addItemWithTitle: PUNTAL(@"File", @"File") action: NULL keyEquivalent: @""];
+    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"File", @"File")] autorelease];
+    [fileMenu addItemWithTitle: PUNTAL(@"New Window", @"New Window")       action: @selector(actionNewWindow:)     keyEquivalent: @"n"];
+    [fileMenu addItemWithTitle: PUNTAL(@"New Tab", @"New Tab")          action: @selector(actionNewTab:)        keyEquivalent: @"t"];
+    [fileMenu addItemWithTitle: PUNTAL(@"New Private Tab", @"New Private Tab")  action: @selector(actionNewPrivateTab:) keyEquivalent: @"N"];
+    [fileMenu addItemWithTitle: PUNTAL(@"Close Tab", @"Close Tab")        action: @selector(actionCloseTab:)      keyEquivalent: @"w"];
     [fileMenu addItem: [NSMenuItem separatorItem]];
-    [fileMenu addItemWithTitle: @"Open Location..." action: @selector(actionFocusURL:)      keyEquivalent: @"l"];
-    [fileMenu addItemWithTitle: @"Save Page As..."  action: @selector(actionSavePage:)      keyEquivalent: @"s"];
-    [fileMenu addItemWithTitle: @"Print..."         action: @selector(actionPrintPage:)     keyEquivalent: @"p"];
+    [fileMenu addItemWithTitle: PUNTAL(@"Open Location...", @"Open Location...") action: @selector(actionFocusURL:)      keyEquivalent: @"l"];
+    [fileMenu addItemWithTitle: PUNTAL(@"Save Page As...", @"Save Page As...")  action: @selector(actionSavePage:)      keyEquivalent: @"s"];
+    [fileMenu addItemWithTitle: PUNTAL(@"Print...", @"Print...")         action: @selector(actionPrintPage:)     keyEquivalent: @"p"];
     [mainMenu setSubmenu: fileMenu forItem: fileItem];
 
     /* Edit */
-    NSMenuItem *editItem = [mainMenu addItemWithTitle: @"Edit" action: NULL keyEquivalent: @""];
-    NSMenu *editMenu = [[[NSMenu alloc] initWithTitle: @"Edit"] autorelease];
-    [editMenu addItemWithTitle: @"Cut"             action: @selector(actionCut:)       keyEquivalent: @"x"];
-    [editMenu addItemWithTitle: @"Copy"            action: @selector(actionCopy:)      keyEquivalent: @"c"];
-    [editMenu addItemWithTitle: @"Paste"           action: @selector(actionPaste:)     keyEquivalent: @"v"];
+    NSMenuItem *editItem = [mainMenu addItemWithTitle: PUNTAL(@"Edit", @"Edit") action: NULL keyEquivalent: @""];
+    NSMenu *editMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"Edit", @"Edit")] autorelease];
+    [editMenu addItemWithTitle: PUNTAL(@"Cut", @"Cut")             action: @selector(actionCut:)       keyEquivalent: @"x"];
+    [editMenu addItemWithTitle: PUNTAL(@"Copy", @"Copy")            action: @selector(actionCopy:)      keyEquivalent: @"c"];
+    [editMenu addItemWithTitle: PUNTAL(@"Paste", @"Paste")           action: @selector(actionPaste:)     keyEquivalent: @"v"];
     [editMenu addItem: [NSMenuItem separatorItem]];
-    [editMenu addItemWithTitle: @"Select All"      action: @selector(actionSelectAll:) keyEquivalent: @"a"];
+    [editMenu addItemWithTitle: PUNTAL(@"Select All", @"Select All")      action: @selector(actionSelectAll:) keyEquivalent: @"a"];
     [editMenu addItem: [NSMenuItem separatorItem]];
-    [editMenu addItemWithTitle: @"Find in Page..." action: @selector(actionShowFind:)  keyEquivalent: @"f"];
+    [editMenu addItemWithTitle: PUNTAL(@"Find in Page...", @"Find in Page...") action: @selector(actionShowFind:)  keyEquivalent: @"f"];
     [mainMenu setSubmenu: editMenu forItem: editItem];
 
     /* View */
-    NSMenuItem *viewItem = [mainMenu addItemWithTitle: @"View" action: NULL keyEquivalent: @""];
-    NSMenu *viewMenu = [[[NSMenu alloc] initWithTitle: @"View"] autorelease];
-    [viewMenu addItemWithTitle: @"Reload Page"              action: @selector(actionReload:)        keyEquivalent: @"r"];
-    [viewMenu addItemWithTitle: @"Stop Loading"             action: @selector(actionStop:)          keyEquivalent: @"."];
-    [viewMenu addItemWithTitle: @"Mute / Unmute Tab"        action: @selector(actionToggleMute:)    keyEquivalent: @"m"];
+    NSMenuItem *viewItem = [mainMenu addItemWithTitle: PUNTAL(@"View", @"View") action: NULL keyEquivalent: @""];
+    NSMenu *viewMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"View", @"View")] autorelease];
+    [viewMenu addItemWithTitle: PUNTAL(@"Reload Page", @"Reload Page")              action: @selector(actionReload:)        keyEquivalent: @"r"];
+    [viewMenu addItemWithTitle: PUNTAL(@"Stop Loading", @"Stop Loading")             action: @selector(actionStop:)          keyEquivalent: @"."];
+    [viewMenu addItemWithTitle: PUNTAL(@"Mute / Unmute Tab", @"Mute / Unmute Tab")        action: @selector(actionToggleMute:)    keyEquivalent: @"m"];
     [viewMenu addItem: [NSMenuItem separatorItem]];
-    [viewMenu addItemWithTitle: @"Zoom In"                  action: @selector(actionZoomIn:)        keyEquivalent: @"+"];
-    [viewMenu addItemWithTitle: @"Zoom Out"                 action: @selector(actionZoomOut:)       keyEquivalent: @"-"];
-    [viewMenu addItemWithTitle: @"Actual Size"              action: @selector(actionZoomReset:)     keyEquivalent: @"0"];
+    [viewMenu addItemWithTitle: PUNTAL(@"Zoom In", @"Zoom In")                  action: @selector(actionZoomIn:)        keyEquivalent: @"+"];
+    [viewMenu addItemWithTitle: PUNTAL(@"Zoom Out", @"Zoom Out")                 action: @selector(actionZoomOut:)       keyEquivalent: @"-"];
+    [viewMenu addItemWithTitle: PUNTAL(@"Actual Size", @"Actual Size")              action: @selector(actionZoomReset:)     keyEquivalent: @"0"];
     [viewMenu addItem: [NSMenuItem separatorItem]];
-    [[viewMenu addItemWithTitle: @"Downloads..."             action: @selector(actionShowDownloads:) keyEquivalent: @"j"] setTarget: self];
-    [[viewMenu addItemWithTitle: @"View Page Source"         action: @selector(actionViewSource:)    keyEquivalent: @"u"] setTarget: self];
-    [[viewMenu addItemWithTitle: @"Developer JS Console..."  action: @selector(actionShowConsole:)   keyEquivalent: @"I"] setTarget: self];
+    [[viewMenu addItemWithTitle: PUNTAL(@"Downloads...", @"Downloads...")             action: @selector(actionShowDownloads:) keyEquivalent: @"j"] setTarget: self];
+    [[viewMenu addItemWithTitle: PUNTAL(@"View Page Source", @"View Page Source")         action: @selector(actionViewSource:)    keyEquivalent: @"u"] setTarget: self];
+    [[viewMenu addItemWithTitle: PUNTAL(@"Developer JS Console...", @"Developer JS Console...")  action: @selector(actionShowConsole:)   keyEquivalent: @"I"] setTarget: self];
     [mainMenu setSubmenu: viewMenu forItem: viewItem];
 
     /* History */
-    NSMenuItem *histItem = [mainMenu addItemWithTitle: @"History" action: NULL keyEquivalent: @""];
-    historyMenu = [[NSMenu alloc] initWithTitle: @"History"];
-    [historyMenu addItemWithTitle: @"Back"                    action: @selector(actionBack:)            keyEquivalent: @"["];
-    [historyMenu addItemWithTitle: @"Forward"                 action: @selector(actionForward:)         keyEquivalent: @"]"];
-    [historyMenu addItemWithTitle: @"Home"                    action: @selector(actionHome:)            keyEquivalent: @"H"];
-    [historyMenu addItemWithTitle: @"Reopen Closed Tab"       action: @selector(actionReopenClosedTab:) keyEquivalent: @"T"];
+    NSMenuItem *histItem = [mainMenu addItemWithTitle: PUNTAL(@"History", @"History") action: NULL keyEquivalent: @""];
+    historyMenu = [[NSMenu alloc] initWithTitle: PUNTAL(@"History", @"History")];
+    [historyMenu addItemWithTitle: PUNTAL(@"Back", @"Back")                    action: @selector(actionBack:)            keyEquivalent: @"["];
+    [historyMenu addItemWithTitle: PUNTAL(@"Forward", @"Forward")                 action: @selector(actionForward:)         keyEquivalent: @"]"];
+    [historyMenu addItemWithTitle: PUNTAL(@"Home", @"Home")                    action: @selector(actionHome:)            keyEquivalent: @"H"];
+    [historyMenu addItemWithTitle: PUNTAL(@"Reopen Closed Tab", @"Reopen Closed Tab")       action: @selector(actionReopenClosedTab:) keyEquivalent: @"T"];
     [historyMenu addItem: [NSMenuItem separatorItem]];
-    [[historyMenu addItemWithTitle: @"Show Full History..."    action: @selector(actionShowHistory:)     keyEquivalent: @"h"] setTarget: self];
-    [[historyMenu addItemWithTitle: @"Clear Browsing Data..."  action: @selector(actionClearBrowsingData:) keyEquivalent: @""] setTarget: self];
+    [[historyMenu addItemWithTitle: PUNTAL(@"Show Full History...", @"Show Full History...")    action: @selector(actionShowHistory:)     keyEquivalent: @"h"] setTarget: self];
+    [[historyMenu addItemWithTitle: PUNTAL(@"Clear Browsing Data...", @"Clear Browsing Data...")  action: @selector(actionClearBrowsingData:) keyEquivalent: @""] setTarget: self];
     [self rebuildHistoryMenu];
     [mainMenu setSubmenu: historyMenu forItem: histItem];
 
     /* Bookmarks */
-    NSMenuItem *bmItem = [mainMenu addItemWithTitle: @"Bookmarks" action: NULL keyEquivalent: @""];
-    bookmarksMenu = [[NSMenu alloc] initWithTitle: @"Bookmarks"];
-    [[bookmarksMenu addItemWithTitle: @"Bookmark This Page" action: @selector(actionToggleBookmark:)  keyEquivalent: @"d"] setTarget: self];
-    [[bookmarksMenu addItemWithTitle: @"Manage Bookmarks..."  action: @selector(actionManageBookmarks:) keyEquivalent: @""] setTarget: self];
+    NSMenuItem *bmItem = [mainMenu addItemWithTitle: PUNTAL(@"Bookmarks", @"Bookmarks") action: NULL keyEquivalent: @""];
+    bookmarksMenu = [[NSMenu alloc] initWithTitle: PUNTAL(@"Bookmarks", @"Bookmarks")];
+    [[bookmarksMenu addItemWithTitle: PUNTAL(@"Bookmark This Page", @"Bookmark This Page") action: @selector(actionToggleBookmark:)  keyEquivalent: @"d"] setTarget: self];
+    [[bookmarksMenu addItemWithTitle: PUNTAL(@"Manage Bookmarks...", @"Manage Bookmarks...")  action: @selector(actionManageBookmarks:) keyEquivalent: @""] setTarget: self];
     [bookmarksMenu addItem: [NSMenuItem separatorItem]];
     [self rebuildBookmarksMenu];
     [mainMenu setSubmenu: bookmarksMenu forItem: bmItem];
@@ -2622,13 +2622,13 @@ static NSColor *puntaWebAccentColor(void)
     if (secBtn) {
         if ([uri hasPrefix: @"https://"]) {
             [secBtn setKind: PuntaWebBtnSecHTTPS];
-            [secBtn setToolTip: @"Secure HTTPS connection"];
+            [secBtn setToolTip: PUNTAL(@"Secure HTTPS connection", @"Secure HTTPS connection")];
         } else if ([uri hasPrefix: @"http://"]) {
             [secBtn setKind: PuntaWebBtnSecHTTP];
-            [secBtn setToolTip: @"Not secure (unencrypted HTTP)"];
+            [secBtn setToolTip: PUNTAL(@"Not secure (unencrypted HTTP)", @"Not secure (unencrypted HTTP)")];
         } else {
             [secBtn setKind: PuntaWebBtnSecLocal];
-            [secBtn setToolTip: @"Local / internal page"];
+            [secBtn setToolTip: PUNTAL(@"Local / internal page", @"Local / internal page")];
         }
     }
     if (muteBtn) {
@@ -2806,27 +2806,27 @@ static NSColor *puntaWebAccentColor(void)
     /* Simgesel Araç Çubuğu Butonları */
     PuntaWebToolBtn *backBtn = [[[PuntaWebToolBtn alloc] initWithFrame: NSMakeRect(8.0, ty, 26.0, 26.0)
                                                               kind: PuntaWebBtnBack target: self action: @selector(actionBack:)] autorelease];
-    [backBtn setToolTip: @"Back"];
+    [backBtn setToolTip: PUNTAL(@"Back", @"Back")];
     [backBtn setAutoresizingMask: NSViewMinYMargin];
 
     PuntaWebToolBtn *fwdBtn = [[[PuntaWebToolBtn alloc] initWithFrame: NSMakeRect(36.0, ty, 26.0, 26.0)
                                                              kind: PuntaWebBtnForward target: self action: @selector(actionForward:)] autorelease];
-    [fwdBtn setToolTip: @"Forward"];
+    [fwdBtn setToolTip: PUNTAL(@"Forward", @"Forward")];
     [fwdBtn setAutoresizingMask: NSViewMinYMargin];
 
     PuntaWebToolBtn *relBtn = [[[PuntaWebToolBtn alloc] initWithFrame: NSMakeRect(64.0, ty, 26.0, 26.0)
                                                              kind: PuntaWebBtnReload target: self action: @selector(actionReload:)] autorelease];
-    [relBtn setToolTip: @"Reload"];
+    [relBtn setToolTip: PUNTAL(@"Reload", @"Reload")];
     [relBtn setAutoresizingMask: NSViewMinYMargin];
 
     PuntaWebToolBtn *stopBtn = [[[PuntaWebToolBtn alloc] initWithFrame: NSMakeRect(92.0, ty, 26.0, 26.0)
                                                               kind: PuntaWebBtnStop target: self action: @selector(actionStop:)] autorelease];
-    [stopBtn setToolTip: @"Stop"];
+    [stopBtn setToolTip: PUNTAL(@"Stop", @"Stop")];
     [stopBtn setAutoresizingMask: NSViewMinYMargin];
 
     PuntaWebToolBtn *homeBtn = [[[PuntaWebToolBtn alloc] initWithFrame: NSMakeRect(120.0, ty, 26.0, 26.0)
                                                               kind: PuntaWebBtnHome target: self action: @selector(actionHome:)] autorelease];
-    [homeBtn setToolTip: @"Home"];
+    [homeBtn setToolTip: PUNTAL(@"Home", @"Home")];
     [homeBtn setAutoresizingMask: NSViewMinYMargin];
 
     /* HTTPS Güvenlik Kilidi */
@@ -2846,22 +2846,22 @@ static NSColor *puntaWebAccentColor(void)
     /* Yer İmi, Git, Ses, İndirmeler (Simgesel) */
     bookmarkBtn = [[PuntaWebToolBtn alloc] initWithFrame: NSMakeRect(w - 122.0, ty, 26.0, 26.0)
                                                   kind: PuntaWebBtnStarEmpty target: self action: @selector(actionToggleBookmark:)];
-    [bookmarkBtn setToolTip: @"Bookmark"];
+    [bookmarkBtn setToolTip: PUNTAL(@"Bookmark", @"Bookmark")];
     [bookmarkBtn setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
 
     PuntaWebToolBtn *goBtn = [[[PuntaWebToolBtn alloc] initWithFrame: NSMakeRect(w - 94.0, ty, 26.0, 26.0)
                                                             kind: PuntaWebBtnGo target: self action: @selector(actionGo:)] autorelease];
-    [goBtn setToolTip: @"Go"];
+    [goBtn setToolTip: PUNTAL(@"Go", @"Go")];
     [goBtn setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
 
     muteBtn = [[PuntaWebToolBtn alloc] initWithFrame: NSMakeRect(w - 64.0, ty, 26.0, 26.0)
                                               kind: PuntaWebBtnSound target: self action: @selector(actionToggleMute:)];
-    [muteBtn setToolTip: @"Mute / Unmute"];
+    [muteBtn setToolTip: PUNTAL(@"Mute / Unmute", @"Mute / Unmute")];
     [muteBtn setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
 
     dlBtn = [[PuntaWebToolBtn alloc] initWithFrame: NSMakeRect(w - 34.0, ty, 26.0, 26.0)
                                             kind: PuntaWebBtnDownloads target: self action: @selector(actionToggleDownloadsPopover:)];
-    [dlBtn setToolTip: @"Downloads (Ctrl+J)"];
+    [dlBtn setToolTip: PUNTAL(@"Downloads (Ctrl+J)", @"Downloads (Ctrl+J)")];
     [dlBtn setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
 
     /* Yer İmi Çubuğu */
@@ -2879,7 +2879,7 @@ static NSColor *puntaWebAccentColor(void)
     [findBar setHidden: YES];
 
     NSTextField *flbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(10.0, 5.0, 38.0, 18.0)] autorelease];
-    [flbl setStringValue: @"Find:"]; [flbl setBezeled: NO]; [flbl setDrawsBackground: NO]; [flbl setEditable: NO];
+    [flbl setStringValue: PUNTAL(@"Find:", @"Find:")]; [flbl setBezeled: NO]; [flbl setDrawsBackground: NO]; [flbl setEditable: NO];
     findField = [[NSTextField alloc] initWithFrame: NSMakeRect(50.0, 3.0, 220.0, 22.0)];
     [findField setTarget: self]; [findField setAction: @selector(actionFindNext:)];
     [findField setDelegate: self];
@@ -3142,7 +3142,7 @@ static NSColor *puntaWebAccentColor(void)
         NSString *tmpHtml = [puntaRuntimeDir() stringByAppendingPathComponent: @"web_print.html"];
         [(html ? html : @"") writeToFile: tmpHtml atomically: YES encoding: NSUTF8StringEncoding error: NULL];
         NSAlert *al = [[[NSAlert alloc] init] autorelease];
-        [al setMessageText: @"Print Page"];
+        [al setMessageText: PUNTAL(@"Print Page", @"Print Page")];
         [al setInformativeText: [NSString stringWithFormat: @"Page exported to %@.\nSend to default CUPS printer?", tmpHtml]];
         [al addButtonWithTitle: @"Print (CUPS)"];
         [al addButtonWithTitle: @"Cancel"];
@@ -3379,7 +3379,7 @@ static NSColor *puntaWebAccentColor(void)
                       styleMask: NSTitledWindowMask | NSClosableWindowMask | NSResizableWindowMask
                         backing: NSBackingStoreBuffered
                           defer: NO];
-        [consoleWin setTitle: @"Developer JS Console — Web"];
+        [consoleWin setTitle: PUNTAL(@"Developer JS Console — Web", @"Developer JS Console — Web")];
         NSView *cv = [consoleWin contentView];
         NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 34, 600, 306)] autorelease];
         [sv setHasVerticalScroller: YES];
@@ -3392,7 +3392,7 @@ static NSColor *puntaWebAccentColor(void)
         [consoleInput setTarget: self]; [consoleInput setAction: @selector(actionRunConsoleJS:)];
         [consoleInput setAutoresizingMask: NSViewWidthSizable | NSViewMaxYMargin];
         NSButton *runBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(524, 5, 68, 24)] autorelease];
-        [runBtn setTitle: @"Run"]; [runBtn setTarget: self]; [runBtn setAction: @selector(actionRunConsoleJS:)];
+        [runBtn setTitle: PUNTAL(@"Run", @"Run")]; [runBtn setTarget: self]; [runBtn setAction: @selector(actionRunConsoleJS:)];
         [runBtn setAutoresizingMask: NSViewMinXMargin | NSViewMaxYMargin];
         [cv addSubview: sv]; [cv addSubview: consoleInput]; [cv addSubview: runBtn];
     }
@@ -3435,13 +3435,13 @@ static NSColor *puntaWebAccentColor(void)
                       styleMask: NSTitledWindowMask | NSClosableWindowMask | NSResizableWindowMask
                         backing: NSBackingStoreBuffered
                           defer: NO];
-        [historyWin setTitle: @"History — Web"];
+        [historyWin setTitle: PUNTAL(@"History — Web", @"History — Web")];
         NSView *cv = [historyWin contentView];
         historyFilterField = [[NSTextField alloc] initWithFrame: NSMakeRect(10, 386, 480, 22)];
         [historyFilterField setDelegate: self];
         [historyFilterField setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
         NSButton *clrBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(500, 384, 110, 26)] autorelease];
-        [clrBtn setTitle: @"Clear History"]; [clrBtn setTarget: self]; [clrBtn setAction: @selector(actionClearHistory:)];
+        [clrBtn setTitle: PUNTAL(@"Clear History", @"Clear History")]; [clrBtn setTarget: self]; [clrBtn setAction: @selector(actionClearHistory:)];
         [clrBtn setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
 
         NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(10, 10, 600, 368)] autorelease];
@@ -3450,9 +3450,9 @@ static NSColor *puntaWebAccentColor(void)
         historyTable = [[NSTableView alloc] initWithFrame: [[sv contentView] bounds]];
         [historyTable setTag: 102];
         NSTableColumn *c1 = [[[NSTableColumn alloc] initWithIdentifier: @"date"] autorelease];
-        [c1 setWidth: 118.0]; [[c1 headerCell] setStringValue: @"Date"];
+        [c1 setWidth: 118.0]; [[c1 headerCell] setStringValue: PUNTAL(@"Date", @"Date")];
         NSTableColumn *c2 = [[[NSTableColumn alloc] initWithIdentifier: @"title"] autorelease];
-        [c2 setWidth: 210.0]; [[c2 headerCell] setStringValue: @"Title"];
+        [c2 setWidth: 210.0]; [[c2 headerCell] setStringValue: PUNTAL(@"Title", @"Title")];
         NSTableColumn *c3 = [[[NSTableColumn alloc] initWithIdentifier: @"url"] autorelease];
         [c3 setWidth: 250.0]; [[c3 headerCell] setStringValue: @"URL"];
         [historyTable addTableColumn: c1]; [historyTable addTableColumn: c2]; [historyTable addTableColumn: c3];
@@ -3486,8 +3486,8 @@ static NSColor *puntaWebAccentColor(void)
 - (void) actionClearBrowsingData: (id)sender
 {
     NSAlert *al = [[[NSAlert alloc] init] autorelease];
-    [al setMessageText: @"Clear Browsing Data"];
-    [al setInformativeText: @"This will clear cookies, cache, local storage and browsing history."];
+    [al setMessageText: PUNTAL(@"Clear Browsing Data", @"Clear Browsing Data")];
+    [al setInformativeText: PUNTAL(@"This will clear cookies, cache, local storage and browsing history.", @"This will clear cookies, cache, local storage and browsing history.")];
     [al addButtonWithTitle: @"Clear All"];
     [al addButtonWithTitle: @"Cancel"];
     if ([al runModal] == NSAlertFirstButtonReturn) {
@@ -3528,7 +3528,7 @@ static NSColor *puntaWebAccentColor(void)
                       styleMask: NSTitledWindowMask | NSClosableWindowMask
                         backing: NSBackingStoreBuffered
                           defer: NO];
-        [settingsWin setTitle: @"Settings — Web"];
+        [settingsWin setTitle: PUNTAL(@"Settings — Web", @"Settings — Web")];
         NSView *cv = [settingsWin contentView];
 
         NSTabView *tv = [[[NSTabView alloc] initWithFrame: NSMakeRect(12, 46, sw - 24, sh - 58)] autorelease];
@@ -3536,29 +3536,29 @@ static NSColor *puntaWebAccentColor(void)
 
         /* TAB 1: General */
         NSTabViewItem *t1 = [[[NSTabViewItem alloc] initWithIdentifier: @"gen"] autorelease];
-        [t1 setLabel: @"General"];
+        [t1 setLabel: PUNTAL(@"General", @"General")];
         NSView *v1 = [t1 view];
 
         NSTextField *hl = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, 206, 120, 18)] autorelease];
-        [hl setStringValue: @"Home Page:"]; [hl setBezeled: NO]; [hl setDrawsBackground: NO]; [hl setEditable: NO];
+        [hl setStringValue: PUNTAL(@"Home Page:", @"Home Page:")]; [hl setBezeled: NO]; [hl setDrawsBackground: NO]; [hl setEditable: NO];
         setHomeField = [[NSTextField alloc] initWithFrame: NSMakeRect(140, 204, 224, 22)];
         NSButton *curBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(370, 202, 86, 26)] autorelease];
-        [curBtn setTitle: @"Use Current"]; [curBtn setTarget: self]; [curBtn setAction: @selector(actionSettingsUseCurrentHome:)];
+        [curBtn setTitle: PUNTAL(@"Use Current", @"Use Current")]; [curBtn setTarget: self]; [curBtn setAction: @selector(actionSettingsUseCurrentHome:)];
 
         NSTextField *el = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, 168, 120, 18)] autorelease];
-        [el setStringValue: @"Search Engine:"]; [el setBezeled: NO]; [el setDrawsBackground: NO]; [el setEditable: NO];
+        [el setStringValue: PUNTAL(@"Search Engine:", @"Search Engine:")]; [el setBezeled: NO]; [el setDrawsBackground: NO]; [el setEditable: NO];
         setEnginePopup = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(140, 165, 180, 24) pullsDown: NO];
         [setEnginePopup addItemsWithTitles: [NSArray arrayWithObjects: @"DuckDuckGo", @"Google", @"Wikipedia", @"Bing", nil]];
 
         NSTextField *dl = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, 126, 120, 18)] autorelease];
-        [dl setStringValue: @"Downloads Folder:"]; [dl setBezeled: NO]; [dl setDrawsBackground: NO]; [dl setEditable: NO];
+        [dl setStringValue: PUNTAL(@"Downloads Folder:", @"Downloads Folder:")]; [dl setBezeled: NO]; [dl setDrawsBackground: NO]; [dl setEditable: NO];
         setDlField = [[NSTextField alloc] initWithFrame: NSMakeRect(140, 124, 224, 22)];
         NSButton *chBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(370, 122, 86, 26)] autorelease];
-        [chBtn setTitle: @"Choose..."]; [chBtn setTarget: self]; [chBtn setAction: @selector(actionSettingsChooseDlDir:)];
+        [chBtn setTitle: PUNTAL(@"Choose...", @"Choose...")]; [chBtn setTarget: self]; [chBtn setAction: @selector(actionSettingsChooseDlDir:)];
 
         setAskDlCheck = [[NSButton alloc] initWithFrame: NSMakeRect(140, 88, 300, 22)];
         [setAskDlCheck setButtonType: NSSwitchButton];
-        [setAskDlCheck setTitle: @"Always ask where to save each file"];
+        [setAskDlCheck setTitle: PUNTAL(@"Always ask where to save each file", @"Always ask where to save each file")];
 
         [v1 addSubview: hl]; [v1 addSubview: setHomeField]; [v1 addSubview: curBtn];
         [v1 addSubview: el]; [v1 addSubview: setEnginePopup];
@@ -3568,27 +3568,27 @@ static NSColor *puntaWebAccentColor(void)
 
         /* TAB 2: Privacy & Security */
         NSTabViewItem *t2 = [[[NSTabViewItem alloc] initWithIdentifier: @"priv"] autorelease];
-        [t2 setLabel: @"Privacy & Security"];
+        [t2 setLabel: PUNTAL(@"Privacy & Security", @"Privacy & Security")];
         NSView *v2 = [t2 view];
 
         NSTextField *cl = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, 206, 120, 18)] autorelease];
-        [cl setStringValue: @"Cookies Policy:"]; [cl setBezeled: NO]; [cl setDrawsBackground: NO]; [cl setEditable: NO];
+        [cl setStringValue: PUNTAL(@"Cookies Policy:", @"Cookies Policy:")]; [cl setBezeled: NO]; [cl setDrawsBackground: NO]; [cl setEditable: NO];
         setCookiePopup = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(140, 203, 240, 24) pullsDown: NO];
         [setCookiePopup addItemsWithTitles: [NSArray arrayWithObjects:
             @"Accept All Cookies", @"Block Third-Party Cookies", @"Block All Cookies", nil]];
 
         setJSCheck = [[NSButton alloc] initWithFrame: NSMakeRect(14, 164, 340, 22)];
         [setJSCheck setButtonType: NSSwitchButton];
-        [setJSCheck setTitle: @"Enable JavaScript (recommended for modern sites)"];
+        [setJSCheck setTitle: PUNTAL(@"Enable JavaScript (recommended for modern sites)", @"Enable JavaScript (recommended for modern sites)")];
 
         setStorageCheck = [[NSButton alloc] initWithFrame: NSMakeRect(14, 134, 340, 22)];
         [setStorageCheck setButtonType: NSSwitchButton];
-        [setStorageCheck setTitle: @"Enable HTML5 Local Storage & Web Databases"];
+        [setStorageCheck setTitle: PUNTAL(@"Enable HTML5 Local Storage & Web Databases", @"Enable HTML5 Local Storage & Web Databases")];
 
         NSButton *clrCacheBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(14, 80, 170, 26)] autorelease];
-        [clrCacheBtn setTitle: @"Clear Cookies & Cache"]; [clrCacheBtn setTarget: self]; [clrCacheBtn setAction: @selector(actionSettingsClearCookiesCache:)];
+        [clrCacheBtn setTitle: PUNTAL(@"Clear Cookies & Cache", @"Clear Cookies & Cache")]; [clrCacheBtn setTarget: self]; [clrCacheBtn setAction: @selector(actionSettingsClearCookiesCache:)];
         NSButton *clrAllBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(194, 80, 170, 26)] autorelease];
-        [clrAllBtn setTitle: @"Clear All Data..."]; [clrAllBtn setTarget: self]; [clrAllBtn setAction: @selector(actionClearBrowsingData:)];
+        [clrAllBtn setTitle: PUNTAL(@"Clear All Data...", @"Clear All Data...")]; [clrAllBtn setTarget: self]; [clrAllBtn setAction: @selector(actionClearBrowsingData:)];
 
         [v2 addSubview: cl]; [v2 addSubview: setCookiePopup];
         [v2 addSubview: setJSCheck]; [v2 addSubview: setStorageCheck];
@@ -3597,21 +3597,21 @@ static NSColor *puntaWebAccentColor(void)
 
         /* TAB 3: History & Bookmarks */
         NSTabViewItem *t3 = [[[NSTabViewItem alloc] initWithIdentifier: @"hist"] autorelease];
-        [t3 setLabel: @"History & Bookmarks"];
+        [t3 setLabel: PUNTAL(@"History & Bookmarks", @"History & Bookmarks")];
         NSView *v3 = [t3 view];
 
         setHistCheck = [[NSButton alloc] initWithFrame: NSMakeRect(14, 198, 340, 22)];
         [setHistCheck setButtonType: NSSwitchButton];
-        [setHistCheck setTitle: @"Record browsing history"];
+        [setHistCheck setTitle: PUNTAL(@"Record browsing history", @"Record browsing history")];
 
         NSButton *ohBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(14, 146, 170, 26)] autorelease];
-        [ohBtn setTitle: @"History Manager..."]; [ohBtn setTarget: self]; [ohBtn setAction: @selector(actionShowHistory:)];
+        [ohBtn setTitle: PUNTAL(@"History Manager...", @"History Manager...")]; [ohBtn setTarget: self]; [ohBtn setAction: @selector(actionShowHistory:)];
         NSButton *obBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(194, 146, 170, 26)] autorelease];
-        [obBtn setTitle: @"Bookmarks Manager..."]; [obBtn setTarget: self]; [obBtn setAction: @selector(actionManageBookmarks:)];
+        [obBtn setTitle: PUNTAL(@"Bookmarks Manager...", @"Bookmarks Manager...")]; [obBtn setTarget: self]; [obBtn setAction: @selector(actionManageBookmarks:)];
         NSButton *odBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(14, 108, 170, 26)] autorelease];
-        [odBtn setTitle: @"Downloads..."]; [odBtn setTarget: self]; [odBtn setAction: @selector(actionShowDownloads:)];
+        [odBtn setTitle: PUNTAL(@"Downloads...", @"Downloads...")]; [odBtn setTarget: self]; [odBtn setAction: @selector(actionShowDownloads:)];
         NSButton *chistBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(194, 108, 170, 26)] autorelease];
-        [chistBtn setTitle: @"Clear History"]; [chistBtn setTarget: self]; [chistBtn setAction: @selector(actionClearHistory:)];
+        [chistBtn setTitle: PUNTAL(@"Clear History", @"Clear History")]; [chistBtn setTarget: self]; [chistBtn setAction: @selector(actionClearHistory:)];
 
         [v3 addSubview: setHistCheck];
         [v3 addSubview: ohBtn]; [v3 addSubview: obBtn];
@@ -3619,7 +3619,7 @@ static NSColor *puntaWebAccentColor(void)
         [tv addTabViewItem: t3];
 
         NSButton *applyBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(sw - 124, 10, 112, 28)] autorelease];
-        [applyBtn setTitle: @"Save & Apply"]; [applyBtn setTarget: self]; [applyBtn setAction: @selector(actionSaveBrowserSettings:)];
+        [applyBtn setTitle: PUNTAL(@"Save & Apply", @"Save & Apply")]; [applyBtn setTarget: self]; [applyBtn setAction: @selector(actionSaveBrowserSettings:)];
         [cv addSubview: applyBtn];
     }
     [self _syncSettingsWindow];
@@ -3649,8 +3649,8 @@ static NSColor *puntaWebAccentColor(void)
         webkit_website_data_manager_clear(dm, WEBKIT_WEBSITE_DATA_ALL, 0, NULL, NULL, NULL);
     }
     NSAlert *al = [[[NSAlert alloc] init] autorelease];
-    [al setMessageText: @"Cookies & Cache Cleared"];
-    [al setInformativeText: @"All stored cookies, cache and site data have been cleared."];
+    [al setMessageText: PUNTAL(@"Cookies & Cache Cleared", @"Cookies & Cache Cleared")];
+    [al setInformativeText: PUNTAL(@"All stored cookies, cache and site data have been cleared.", @"All stored cookies, cache and site data have been cleared.")];
     [al addButtonWithTitle: @"OK"];
     [al runModal];
 }
@@ -3696,7 +3696,7 @@ static NSColor *puntaWebAccentColor(void)
                       styleMask: NSTitledWindowMask | NSClosableWindowMask | NSResizableWindowMask
                         backing: NSBackingStoreBuffered
                           defer: NO];
-        [downloadsWin setTitle: @"Downloads — Web"];
+        [downloadsWin setTitle: PUNTAL(@"Downloads — Web", @"Downloads — Web")];
         [downloadsWin setReleasedWhenClosed: YES];
         [downloadsWin setDelegate: self];
         NSView *cv = [downloadsWin contentView];
@@ -3706,19 +3706,19 @@ static NSColor *puntaWebAccentColor(void)
         downloadsTable = [[NSTableView alloc] initWithFrame: [[sv contentView] bounds]];
         [downloadsTable setTag: 103];
         NSTableColumn *c1 = [[[NSTableColumn alloc] initWithIdentifier: @"file"] autorelease];
-        [c1 setWidth: 230.0]; [[c1 headerCell] setStringValue: @"File"];
+        [c1 setWidth: 230.0]; [[c1 headerCell] setStringValue: PUNTAL(@"File", @"File")];
         NSTableColumn *c2 = [[[NSTableColumn alloc] initWithIdentifier: @"status"] autorelease];
-        [c2 setWidth: 180.0]; [[c2 headerCell] setStringValue: @"Status"];
+        [c2 setWidth: 180.0]; [[c2 headerCell] setStringValue: PUNTAL(@"Status", @"Status")];
         NSTableColumn *c3 = [[[NSTableColumn alloc] initWithIdentifier: @"prog"] autorelease];
-        [c3 setWidth: 90.0]; [[c3 headerCell] setStringValue: @"Progress"];
+        [c3 setWidth: 90.0]; [[c3 headerCell] setStringValue: PUNTAL(@"Progress", @"Progress")];
         [downloadsTable addTableColumn: c1]; [downloadsTable addTableColumn: c2]; [downloadsTable addTableColumn: c3];
         [downloadsTable setDataSource: self]; [downloadsTable setDelegate: self];
         [sv setDocumentView: downloadsTable];
 
         NSButton *openBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(10, 10, 120, 26)] autorelease];
-        [openBtn setTitle: @"Open Folder"]; [openBtn setTarget: self]; [openBtn setAction: @selector(actionRevealDownloadsDir:)];
+        [openBtn setTitle: PUNTAL(@"Open Folder", @"Open Folder")]; [openBtn setTarget: self]; [openBtn setAction: @selector(actionRevealDownloadsDir:)];
         NSButton *canBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(138, 10, 120, 26)] autorelease];
-        [canBtn setTitle: @"Cancel Selected"]; [canBtn setTarget: self]; [canBtn setAction: @selector(actionCancelDownload:)];
+        [canBtn setTitle: PUNTAL(@"Cancel Selected", @"Cancel Selected")]; [canBtn setTarget: self]; [canBtn setAction: @selector(actionCancelDownload:)];
         [cv addSubview: sv]; [cv addSubview: openBtn]; [cv addSubview: canBtn];
     }
     if (downloadsTable) [downloadsTable reloadData];
@@ -3764,7 +3764,7 @@ static NSColor *puntaWebAccentColor(void)
                       styleMask: NSTitledWindowMask | NSClosableWindowMask | NSResizableWindowMask
                         backing: NSBackingStoreBuffered
                           defer: NO];
-        [bmWin setTitle: @"Bookmarks Manager — Web"];
+        [bmWin setTitle: PUNTAL(@"Bookmarks Manager — Web", @"Bookmarks Manager — Web")];
         [bmWin setReleasedWhenClosed: YES];
         [bmWin setDelegate: self];
         NSView *cv = [bmWin contentView];
@@ -3774,7 +3774,7 @@ static NSColor *puntaWebAccentColor(void)
         bmTable = [[NSTableView alloc] initWithFrame: [[sv contentView] bounds]];
         [bmTable setTag: 104];
         NSTableColumn *c1 = [[[NSTableColumn alloc] initWithIdentifier: @"title"] autorelease];
-        [c1 setWidth: 200.0]; [[c1 headerCell] setStringValue: @"Title"];
+        [c1 setWidth: 200.0]; [[c1 headerCell] setStringValue: PUNTAL(@"Title", @"Title")];
         NSTableColumn *c2 = [[[NSTableColumn alloc] initWithIdentifier: @"url"] autorelease];
         [c2 setWidth: 310.0]; [[c2 headerCell] setStringValue: @"URL"];
         [bmTable addTableColumn: c1]; [bmTable addTableColumn: c2];
@@ -3784,7 +3784,7 @@ static NSColor *puntaWebAccentColor(void)
         [sv setDocumentView: bmTable];
 
         NSButton *delBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(10, 10, 120, 26)] autorelease];
-        [delBtn setTitle: @"Delete Selected"]; [delBtn setTarget: self]; [delBtn setAction: @selector(actionDeleteBookmarkRow:)];
+        [delBtn setTitle: PUNTAL(@"Delete Selected", @"Delete Selected")]; [delBtn setTarget: self]; [delBtn setAction: @selector(actionDeleteBookmarkRow:)];
         [cv addSubview: sv]; [cv addSubview: delBtn];
     }
     [bmTable reloadData];

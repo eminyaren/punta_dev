@@ -5,11 +5,19 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+static void writeDomainVal(NSString *domain, NSString *key, id val)
+{
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithDictionary:
+        ([ud persistentDomainForName: domain] ?: [NSDictionary dictionary])];
+    if (val) [d setObject: val forKey: key];
+    [ud setPersistentDomain: d forName: domain];
+    [ud synchronize];
+}
+
 static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
 {
-    NSString *cmd = [NSString stringWithFormat: @"defaults write %@ %@ %@ >/dev/null 2>&1",
-                     domain, key, (val ? @"YES" : @"NO")];
-    system([cmd UTF8String]);
+    writeDomainVal(domain, key, [NSNumber numberWithBool: val]);
 }
 
 @interface PuntaDesktopUIPane : NSPreferencePane
@@ -17,6 +25,7 @@ static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
     NSSlider      *sizeSlider;
     NSTextField   *sizeLabel;
     NSPopUpButton *dblPopup;
+    int            lastDockSize;
 }
 @end
 
@@ -25,42 +34,68 @@ static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
 - (NSString *) mainNibName { return nil; }
 - (NSImage *) icon { return makePuntaPaneIcon(0.18, 0.36, 0.85); }
 
+- (int) _readSavedDockSize
+{
+    [NSUserDefaults resetStandardUserDefaults];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud synchronize];
+    NSDictionary *dockDom = [ud persistentDomainForName: @"Dock"];
+    int curSz = [[dockDom objectForKey: @"DockIconSize"] intValue];
+    if (curSz < 28 || curSz > 72) curSz = 40;
+    return curSz;
+}
+
+- (void) willSelect
+{
+    if (sizeSlider && sizeLabel) {
+        int curSz = [self _readSavedDockSize];
+        lastDockSize = curSz;
+        [sizeSlider setIntValue: curSz];
+        [sizeLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"DockIconSizeFmt", @"Dock Icon Size: %d px"), curSz]];
+    }
+}
+
 - (NSView *) loadMainView
 {
     NSView *v = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 500, 320)] autorelease];
     NSTabView *tabs = [[[NSTabView alloc] initWithFrame: NSMakeRect(12, 12, 476, 296)] autorelease];
 
+    [NSUserDefaults resetStandardUserDefaults];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud synchronize];
     NSDictionary *dockDom = [ud persistentDomainForName: @"Dock"];
     NSDictionary *barDom  = [ud persistentDomainForName: @"MenuServer"];
 
     /* Tab 1: Dock & Windows */
     NSTabViewItem *t1 = [[[NSTabViewItem alloc] initWithIdentifier: @"dock"] autorelease];
-    [t1 setLabel: @"Dock & Windows"];
+    [t1 setLabel: PUNTAL(@"Dock & Windows", @"Dock & Windows")];
     NSView *v1 = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 460, 260)] autorelease];
 
-    NSInteger curSz = [[dockDom objectForKey: @"DockIconSize"] integerValue];
-    if (curSz < 24 || curSz > 72) curSz = 40;
+    int curSz = [[dockDom objectForKey: @"DockIconSize"] intValue];
+    if (curSz < 28 || curSz > 72) curSz = 40;
+    lastDockSize = curSz;
 
-    sizeLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 212, 180, 20)] autorelease];
-    [sizeLabel setStringValue: [NSString stringWithFormat: @"Dock Icon Size: %ld px", (long)curSz]];
+    sizeLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 212, 195, 20)] autorelease];
+    [sizeLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"DockIconSizeFmt", @"Dock Icon Size: %d px"), curSz]];
     [sizeLabel setBezeled: NO]; [sizeLabel setDrawsBackground: NO]; [sizeLabel setEditable: NO];
     [v1 addSubview: sizeLabel];
 
-    sizeSlider = [[[NSSlider alloc] initWithFrame: NSMakeRect(200, 208, 220, 24)] autorelease];
+    sizeSlider = [[[NSSlider alloc] initWithFrame: NSMakeRect(220, 208, 220, 24)] autorelease];
     [sizeSlider setMinValue: 28.0]; [sizeSlider setMaxValue: 72.0];
-    [sizeSlider setIntValue: (int)curSz];
-    [sizeSlider setContinuous: NO];
+    [sizeSlider setIntValue: curSz];
+    [sizeSlider setContinuous: YES];
     [sizeSlider setTarget: self]; [sizeSlider setAction: @selector(onDockSizeSlider:)];
     [v1 addSubview: sizeSlider];
 
-    NSTextField *dl = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 166, 210, 20)] autorelease];
-    [dl setStringValue: @"Double-click a window's title bar to:"];
+    NSTextField *dl = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 166, 256, 20)] autorelease];
+    [dl setStringValue: PUNTAL(@"Double-click a window's title bar to:", @"Double-click a window's title bar to:")];
     [dl setBezeled: NO]; [dl setDrawsBackground: NO]; [dl setEditable: NO];
     [v1 addSubview: dl];
 
-    dblPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(236, 164, 150, 24) pullsDown: NO] autorelease];
-    [dblPopup addItemsWithTitles: [NSArray arrayWithObjects: @"WindowShade", @"Zoom (Maximize)", nil]];
+    dblPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(280, 164, 168, 24) pullsDown: NO] autorelease];
+    [dblPopup addItemsWithTitles: [NSArray arrayWithObjects:
+        PUNTAL(@"WindowShade", @"WindowShade"),
+        PUNTAL(@"Zoom (Maximize)", @"Zoom (Maximize)"), nil]];
     NSString *dblCur = [ud stringForKey: @"PuntaTitlebarDblClick"];
     if ([dblCur isEqualToString: @"zoom"]) [dblPopup selectItemAtIndex: 1];
     [dblPopup setTarget: self]; [dblPopup setAction: @selector(onDblChanged:)];
@@ -68,14 +103,14 @@ static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
 
     NSButton *cbAutoHide = [[[NSButton alloc] initWithFrame: NSMakeRect(20, 124, 340, 22)] autorelease];
     [cbAutoHide setButtonType: NSSwitchButton];
-    [cbAutoHide setTitle: @"Automatically hide and show the Dock"];
+    [cbAutoHide setTitle: PUNTAL(@"Automatically hide and show the Dock", @"Automatically hide and show the Dock")];
     [cbAutoHide setState: ([[dockDom objectForKey: @"DockAutoHide"] boolValue] ? NSOnState : NSOffState)];
     [cbAutoHide setTarget: self]; [cbAutoHide setAction: @selector(onDockAutoHide:)];
     [v1 addSubview: cbAutoHide];
 
     NSButton *cbLbl = [[[NSButton alloc] initWithFrame: NSMakeRect(20, 94, 340, 22)] autorelease];
     [cbLbl setButtonType: NSSwitchButton];
-    [cbLbl setTitle: @"Hide application labels in Dock"];
+    [cbLbl setTitle: PUNTAL(@"Hide application labels in Dock", @"Hide application labels in Dock")];
     [cbLbl setState: ([[dockDom objectForKey: @"DockHideLabels"] boolValue] ? NSOnState : NSOffState)];
     [cbLbl setTarget: self]; [cbLbl setAction: @selector(onDockLabels:)];
     [v1 addSubview: cbLbl];
@@ -85,7 +120,7 @@ static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
 
     /* Tab 2: Menu Bar */
     NSTabViewItem *t2 = [[[NSTabViewItem alloc] initWithIdentifier: @"bar"] autorelease];
-    [t2 setLabel: @"Menu Bar"];
+    [t2 setLabel: PUNTAL(@"Menu Bar", @"Menu Bar")];
     NSView *v2 = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 460, 260)] autorelease];
 
     NSArray *barToggles = [NSArray arrayWithObjects:
@@ -166,9 +201,10 @@ static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
 - (void) onDockSizeSlider: (id)sender
 {
     int sz = [sizeSlider intValue];
-    [sizeLabel setStringValue: [NSString stringWithFormat: @"Dock Icon Size: %d px", sz]];
-    NSString *cmd = [NSString stringWithFormat: @"defaults write Dock DockIconSize %d >/dev/null 2>&1", sz];
-    system([cmd UTF8String]);
+    [sizeLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"DockIconSizeFmt", @"Dock Icon Size: %d px"), sz]];
+    if (sz == lastDockSize) return;
+    lastDockSize = sz;
+    writeDomainVal(@"Dock", @"DockIconSize", [NSNumber numberWithInt: sz]);
     [[NSDistributedNotificationCenter defaultCenter]
         postNotificationName: @"PuntaDockSettingsChanged"
                       object: [NSString stringWithFormat: @"%d", sz]];

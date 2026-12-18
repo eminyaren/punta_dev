@@ -1,3 +1,4 @@
+#import "../../PuntaKit/PuntaLocalize.h"
 #import <AppKit/AppKit.h>
 #import <PreferencePanes/PreferencePanes.h>
 #import "../PuntaPrefIcon.h"
@@ -39,7 +40,7 @@
     NSView *v = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 500, 320)] autorelease];
 
     NSTextField *hdr = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 282, 460, 22)] autorelease];
-    [hdr setStringValue: @"Mouse & Pointer"];
+    [hdr setStringValue: PUNTAL(@"Mouse & Pointer", @"Mouse & Pointer")];
     [hdr setFont: [NSFont boldSystemFontOfSize: 13.0]];
     [hdr setBezeled: NO]; [hdr setDrawsBackground: NO]; [hdr setEditable: NO];
     [v addSubview: hdr];
@@ -54,13 +55,13 @@
 
     naturalBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(20, 246, 280, 22)] autorelease];
     [naturalBtn setButtonType: NSSwitchButton];
-    [naturalBtn setTitle: @"Scroll direction: Natural"];
+    [naturalBtn setTitle: PUNTAL(@"Scroll direction: Natural", @"Scroll direction: Natural")];
     [naturalBtn setState: (natSaved ? NSOnState : NSOffState)];
     [naturalBtn setTarget: self]; [naturalBtn setAction: @selector(onNaturalChanged:)];
     [v addSubview: naturalBtn];
 
     speedLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 206, 210, 20)] autorelease];
-    [speedLabel setStringValue: [NSString stringWithFormat: @"Tracking speed: %ldx", (long)spSaved]];
+    [speedLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Tracking speed: %ldx", @"Tracking speed: %ldx"), (long)spSaved]];
     [speedLabel setBezeled: NO]; [speedLabel setDrawsBackground: NO]; [speedLabel setEditable: NO];
     [v addSubview: speedLabel];
 
@@ -72,7 +73,7 @@
     [v addSubview: speedSlider];
 
     dblLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(260, 206, 220, 20)] autorelease];
-    [dblLabel setStringValue: [NSString stringWithFormat: @"Double-Click speed: %ld ms", (long)dcSaved]];
+    [dblLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Double-Click speed: %ld ms", @"Double-Click speed: %ld ms"), (long)dcSaved]];
     [dblLabel setBezeled: NO]; [dblLabel setDrawsBackground: NO]; [dblLabel setEditable: NO];
     [v addSubview: dblLabel];
 
@@ -84,19 +85,19 @@
     [v addSubview: dblSlider];
 
     NSBox *btnBox = [[[NSBox alloc] initWithFrame: NSMakeRect(20, 56, 240, 102)] autorelease];
-    [btnBox setTitle: @"Primary mouse button"];
+    [btnBox setTitle: PUNTAL(@"Primary mouse button", @"Primary mouse button")];
     NSView *bv = [btnBox contentView];
 
     leftRadio = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 42, 180, 22)] autorelease];
     [leftRadio setButtonType: NSRadioButton];
-    [leftRadio setTitle: @"Left (Standard)"];
+    [leftRadio setTitle: PUNTAL(@"Left (Standard)", @"Left (Standard)")];
     [leftRadio setState: (!lhSaved ? NSOnState : NSOffState)];
     [leftRadio setTarget: self]; [leftRadio setAction: @selector(onPrimaryChanged:)];
     [bv addSubview: leftRadio];
 
     rightRadio = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 14, 180, 22)] autorelease];
     [rightRadio setButtonType: NSRadioButton];
-    [rightRadio setTitle: @"Right (Left-Handed)"];
+    [rightRadio setTitle: PUNTAL(@"Right (Left-Handed)", @"Right (Left-Handed)")];
     [rightRadio setState: (lhSaved ? NSOnState : NSOffState)];
     [rightRadio setTarget: self]; [rightRadio setAction: @selector(onPrimaryChanged:)];
     [bv addSubview: rightRadio];
@@ -119,7 +120,7 @@
 - (void) onSpeedChanged: (id)sender
 {
     int sp = [speedSlider intValue];
-    [speedLabel setStringValue: [NSString stringWithFormat: @"Tracking speed: %dx", sp]];
+    [speedLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Tracking speed: %dx", @"Tracking speed: %dx"), sp]];
     NSString *cmd = [NSString stringWithFormat:
         @"defaults write NSGlobalDomain PuntaPointerSpeed -int %d && xset m %d 4 >/dev/null 2>&1", sp, sp];
     system([cmd UTF8String]);
@@ -128,7 +129,7 @@
 - (void) onDblChanged: (id)sender
 {
     int ms = [dblSlider intValue];
-    [dblLabel setStringValue: [NSString stringWithFormat: @"Double-Click speed: %d ms", ms]];
+    [dblLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"Double-Click speed: %d ms", @"Double-Click speed: %d ms"), ms]];
     NSString *cmd = [NSString stringWithFormat:
         @"defaults write NSGlobalDomain PuntaDoubleClickMs -int %d >/dev/null 2>&1", ms];
     system([cmd UTF8String]);

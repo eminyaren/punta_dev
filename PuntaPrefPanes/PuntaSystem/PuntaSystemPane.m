@@ -115,11 +115,11 @@ static NSString *puntaParseLsblkField(NSString *line, NSString *key)
 
     /* TAB 1: Overview & Startup */
     NSTabViewItem *t1 = [[[NSTabViewItem alloc] initWithIdentifier: @"overview"] autorelease];
-    [t1 setLabel: @"Overview & Startup"];
+    [t1 setLabel: PUNTAL(@"Overview & Startup", @"Overview & Startup")];
     NSView *v1 = [t1 view];
 
     NSTextField *hdr = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 268, 460, 22)] autorelease];
-    [hdr setStringValue: @"Punta OS System Overview"];
+    [hdr setStringValue: PUNTAL(@"Punta OS System Overview", @"Punta OS System Overview")];
     [hdr setFont: [NSFont boldSystemFontOfSize: 13.0]];
     [hdr setBezeled: NO]; [hdr setDrawsBackground: NO]; [hdr setEditable: NO];
     [v1 addSubview: hdr];
@@ -148,7 +148,7 @@ static NSString *puntaParseLsblkField(NSString *line, NSString *key)
     [v1 addSubview: info];
 
     NSTextField *h2 = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 138, 460, 22)] autorelease];
-    [h2 setStringValue: @"Startup Applications (on Punta Session Launch)"];
+    [h2 setStringValue: PUNTAL(@"Startup Applications (on Punta Session Launch)", @"Startup Applications (on Punta Session Launch)")];
     [h2 setFont: [NSFont boldSystemFontOfSize: 13.0]];
     [h2 setBezeled: NO]; [h2 setDrawsBackground: NO]; [h2 setEditable: NO];
     [v1 addSubview: h2];
@@ -156,19 +156,19 @@ static NSString *puntaParseLsblkField(NSString *line, NSString *key)
     NSString *saved = capSys(@"defaults read NSGlobalDomain PuntaStartupApps 2>/dev/null");
 
     cbWeb = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 108, 240, 22)] autorelease];
-    [cbWeb setButtonType: NSSwitchButton]; [cbWeb setTitle: @"Launch Web Browser"];
+    [cbWeb setButtonType: NSSwitchButton]; [cbWeb setTitle: PUNTAL(@"Launch Web Browser", @"Launch Web Browser")];
     [cbWeb setState: ([saved rangeOfString: @"Web"].location != NSNotFound ? NSOnState : NSOffState)];
     [cbWeb setTarget: self]; [cbWeb setAction: @selector(onToggleStartup:)];
     [v1 addSubview: cbWeb];
 
     cbTerm = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 82, 240, 22)] autorelease];
-    [cbTerm setButtonType: NSSwitchButton]; [cbTerm setTitle: @"Launch Terminal"];
+    [cbTerm setButtonType: NSSwitchButton]; [cbTerm setTitle: PUNTAL(@"Launch Terminal", @"Launch Terminal")];
     [cbTerm setState: ([saved rangeOfString: @"Terminal"].location != NSNotFound ? NSOnState : NSOffState)];
     [cbTerm setTarget: self]; [cbTerm setAction: @selector(onToggleStartup:)];
     [v1 addSubview: cbTerm];
 
     cbPrefs = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 56, 240, 22)] autorelease];
-    [cbPrefs setButtonType: NSSwitchButton]; [cbPrefs setTitle: @"Launch System Settings"];
+    [cbPrefs setButtonType: NSSwitchButton]; [cbPrefs setTitle: PUNTAL(@"Launch System Settings", @"Launch System Settings")];
     [cbPrefs setState: (([saved rangeOfString: @"Settings"].location != NSNotFound || [saved rangeOfString: @"SystemPreferences"].location != NSNotFound) ? NSOnState : NSOffState)];
     [cbPrefs setTarget: self]; [cbPrefs setAction: @selector(onToggleStartup:)];
     [v1 addSubview: cbPrefs];
@@ -176,7 +176,7 @@ static NSString *puntaParseLsblkField(NSString *line, NSString *key)
 
     /* TAB 2: Disks & Volumes */
     NSTabViewItem *t2 = [[[NSTabViewItem alloc] initWithIdentifier: @"disks"] autorelease];
-    [t2 setLabel: @"Disks & Volumes"];
+    [t2 setLabel: PUNTAL(@"Disks & Volumes", @"Disks & Volumes")];
     NSView *v2 = [t2 view];
 
     NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(14, 72, 474, 218)] autorelease];
@@ -207,22 +207,22 @@ static NSString *puntaParseLsblkField(NSString *line, NSString *key)
     [v2 addSubview: sv];
 
     mountBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(14, 34, 86, 26)] autorelease];
-    [mountBtn setTitle: @"Mount"];
+    [mountBtn setTitle: PUNTAL(@"Mount", @"Mount")];
     [mountBtn setTarget: self]; [mountBtn setAction: @selector(onMountDisk:)];
     [v2 addSubview: mountBtn];
 
     unmountBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(108, 34, 96, 26)] autorelease];
-    [unmountBtn setTitle: @"Unmount"];
+    [unmountBtn setTitle: PUNTAL(@"Unmount", @"Unmount")];
     [unmountBtn setTarget: self]; [unmountBtn setAction: @selector(onUnmountDisk:)];
     [v2 addSubview: unmountBtn];
 
     formatBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(212, 34, 96, 26)] autorelease];
-    [formatBtn setTitle: @"Format..."];
+    [formatBtn setTitle: PUNTAL(@"Format...", @"Format...")];
     [formatBtn setTarget: self]; [formatBtn setAction: @selector(onFormatDisk:)];
     [v2 addSubview: formatBtn];
 
     NSButton *refBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(402, 34, 86, 26)] autorelease];
-    [refBtn setTitle: @"Refresh"];
+    [refBtn setTitle: PUNTAL(@"Refresh", @"Refresh")];
     [refBtn setTarget: self]; [refBtn setAction: @selector(onRefreshDisks:)];
     [v2 addSubview: refBtn];
 
@@ -277,8 +277,8 @@ static NSString *puntaParseLsblkField(NSString *line, NSString *key)
         rc = puntaRunPrivileged([NSString stringWithFormat: @"mkdir -p %@ && mount -- %@ %@", qVol, qDev, qVol]);
     }
     [diskStatusLabel setStringValue: (rc == 0)
-        ? [NSString stringWithFormat: @"Mounted %@", dev]
-        : [NSString stringWithFormat: @"Failed to mount %@", dev]];
+        ? [NSString stringWithFormat: PUNTAL(@"Mounted %@", @"Mounted %@"), dev]
+        : [NSString stringWithFormat: PUNTAL(@"Failed to mount %@", @"Failed to mount %@"), dev]];
     [[NSDistributedNotificationCenter defaultCenter] postNotificationName: @"PuntaDesktopReload" object: nil];
     [self _reloadDisks];
 }
@@ -296,8 +296,8 @@ static NSString *puntaParseLsblkField(NSString *line, NSString *key)
         rc = puntaRunPrivileged([NSString stringWithFormat: @"umount -- %@", qDev]);
     }
     [diskStatusLabel setStringValue: (rc == 0)
-        ? [NSString stringWithFormat: @"Unmounted %@", dev]
-        : [NSString stringWithFormat: @"Failed to unmount %@ (device busy?)", dev]];
+        ? [NSString stringWithFormat: PUNTAL(@"Unmounted %@", @"Unmounted %@"), dev]
+        : [NSString stringWithFormat: PUNTAL(@"Failed to unmount %@ (device busy?)", @"Failed to unmount %@ (device busy?)"), dev]];
     [[NSDistributedNotificationCenter defaultCenter] postNotificationName: @"PuntaDesktopReload" object: nil];
     [self _reloadDisks];
 }

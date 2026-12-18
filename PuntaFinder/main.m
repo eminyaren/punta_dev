@@ -385,25 +385,26 @@ static void puntaShowGetInfoForPath(NSString *path)
             volAvailStr = puntaFormatBytes(avail);
             volUsedStr  = puntaFormatBytes(used);
         } else {
-            volCapStr = @"Unknown";
-            volAvailStr = @"Unknown";
-            volUsedStr = @"Unknown";
+            volCapStr = PUNTAL(@"Unknown", @"Unknown");
+            volAvailStr = PUNTAL(@"Unknown", @"Unknown");
+            volUsedStr = PUNTAL(@"Unknown", @"Unknown");
         }
     } else {
         [PuntaCopyJob measurePath: path bytes: &totalBytes items: &itemCount];
+        NSUInteger enclosedItems = (isDir && itemCount > 0) ? (itemCount - 1) : itemCount;
         sizeStr = isDir
-            ? [NSString stringWithFormat: @"%@ (%llu bytes, %lu items)", puntaFormatBytes(totalBytes), totalBytes, (unsigned long)itemCount]
-            : [NSString stringWithFormat: @"%@ (%llu bytes)", puntaFormatBytes(totalBytes), totalBytes];
+            ? [NSString stringWithFormat: PUNTAL(@"FolderSizeFmt", @"%@ (%llu bytes, %lu items)"), puntaFormatBytes(totalBytes), totalBytes, (unsigned long)enclosedItems]
+            : [NSString stringWithFormat: PUNTAL(@"FileSizeFmt", @"%@ (%llu bytes)"), puntaFormatBytes(totalBytes), totalBytes];
     }
 
-    NSString *kind = @"Document";
-    if (isVolume) kind = @"Volume / Disk";
-    else if (S_ISLNK(st.st_mode)) kind = @"Symbolic Link";
-    else if ([path hasSuffix: @".app"]) kind = @"Application";
-    else if (isDir) kind = @"Folder";
+    NSString *kind = PUNTAL(@"Document", @"Document");
+    if (isVolume) kind = PUNTAL(@"Volume / Disk", @"Volume / Disk");
+    else if (S_ISLNK(st.st_mode)) kind = PUNTAL(@"Symbolic Link", @"Symbolic Link");
+    else if ([path hasSuffix: @".app"]) kind = PUNTAL(@"Application", @"Application");
+    else if (isDir) kind = PUNTAL(@"Folder", @"Folder");
     else {
         NSString *ext = [[path pathExtension] uppercaseString];
-        if ([ext length] > 0) kind = [NSString stringWithFormat: @"%@ File", ext];
+        if ([ext length] > 0) kind = [NSString stringWithFormat: PUNTAL(@"ExtFileFmt", @"%@ File"), ext];
     }
 
     struct passwd *pw = getpwuid(st.st_uid);
@@ -440,7 +441,7 @@ static void puntaShowGetInfoForPath(NSString *path)
                       defer: NO];
     iw->infoPath = [path copy];
     iw->isDir = isDir;
-    [iw setTitle: [NSString stringWithFormat: @"%@ Info", [path lastPathComponent]]];
+    [iw setTitle: [NSString stringWithFormat: PUNTAL(@"InfoWinTitleFmt", @"%@ Info"), [path lastPathComponent]]];
 
     NSView *cv = [iw contentView];
     NSTextField *hdr = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, h - 38, w - 32, 22)] autorelease];
@@ -450,25 +451,26 @@ static void puntaShowGetInfoForPath(NSString *path)
     [hdr setStringValue: [path lastPathComponent]];
     [cv addSubview: hdr];
 
+    NSString *permRowTitle = PUNTAL(@"Permissions:", @"Permissions:");
     NSMutableArray *rows = [NSMutableArray array];
-    [rows addObject: [NSArray arrayWithObjects: @"Kind:", kind, nil]];
+    [rows addObject: [NSArray arrayWithObjects: PUNTAL(@"Kind:", @"Kind:"), kind, nil]];
     if (isVolume) {
-        [rows addObject: [NSArray arrayWithObjects: @"Capacity:", volCapStr, nil]];
-        [rows addObject: [NSArray arrayWithObjects: @"Available:", volAvailStr, nil]];
-        [rows addObject: [NSArray arrayWithObjects: @"Used:", volUsedStr, nil]];
+        [rows addObject: [NSArray arrayWithObjects: PUNTAL(@"Capacity:", @"Capacity:"), volCapStr, nil]];
+        [rows addObject: [NSArray arrayWithObjects: PUNTAL(@"Available:", @"Available:"), volAvailStr, nil]];
+        [rows addObject: [NSArray arrayWithObjects: PUNTAL(@"Used:", @"Used:"), volUsedStr, nil]];
     } else {
-        [rows addObject: [NSArray arrayWithObjects: @"Size:", sizeStr, nil]];
+        [rows addObject: [NSArray arrayWithObjects: PUNTAL(@"Size:", @"Size:"), sizeStr, nil]];
     }
-    [rows addObject: [NSArray arrayWithObjects: @"Where:", [path stringByDeletingLastPathComponent], nil]];
-    [rows addObject: [NSArray arrayWithObjects: @"Modified:", modStr, nil]];
-    [rows addObject: [NSArray arrayWithObjects: @"Owner:", ownerStr, nil]];
-    [rows addObject: [NSArray arrayWithObjects: @"Permissions:", permStr, nil]];
+    [rows addObject: [NSArray arrayWithObjects: PUNTAL(@"Where:", @"Where:"), [path stringByDeletingLastPathComponent], nil]];
+    [rows addObject: [NSArray arrayWithObjects: PUNTAL(@"Modified:", @"Modified:"), modStr, nil]];
+    [rows addObject: [NSArray arrayWithObjects: PUNTAL(@"Owner:", @"Owner:"), ownerStr, nil]];
+    [rows addObject: [NSArray arrayWithObjects: permRowTitle, permStr, nil]];
 
     CGFloat ry = h - 72.0;
     NSUInteger ri;
     for (ri = 0; ri < [rows count]; ri++) {
         NSArray *pair = [rows objectAtIndex: ri];
-        NSTextField *kl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, ry, 92, 18)] autorelease];
+        NSTextField *kl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, ry, 96, 18)] autorelease];
         [kl setBezeled: NO]; [kl setDrawsBackground: NO];
         [kl setEditable: NO]; [kl setSelectable: NO];
         [kl setAlignment: NSRightTextAlignment];
@@ -477,13 +479,13 @@ static void puntaShowGetInfoForPath(NSString *path)
         [kl setStringValue: [pair objectAtIndex: 0]];
         [cv addSubview: kl];
 
-        NSTextField *vl = [[[NSTextField alloc] initWithFrame: NSMakeRect(116, ry, w - 132, 18)] autorelease];
+        NSTextField *vl = [[[NSTextField alloc] initWithFrame: NSMakeRect(120, ry, w - 136, 18)] autorelease];
         [vl setBezeled: NO]; [vl setDrawsBackground: NO];
         [vl setEditable: NO]; [vl setSelectable: NO];
         [vl setFont: [NSFont systemFontOfSize: 11.5]];
         [vl setStringValue: [pair objectAtIndex: 1]];
         [cv addSubview: vl];
-        if ([[pair objectAtIndex: 0] isEqualToString: @"Permissions:"]) {
+        if ([[pair objectAtIndex: 0] isEqualToString: permRowTitle]) {
             iw->permLabel = vl;
         }
         ry -= 26.0;
@@ -491,12 +493,18 @@ static void puntaShowGetInfoForPath(NSString *path)
 
     /* Interactive Permissions Matrix */
     NSBox *permBox = [[[NSBox alloc] initWithFrame: NSMakeRect(16, 48, w - 32, 118)] autorelease];
-    [permBox setTitle: @"Sharing & Permissions"];
+    [permBox setTitle: PUNTAL(@"Sharing & Permissions", @"Sharing & Permissions")];
     [permBox setTitleFont: [NSFont boldSystemFontOfSize: 11.0]];
     [cv addSubview: permBox];
 
-    NSArray *whoLabels = [NSArray arrayWithObjects: @"Owner:", @"Group:", @"Others:", nil];
-    NSArray *permNames = [NSArray arrayWithObjects: @"Read", @"Write", @"Exec", nil];
+    NSArray *whoLabels = [NSArray arrayWithObjects:
+        PUNTAL(@"Owner:", @"Owner:"),
+        PUNTAL(@"Group:", @"Group:"),
+        PUNTAL(@"Others:", @"Others:"), nil];
+    NSArray *permNames = [NSArray arrayWithObjects:
+        PUNTAL(@"Read", @"Read"),
+        PUNTAL(@"Write", @"Write"),
+        PUNTAL(@"Exec", @"Exec"), nil];
     static const mode_t bitMask[9] = {
         S_IRUSR, S_IWUSR, S_IXUSR,
         S_IRGRP, S_IWGRP, S_IXGRP,
@@ -505,14 +513,14 @@ static void puntaShowGetInfoForPath(NSString *path)
     int rIdx, cIdx;
     for (rIdx = 0; rIdx < 3; rIdx++) {
         CGFloat py = 74.0 - rIdx * 22.0;
-        NSTextField *wl = [[[NSTextField alloc] initWithFrame: NSMakeRect(12, py, 64, 18)] autorelease];
+        NSTextField *wl = [[[NSTextField alloc] initWithFrame: NSMakeRect(12, py, 70, 18)] autorelease];
         [wl setBezeled: NO]; [wl setDrawsBackground: NO]; [wl setEditable: NO];
         [wl setFont: [NSFont boldSystemFontOfSize: 10.5]];
         [wl setStringValue: [whoLabels objectAtIndex: rIdx]];
         [permBox addSubview: wl];
         for (cIdx = 0; cIdx < 3; cIdx++) {
             int bi = rIdx * 3 + cIdx;
-            NSButton *cb = [[[NSButton alloc] initWithFrame: NSMakeRect(84 + cIdx * 76, py - 1, 70, 20)] autorelease];
+            NSButton *cb = [[[NSButton alloc] initWithFrame: NSMakeRect(86 + cIdx * 84, py - 1, 80, 20)] autorelease];
             [cb setButtonType: NSSwitchButton];
             [cb setTitle: [permNames objectAtIndex: cIdx]];
             [cb setFont: [NSFont systemFontOfSize: 10.5]];
@@ -524,21 +532,21 @@ static void puntaShowGetInfoForPath(NSString *path)
         }
     }
     if (isDir) {
-        iw->recCb = [[[NSButton alloc] initWithFrame: NSMakeRect(12, 6, 210, 20)] autorelease];
+        iw->recCb = [[[NSButton alloc] initWithFrame: NSMakeRect(12, 6, 224, 20)] autorelease];
         [iw->recCb setButtonType: NSSwitchButton];
-        [iw->recCb setTitle: @"Apply to enclosed items"];
+        [iw->recCb setTitle: PUNTAL(@"Apply to enclosed items", @"Apply to enclosed items")];
         [iw->recCb setFont: [NSFont systemFontOfSize: 10.0]];
         [iw->recCb setState: NSOffState];
         [permBox addSubview: iw->recCb];
     }
     NSButton *applyBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 116, 4, 72, 22)] autorelease];
-    [applyBtn setTitle: @"Apply"];
+    [applyBtn setTitle: PUNTAL(@"Apply", @"Apply")];
     [applyBtn setTarget: iw];
     [applyBtn setAction: @selector(onApplyPerms:)];
     [permBox addSubview: applyBtn];
 
     NSButton *okBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 96, 14, 80, 26)] autorelease];
-    [okBtn setTitle: @"OK"];
+    [okBtn setTitle: PUNTAL(@"OK", @"OK")];
     [okBtn setKeyEquivalent: @"\r"];
     [okBtn setTarget: iw];
     [okBtn setAction: @selector(onCloseBtn:)];
@@ -1011,10 +1019,10 @@ static void puntaHideDragGhost(void)
 
     NSMenu *m = [[[NSMenu alloc] initWithTitle: @"Sidebar"] autorelease];
     if (clickedPath && [clickedPath length] > 0) {
-        NSMenuItem *oMi = [m addItemWithTitle: @"Open" action: @selector(onSideOpen:) keyEquivalent: @""];
+        NSMenuItem *oMi = [m addItemWithTitle: PUNTAL(@"Open", @"Open") action: @selector(onSideOpen:) keyEquivalent: @""];
         [oMi setTarget: self]; [oMi setRepresentedObject: clickedPath];
 
-        NSMenuItem *iMi = [m addItemWithTitle: @"Get Info" action: @selector(onSideGetInfo:) keyEquivalent: @""];
+        NSMenuItem *iMi = [m addItemWithTitle: PUNTAL(@"Get Info", @"Get Info") action: @selector(onSideGetInfo:) keyEquivalent: @""];
         [iMi setTarget: self]; [iMi setRepresentedObject: clickedPath];
 
         if ([clickedKind isEqualToString: @"disk"] && ![clickedPath isEqualToString: @"/"]) {
@@ -1023,19 +1031,19 @@ static void puntaHideDragGhost(void)
             NSMenuItem *eMi = [m addItemWithTitle: ejTitle action: @selector(onSideEject:) keyEquivalent: @""];
             [eMi setTarget: self]; [eMi setRepresentedObject: clickedPath];
         } else if ([clickedKind isEqualToString: @"trash"]) {
-            NSMenuItem *tMi = [m addItemWithTitle: @"Empty Trash..." action: @selector(actionEmptyTrashGlobal:) keyEquivalent: @""];
+            NSMenuItem *tMi = [m addItemWithTitle: PUNTAL(@"Empty Trash...", @"Empty Trash...") action: @selector(actionEmptyTrashGlobal:) keyEquivalent: @""];
             [tMi setTarget: delegate];
         }
         [m addItem: [NSMenuItem separatorItem]];
     }
 
-    NSMenuItem *a1 = [m addItemWithTitle: @"Add Current Folder to Favorites" action: @selector(onSideAddCur:) keyEquivalent: @""];
+    NSMenuItem *a1 = [m addItemWithTitle: PUNTAL(@"Add Current Folder to Favorites", @"Add Current Folder to Favorites") action: @selector(onSideAddCur:) keyEquivalent: @""];
     [a1 setTarget: self];
-    NSMenuItem *a2 = [m addItemWithTitle: @"Choose Favorite Folder..." action: @selector(onSideChoose:) keyEquivalent: @""];
+    NSMenuItem *a2 = [m addItemWithTitle: PUNTAL(@"Choose Favorite Folder...", @"Choose Favorite Folder...") action: @selector(onSideChoose:) keyEquivalent: @""];
     [a2 setTarget: self];
     if (clickedPath && [clickedKind isEqualToString: @"fav"]) {
         [m addItem: [NSMenuItem separatorItem]];
-        NSMenuItem *a3 = [m addItemWithTitle: @"Remove from Favorites" action: @selector(onSideRem:) keyEquivalent: @""];
+        NSMenuItem *a3 = [m addItemWithTitle: PUNTAL(@"Remove from Favorites", @"Remove from Favorites") action: @selector(onSideRem:) keyEquivalent: @""];
         [a3 setTarget: self];
         [a3 setRepresentedObject: clickedPath];
     }
@@ -3885,7 +3893,7 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
         [self setNeedsDisplay: YES];
     }
 
-    NSMenu *m = [[[NSMenu alloc] initWithTitle: @"Finder"] autorelease];
+    NSMenu *m = [[[NSMenu alloc] initWithTitle: PUNTAL(@"Finder", @"Finder")] autorelease];
     if (ctxItem) {
         NSString *fp = [ctxItem objectForKey: @"fullPath"];
         BOOL isDir = [[ctxItem objectForKey: @"isDir"] boolValue];
@@ -4534,13 +4542,13 @@ static NSMutableArray *puntaBuildDirectoryEntries(NSString *dirPath, NSArray *na
     [tableView setRootPath: currentPath];
 
     if ([self isInTrash]) {
-        [trashBtn setTitle: @"Empty Trash"];
-        [trashBtn setToolTip: @"Empty Trash"];
+        [trashBtn setTitle: PUNTAL(@"Empty Trash", @"Empty Trash")];
+        [trashBtn setToolTip: PUNTAL(@"Empty Trash", @"Empty Trash")];
         [emptyTrashBarBtn setHidden: NO];
         [win setTitle: [NSString stringWithFormat: @"%@ — %@", PUNTAL(@"Trash", @"Trash"), PUNTAL(@"Lighthouse", @"Lighthouse")]];
     } else {
-        [trashBtn setTitle: @"Trash"];
-        [trashBtn setToolTip: @"Move to Trash"];
+        [trashBtn setTitle: PUNTAL(@"Trash", @"Trash")];
+        [trashBtn setToolTip: PUNTAL(@"Move to Trash", @"Move to Trash")];
         [emptyTrashBarBtn setHidden: YES];
         NSString *leaf = [currentPath lastPathComponent];
         if ([currentPath isEqualToString: @"/"]) leaf = @"Root Disk";
@@ -4754,7 +4762,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 /* Araç Çubuğu & Menü İşlemleri */
 - (void) actionViewDropdown: (id)sender
 {
-    NSMenu *m = [[[NSMenu alloc] initWithTitle: @"View"] autorelease];
+    NSMenu *m = [[[NSMenu alloc] initWithTitle: PUNTAL(@"View", @"View")] autorelease];
     NSInteger cur = [tableView viewMode];
     NSMenuItem *i0 = [m addItemWithTitle: (cur == 0 ? @"✓ Icons" : @"   Icons")
                                   action: @selector(actionViewIcons:)
@@ -4790,7 +4798,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 
 - (void) actionPathDropdown: (id)sender
 {
-    NSMenu *m = [[[NSMenu alloc] initWithTitle: @"Paths"] autorelease];
+    NSMenu *m = [[[NSMenu alloc] initWithTitle: PUNTAL(@"Paths", @"Paths")] autorelease];
     NSString *home = NSHomeDirectory();
     NSArray *quick = [NSArray arrayWithObjects:
         home,
@@ -5386,13 +5394,13 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     [cv addSubview: alwaysCb];
 
     NSButton *cancelBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(174, 14, 80, 26)] autorelease];
-    [cancelBtn setTitle: @"Cancel"];
+    [cancelBtn setTitle: PUNTAL(@"Cancel", @"Cancel")];
     [cancelBtn setKeyEquivalent: @"\033"];
     [cancelBtn setTarget: self]; [cancelBtn setAction: @selector(onOpenWithCancel:)];
     [cv addSubview: cancelBtn];
 
     NSButton *okBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(264, 14, 80, 26)] autorelease];
-    [okBtn setTitle: @"Open"];
+    [okBtn setTitle: PUNTAL(@"Open", @"Open")];
     [okBtn setKeyEquivalent: @"\r"];
     [okBtn setTarget: self]; [okBtn setAction: @selector(onOpenWithOK:)];
     [cv addSubview: okBtn];
@@ -5810,9 +5818,9 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
                                 action: @selector(actionDesktopChangeBg:)
                          keyEquivalent: @""] setTarget: self];
     } else {
-        [[viewMenuRef addItemWithTitle: @"as Icons"         action: @selector(actionViewIcons:)    keyEquivalent: @"1"] setTarget: self];
-        [[viewMenuRef addItemWithTitle: @"as List"          action: @selector(actionViewList:)     keyEquivalent: @"2"] setTarget: self];
-        [[viewMenuRef addItemWithTitle: @"as Detailed List" action: @selector(actionViewDetailed:) keyEquivalent: @"3"] setTarget: self];
+        [[viewMenuRef addItemWithTitle: PUNTAL(@"as Icons", @"as Icons")         action: @selector(actionViewIcons:)    keyEquivalent: @"1"] setTarget: self];
+        [[viewMenuRef addItemWithTitle: PUNTAL(@"as List", @"as List")          action: @selector(actionViewList:)     keyEquivalent: @"2"] setTarget: self];
+        [[viewMenuRef addItemWithTitle: PUNTAL(@"as Detailed List", @"as Detailed List") action: @selector(actionViewDetailed:) keyEquivalent: @"3"] setTarget: self];
         [[viewMenuRef addItemWithTitle: PUNTAL(@"as Columns", @"as Columns") action: @selector(actionViewColumns:) keyEquivalent: @"4"] setTarget: self];
     }
     [viewMenuRef addItem: [NSMenuItem separatorItem]];
@@ -5821,7 +5829,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
                                         keyEquivalent: @"."];
     [hidMi setTarget: self];
     [hidMi setState: [[NSUserDefaults standardUserDefaults] boolForKey: @"PuntaFinderShowHidden"] ? NSOnState : NSOffState];
-    [[viewMenuRef addItemWithTitle: @"Refresh" action: @selector(actionRefresh:) keyEquivalent: @"r"] setTarget: self];
+    [[viewMenuRef addItemWithTitle: PUNTAL(@"Refresh", @"Refresh") action: @selector(actionRefresh:) keyEquivalent: @"r"] setTarget: self];
     viewMenuIsDesktop = forDesktop;
 }
 
@@ -5895,32 +5903,32 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 
     [mainMenu setSubmenu: appMenu forItem: appItem];
 
-    NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];
-    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: @"File"] autorelease];
+    NSMenuItem *fileItem = [mainMenu addItemWithTitle: PUNTAL(@"File", @"File") action: NULL keyEquivalent: @""];
+    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"File", @"File")] autorelease];
     [[fileMenu addItemWithTitle: PUNTAL(@"New Lighthouse Window", @"New Lighthouse Window") action: @selector(actionNewFinderWindow:) keyEquivalent: @""] setTarget: self];
-    [[fileMenu addItemWithTitle: @"Close Window"      action: @selector(actionCloseWindow:)     keyEquivalent: @"w"] setTarget: self];
-    [[fileMenu addItemWithTitle: @"Open With..."      action: @selector(actionOpenWithSelection:) keyEquivalent: @""] setTarget: self];
+    [[fileMenu addItemWithTitle: PUNTAL(@"Close Window", @"Close Window")      action: @selector(actionCloseWindow:)     keyEquivalent: @"w"] setTarget: self];
+    [[fileMenu addItemWithTitle: PUNTAL(@"Open With...", @"Open With...")      action: @selector(actionOpenWithSelection:) keyEquivalent: @""] setTarget: self];
     [fileMenu addItem: [NSMenuItem separatorItem]];
-    [[fileMenu addItemWithTitle: @"New Folder"        action: @selector(actionNewFolder:)       keyEquivalent: @"n"] setTarget: self];
-    [[fileMenu addItemWithTitle: @"Get Info..."       action: @selector(actionGetInfo:)         keyEquivalent: @"i"] setTarget: self];
-    [[fileMenu addItemWithTitle: @"Duplicate"         action: @selector(actionDuplicate:)       keyEquivalent: @"d"] setTarget: self];
-    [[fileMenu addItemWithTitle: @"Move to Trash"     action: @selector(actionTrashOrEmpty:)    keyEquivalent: @""] setTarget: self];
-    [[fileMenu addItemWithTitle: @"Put Back"          action: @selector(actionPutBack:)         keyEquivalent: @""] setTarget: self];
+    [[fileMenu addItemWithTitle: PUNTAL(@"New Folder", @"New Folder")        action: @selector(actionNewFolder:)       keyEquivalent: @"n"] setTarget: self];
+    [[fileMenu addItemWithTitle: PUNTAL(@"Get Info...", @"Get Info...")       action: @selector(actionGetInfo:)         keyEquivalent: @"i"] setTarget: self];
+    [[fileMenu addItemWithTitle: PUNTAL(@"Duplicate", @"Duplicate")         action: @selector(actionDuplicate:)       keyEquivalent: @"d"] setTarget: self];
+    [[fileMenu addItemWithTitle: PUNTAL(@"Move to Trash", @"Move to Trash")     action: @selector(actionTrashOrEmpty:)    keyEquivalent: @""] setTarget: self];
+    [[fileMenu addItemWithTitle: PUNTAL(@"Put Back", @"Put Back")          action: @selector(actionPutBack:)         keyEquivalent: @""] setTarget: self];
     [fileMenu addItem: [NSMenuItem separatorItem]];
-    [[fileMenu addItemWithTitle: @"Add to Favorites"  action: @selector(sidebarAddCurrentToFavorites) keyEquivalent: @""] setTarget: self];
-    [[fileMenu addItemWithTitle: @"Open Trash"        action: @selector(actionOpenTrash:)       keyEquivalent: @""] setTarget: self];
-    [[fileMenu addItemWithTitle: @"Empty Trash..."    action: @selector(actionEmptyTrashGlobal:) keyEquivalent: @""] setTarget: self];
+    [[fileMenu addItemWithTitle: PUNTAL(@"Add to Favorites", @"Add to Favorites")  action: @selector(sidebarAddCurrentToFavorites) keyEquivalent: @""] setTarget: self];
+    [[fileMenu addItemWithTitle: PUNTAL(@"Open Trash", @"Open Trash")        action: @selector(actionOpenTrash:)       keyEquivalent: @""] setTarget: self];
+    [[fileMenu addItemWithTitle: PUNTAL(@"Empty Trash...", @"Empty Trash...")    action: @selector(actionEmptyTrashGlobal:) keyEquivalent: @""] setTarget: self];
     [mainMenu setSubmenu: fileMenu forItem: fileItem];
 
-    NSMenuItem *editItem = [mainMenu addItemWithTitle: @"Edit" action: NULL keyEquivalent: @""];
-    NSMenu *editMenu = [[[NSMenu alloc] initWithTitle: @"Edit"] autorelease];
-    [[editMenu addItemWithTitle: @"Cut"   action: @selector(actionCut:)   keyEquivalent: @"x"] setTarget: self];
-    [[editMenu addItemWithTitle: @"Copy"  action: @selector(actionCopy:)  keyEquivalent: @"c"] setTarget: self];
-    [[editMenu addItemWithTitle: @"Paste" action: @selector(actionPaste:) keyEquivalent: @"v"] setTarget: self];
+    NSMenuItem *editItem = [mainMenu addItemWithTitle: PUNTAL(@"Edit", @"Edit") action: NULL keyEquivalent: @""];
+    NSMenu *editMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"Edit", @"Edit")] autorelease];
+    [[editMenu addItemWithTitle: PUNTAL(@"Cut", @"Cut")   action: @selector(actionCut:)   keyEquivalent: @"x"] setTarget: self];
+    [[editMenu addItemWithTitle: PUNTAL(@"Copy", @"Copy")  action: @selector(actionCopy:)  keyEquivalent: @"c"] setTarget: self];
+    [[editMenu addItemWithTitle: PUNTAL(@"Paste", @"Paste") action: @selector(actionPaste:) keyEquivalent: @"v"] setTarget: self];
     [mainMenu setSubmenu: editMenu forItem: editItem];
 
-    NSMenuItem *viewItem = [mainMenu addItemWithTitle: @"View" action: NULL keyEquivalent: @""];
-    NSMenu *viewMenu = [[[NSMenu alloc] initWithTitle: @"View"] autorelease];
+    NSMenuItem *viewItem = [mainMenu addItemWithTitle: PUNTAL(@"View", @"View") action: NULL keyEquivalent: @""];
+    NSMenu *viewMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"View", @"View")] autorelease];
     viewMenuRef = viewMenu;
     [self _rebuildViewMenuForDesktop: ![self _isFinderWindowFocused]];
     [mainMenu setSubmenu: viewMenu forItem: viewItem];
@@ -5930,16 +5938,16 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     [vnc addObserver: self selector: @selector(_syncViewMenuForFocus:) name: NSWindowWillCloseNotification object: nil];
     [vnc addObserver: self selector: @selector(_syncViewMenuForFocus:) name: NSWindowDidMiniaturizeNotification object: nil];
 
-    NSMenuItem *goItem = [mainMenu addItemWithTitle: @"Go" action: NULL keyEquivalent: @""];
-    NSMenu *goMenu = [[[NSMenu alloc] initWithTitle: @"Go"] autorelease];
-    [[goMenu addItemWithTitle: @"Home"         action: @selector(actionGoHome:)      keyEquivalent: @"h"] setTarget: self];
-    [[goMenu addItemWithTitle: @"Applications" action: @selector(actionGoApps:)      keyEquivalent: @"A"] setTarget: self];
-    [[goMenu addItemWithTitle: @"Downloads"    action: @selector(actionGoDownloads:) keyEquivalent: @"d"] setTarget: self];
+    NSMenuItem *goItem = [mainMenu addItemWithTitle: PUNTAL(@"Go", @"Go") action: NULL keyEquivalent: @""];
+    NSMenu *goMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"Go", @"Go")] autorelease];
+    [[goMenu addItemWithTitle: PUNTAL(@"Home", @"Home")         action: @selector(actionGoHome:)      keyEquivalent: @"h"] setTarget: self];
+    [[goMenu addItemWithTitle: PUNTAL(@"Applications", @"Applications") action: @selector(actionGoApps:)      keyEquivalent: @"A"] setTarget: self];
+    [[goMenu addItemWithTitle: PUNTAL(@"Downloads", @"Downloads")    action: @selector(actionGoDownloads:) keyEquivalent: @"d"] setTarget: self];
     if ([puntaMountPointForPath(@"/mnt/puntashare") isEqualToString: @"/mnt/puntashare"]) {
-        [[goMenu addItemWithTitle: @"Punta Share" action: @selector(actionGoShare:)     keyEquivalent: @""] setTarget: self];
+        [[goMenu addItemWithTitle: PUNTAL(@"Punta Share", @"Punta Share") action: @selector(actionGoShare:)     keyEquivalent: @""] setTarget: self];
     }
-    [[goMenu addItemWithTitle: @"Root Disk" action: @selector(actionGoRoot:)      keyEquivalent: @""] setTarget: self];
-    [[goMenu addItemWithTitle: @"Trash"     action: @selector(actionOpenTrash:)   keyEquivalent: @""] setTarget: self];
+    [[goMenu addItemWithTitle: PUNTAL(@"Root Disk", @"Root Disk") action: @selector(actionGoRoot:)      keyEquivalent: @""] setTarget: self];
+    [[goMenu addItemWithTitle: PUNTAL(@"Trash", @"Trash")     action: @selector(actionOpenTrash:)   keyEquivalent: @""] setTarget: self];
     [goMenu addItem: [NSMenuItem separatorItem]];
     [[goMenu addItemWithTitle: PUNTAL(@"Connect to Server...", @"Connect to Server...") action: @selector(actionConnectToServer:) keyEquivalent: @"k"] setTarget: self];
     [mainMenu setSubmenu: goMenu forItem: goItem];
@@ -6038,15 +6046,15 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 
     /* Üst Araç Çubuğu (Düz Simgesel Düğmeler) */
     PuntaFlatIconButton *bBack = [[[PuntaFlatIconButton alloc] initWithFrame: NSMakeRect(6, ty, 26, 26) kind: 0 target: self action: @selector(actionBack:)] autorelease];
-    [bBack setToolTip: @"Back"];
+    [bBack setToolTip: PUNTAL(@"Back", @"Back")];
     [bBack setAutoresizingMask: NSViewMinYMargin];
 
     PuntaFlatIconButton *bFwd = [[[PuntaFlatIconButton alloc] initWithFrame: NSMakeRect(34, ty, 26, 26) kind: 1 target: self action: @selector(actionForward:)] autorelease];
-    [bFwd setToolTip: @"Forward"];
+    [bFwd setToolTip: PUNTAL(@"Forward", @"Forward")];
     [bFwd setAutoresizingMask: NSViewMinYMargin];
 
     PuntaFlatIconButton *bUp = [[[PuntaFlatIconButton alloc] initWithFrame: NSMakeRect(62, ty, 26, 26) kind: 2 target: self action: @selector(actionUp:)] autorelease];
-    [bUp setToolTip: @"Up"];
+    [bUp setToolTip: PUNTAL(@"Up", @"Up")];
     [bUp setAutoresizingMask: NSViewMinYMargin];
 
     pathField = [[NSTextField alloc] initWithFrame: NSMakeRect(94, ty + 1, WIN_W - 356, 24)];
@@ -6054,21 +6062,21 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     [pathField setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
 
     PuntaFlatIconButton *bPathDrop = [[[PuntaFlatIconButton alloc] initWithFrame: NSMakeRect(WIN_W - 260, ty + 1, 22, 24) kind: 3 target: self action: @selector(actionPathDropdown:)] autorelease];
-    [bPathDrop setToolTip: @"Recent & Quick Paths"];
+    [bPathDrop setToolTip: PUNTAL(@"Recent & Quick Paths", @"Recent & Quick Paths")];
     [bPathDrop setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
 
     NSInteger initVM = (savedViewMode >= 0 && savedViewMode <= 3) ? savedViewMode : 0;
     int initBtnKind = (initVM == 3) ? 10 : (int)(5 + initVM);
     viewDropBtn = [[PuntaFlatIconButton alloc] initWithFrame: NSMakeRect(WIN_W - 232, ty, 38, 26) kind: initBtnKind target: self action: @selector(actionViewDropdown:)];
-    [viewDropBtn setToolTip: @"View Mode"];
+    [viewDropBtn setToolTip: PUNTAL(@"View Mode", @"View Mode")];
     [viewDropBtn setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
 
     PuntaFlatIconButton *bNewDir = [[[PuntaFlatIconButton alloc] initWithFrame: NSMakeRect(WIN_W - 188, ty, 26, 26) kind: 8 target: self action: @selector(actionNewFolder:)] autorelease];
-    [bNewDir setToolTip: @"New Folder"];
+    [bNewDir setToolTip: PUNTAL(@"New Folder", @"New Folder")];
     [bNewDir setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
 
     trashBtn = [[PuntaFlatIconButton alloc] initWithFrame: NSMakeRect(WIN_W - 158, ty, 26, 26) kind: 9 target: self action: @selector(actionTrashOrEmpty:)];
-    [trashBtn setTitle: @"Move to Trash"];
+    [trashBtn setTitle: PUNTAL(@"Move to Trash", @"Move to Trash")];
     [trashBtn setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
 
     searchField = [[NSTextField alloc] initWithFrame: NSMakeRect(WIN_W - 126, ty + 1, 96, 24)];
@@ -6076,7 +6084,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     [searchField setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
 
     PuntaFlatIconButton *bSearch = [[[PuntaFlatIconButton alloc] initWithFrame: NSMakeRect(WIN_W - 30, ty + 1, 24, 24) kind: 4 target: self action: @selector(actionSearch:)] autorelease];
-    [bSearch setToolTip: @"Search"];
+    [bSearch setToolTip: PUNTAL(@"Search", @"Search")];
     [bSearch setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
 
     /* Sol Kenar Çubuğu */
@@ -6122,7 +6130,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     [cv addSubview: sv];
 
     emptyTrashBarBtn = [[NSButton alloc] initWithFrame: NSMakeRect(WIN_W - 118, WIN_H - TOOLBAR_H - 30, 104, 24)];
-    [emptyTrashBarBtn setTitle: @"Empty Trash"];
+    [emptyTrashBarBtn setTitle: PUNTAL(@"Empty Trash", @"Empty Trash")];
     [emptyTrashBarBtn setFont: [NSFont boldSystemFontOfSize: 11.0]];
     [emptyTrashBarBtn setTarget: self];
     [emptyTrashBarBtn setAction: @selector(actionEmptyTrashGlobal:)];

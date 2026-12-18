@@ -885,8 +885,8 @@ static NSString *instRunCap(NSString *cmd)
 - (void) applicationDidFinishLaunching: (NSNotification *)notif
 {
     NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"MainMenu"] autorelease];
-    NSMenuItem *appItem = [[[NSMenuItem alloc] initWithTitle: @"Punta Installer" action: NULL keyEquivalent: @""] autorelease];
-    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"Punta Installer"] autorelease];
+    NSMenuItem *appItem = [[[NSMenuItem alloc] initWithTitle: @"Installer" action: NULL keyEquivalent: @""] autorelease];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"Installer"] autorelease];
     [appMenu addItemWithTitle: PUNTAL(@"Quit", @"Quit") action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
     [mainMenu addItem: appItem];
@@ -1022,7 +1022,7 @@ static NSString *instRunCap(NSString *cmd)
     CGFloat y = 248.0;
     [v2 addSubview: [self _label: PUNTAL(@"FullName", @"Full Name:") frame: NSMakeRect(8, y, 150, 22) bold: YES size: 12.0]];
     fullNameField = [[[NSTextField alloc] initWithFrame: NSMakeRect(166, y, 280, 24)] autorelease];
-    [fullNameField setStringValue: @"Punta User"];
+    [fullNameField setStringValue: PUNTAL(@"Punta User", @"Punta User")];
     [v2 addSubview: fullNameField];
 
     y -= 38.0;

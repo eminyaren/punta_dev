@@ -522,7 +522,7 @@ static NSImage *puntaCaptureX11Rect(Display *xdpy, Window root, int rx, int ry, 
     [pb declareTypes: [NSArray arrayWithObject: NSTIFFPboardType] owner: nil];
     NSImage *im = [[[NSImage alloc] initWithData: png] autorelease];
     if (im) [pb setData: [im TIFFRepresentation] forType: NSTIFFPboardType];
-    [statusLabel setStringValue: @"Copied annotated image to clipboard"];
+    [statusLabel setStringValue: PUNTAL(@"Copied annotated image to clipboard", @"Copied annotated image to clipboard")];
 }
 
 - (BOOL) _doSaveModal
@@ -643,7 +643,7 @@ static NSImage *puntaCaptureX11Rect(Display *xdpy, Window root, int rx, int ry, 
     [cv addSubview: scrollView];
 
     statusLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(10, 4, 820, 16)] autorelease];
-    [statusLabel setStringValue: @"Choose Full, Region, 3s Delay, or Open an image to annotate."];
+    [statusLabel setStringValue: PUNTAL(@"Choose Full, Region, 3s Delay, or Open an image to annotate.", @"Choose Full, Region, 3s Delay, or Open an image to annotate.")];
     [statusLabel setFont: [NSFont systemFontOfSize: 11.0]];
     [statusLabel setBezeled: NO]; [statusLabel setDrawsBackground: NO]; [statusLabel setEditable: NO];
     [statusLabel setAutoresizingMask: NSViewWidthSizable | NSViewMaxYMargin];
@@ -715,11 +715,11 @@ int main(int argc, const char **argv)
     NSApplication *app = [NSApplication sharedApplication];
 
     NSMenu *mainMenu = [[[NSMenu alloc] initWithTitle: @"MainMenu"] autorelease];
-    NSMenuItem *appItem = [[[NSMenuItem alloc] initWithTitle: @"PuntaScreenshot" action: NULL keyEquivalent: @""] autorelease];
-    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"PuntaScreenshot"] autorelease];
-    [appMenu addItemWithTitle: @"Full Screen" action: @selector(onCaptureFull:) keyEquivalent: @""];
-    [appMenu addItemWithTitle: @"Select Region..." action: @selector(onCaptureRegion:) keyEquivalent: @""];
-    [appMenu addItemWithTitle: @"Save..." action: @selector(onSave:) keyEquivalent: @"s"];
+    NSMenuItem *appItem = [[[NSMenuItem alloc] initWithTitle: @"Screenshot" action: NULL keyEquivalent: @""] autorelease];
+    NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"Screenshot"] autorelease];
+    [appMenu addItemWithTitle: PUNTAL(@"Full Screen", @"Full Screen") action: @selector(onCaptureFull:) keyEquivalent: @""];
+    [appMenu addItemWithTitle: PUNTAL(@"Select Region...", @"Select Region...") action: @selector(onCaptureRegion:) keyEquivalent: @""];
+    [appMenu addItemWithTitle: PUNTAL(@"Save...", @"Save...") action: @selector(onSave:) keyEquivalent: @"s"];
     [appMenu addItem: [NSMenuItem separatorItem]];
     [appMenu addItemWithTitle: [NSString stringWithFormat: PUNTAL(@"QuitAppFmt", @"Quit %@"), PUNTAL(@"Screenshot", @"Screenshot")] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];

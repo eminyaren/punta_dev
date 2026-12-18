@@ -95,24 +95,112 @@ static NSString *capAct(NSString *cmd)
     NSTableView    *tableView;
     NSMutableArray *procs;
     NSTimer        *timer;
+    NSString       *sortCol;
+    BOOL            sortAsc;
 }
 @end
+
+typedef struct {
+    NSString *col;
+    BOOL      asc;
+} PuntaActSortCtx;
+
+static NSComparisonResult puntaActCompareRows(id a, id b, void *ctx)
+{
+    PuntaActSortCtx *s = (PuntaActSortCtx *)ctx;
+    NSDictionary *da = (NSDictionary *)a;
+    NSDictionary *db = (NSDictionary *)b;
+    NSComparisonResult r = NSOrderedSame;
+    if ([s->col isEqualToString: @"pid"]) {
+        NSInteger va = [[da objectForKey: @"pidVal"] integerValue];
+        NSInteger vb = [[db objectForKey: @"pidVal"] integerValue];
+        r = (va < vb) ? NSOrderedAscending : ((va > vb) ? NSOrderedDescending : NSOrderedSame);
+    } else if ([s->col isEqualToString: @"cpu"]) {
+        double va = [[da objectForKey: @"cpuVal"] doubleValue];
+        double vb = [[db objectForKey: @"cpuVal"] doubleValue];
+        r = (va < vb) ? NSOrderedAscending : ((va > vb) ? NSOrderedDescending : NSOrderedSame);
+    } else if ([s->col isEqualToString: @"mem"]) {
+        double va = [[da objectForKey: @"rssVal"] doubleValue];
+        double vb = [[db objectForKey: @"rssVal"] doubleValue];
+        r = (va < vb) ? NSOrderedAscending : ((va > vb) ? NSOrderedDescending : NSOrderedSame);
+    } else {
+        NSString *sa = [da objectForKey: s->col] ?: @"";
+        NSString *sb = [db objectForKey: s->col] ?: @"";
+        r = [sa caseInsensitiveCompare: sb];
+    }
+    return s->asc ? r : (NSComparisonResult)(-r);
+}
 
 @implementation PuntaActivityApp
 
 - (id) init
 {
     self = [super init];
-    if (self) procs = [[NSMutableArray alloc] init];
+    if (self) {
+        procs = [[NSMutableArray alloc] init];
+        sortCol = [@"cpu" retain];
+        sortAsc = NO;
+    }
     return self;
 }
 
 - (void) dealloc
 {
     [timer invalidate];
+    RELEASE(sortCol);
     RELEASE(procs);
     RELEASE(win);
     [super dealloc];
+}
+
+- (NSString *) _titleForColId: (NSString *)cid
+{
+    if ([cid isEqualToString: @"pid"])  return @"PID";
+    if ([cid isEqualToString: @"user"]) return PUNTAL(@"User", @"User");
+    if ([cid isEqualToString: @"cpu"])  return PUNTAL(@"CPU %", @"CPU %");
+    if ([cid isEqualToString: @"mem"])  return PUNTAL(@"Memory", @"Memory");
+    return PUNTAL(@"Process", @"Process");
+}
+
+- (void) _updateSortHeaders
+{
+    NSArray *tcs = [tableView tableColumns];
+    NSUInteger i;
+    for (i = 0; i < [tcs count]; i++) {
+        NSTableColumn *tc = [tcs objectAtIndex: i];
+        NSString *cid = [tc identifier];
+        NSString *base = [self _titleForColId: cid];
+        if ([cid isEqualToString: sortCol]) {
+            [[tc headerCell] setStringValue: [NSString stringWithFormat: @"%@ %@", base, (sortAsc ? @"▲" : @"▼")]];
+        } else {
+            [[tc headerCell] setStringValue: base];
+        }
+    }
+    [[tableView headerView] setNeedsDisplay: YES];
+}
+
+- (void) _sortProcs
+{
+    PuntaActSortCtx ctx;
+    ctx.col = sortCol ?: @"cpu";
+    ctx.asc = sortAsc;
+    [procs sortUsingFunction: puntaActCompareRows context: &ctx];
+}
+
+- (void) tableView: (NSTableView *)tv didClickTableColumn: (NSTableColumn *)tc
+{
+    (void)tv;
+    NSString *cid = [tc identifier];
+    if (!cid) return;
+    if ([cid isEqualToString: sortCol]) {
+        sortAsc = !sortAsc;
+    } else {
+        ASSIGN(sortCol, cid);
+        sortAsc = ([cid isEqualToString: @"user"] || [cid isEqualToString: @"cmd"]);
+    }
+    [self _updateSortHeaders];
+    [self _sortProcs];
+    [tableView reloadData];
 }
 
 - (void) reloadData
@@ -121,14 +209,14 @@ static NSString *capAct(NSString *cmd)
         stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSString *load = [capAct(@"cut -d' ' -f1-3 /proc/loadavg 2>/dev/null")
         stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    [summaryLbl setStringValue: [NSString stringWithFormat: @"%@    |    Load Avg: %@", mem, load]];
+    [summaryLbl setStringValue: [NSString stringWithFormat: @"%@    |    %@: %@", mem, PUNTAL(@"Load Avg", @"Load Avg"), load]];
 
     NSInteger prevRow = [tableView selectedRow];
     NSString *prevPid = (prevRow >= 0 && prevRow < (NSInteger)[procs count])
         ? [[[[procs objectAtIndex: (NSUInteger)prevRow] objectForKey: @"pid"] copy] autorelease] : nil;
 
     [procs removeAllObjects];
-    NSString *psOut = capAct(@"ps -eo pid=,user=,pcpu=,rss=,comm= --sort=-pcpu 2>/dev/null | head -n 80");
+    NSString *psOut = capAct(@"ps -eo pid=,user=,pcpu=,rss=,comm= --sort=-pcpu 2>/dev/null | head -n 120");
     NSArray *lines = [psOut componentsSeparatedByString: @"\n"];
     NSUInteger i;
     for (i = 0; i < [lines count]; i++) {
@@ -151,9 +239,13 @@ static NSString *capAct(NSString *cmd)
                 usr, @"user",
                 cpu, @"cpu",
                 [NSString stringWithFormat: @"%.1f MB", mb], @"mem",
-                cmd, @"cmd", nil]];
+                cmd, @"cmd",
+                [NSNumber numberWithInteger: [pid integerValue]], @"pidVal",
+                [NSNumber numberWithDouble: [cpu doubleValue]], @"cpuVal",
+                [NSNumber numberWithDouble: [rss doubleValue]], @"rssVal", nil]];
         }
     }
+    [self _sortProcs];
     [tableView reloadData];
 
     if (prevPid) {
@@ -178,10 +270,10 @@ static NSString *capAct(NSString *cmd)
     [appMenu addItemWithTitle: [NSString stringWithFormat: PUNTAL(@"QuitAppFmt", @"Quit %@"), PUNTAL(@"Activity", @"Activity")] action: @selector(terminate:) keyEquivalent: @"q"];
     [appItem setSubmenu: appMenu];
 
-    NSMenuItem *fileItem = [mainMenu addItemWithTitle: @"File" action: NULL keyEquivalent: @""];
-    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: @"File"] autorelease];
-    [fileMenu addItemWithTitle: @"Refresh Now" action: @selector(onRefresh:) keyEquivalent: @"r"];
-    [fileMenu addItemWithTitle: @"Force Quit Selected" action: @selector(onForceQuit:) keyEquivalent: @""];
+    NSMenuItem *fileItem = [mainMenu addItemWithTitle: PUNTAL(@"File", @"File") action: NULL keyEquivalent: @""];
+    NSMenu *fileMenu = [[[NSMenu alloc] initWithTitle: PUNTAL(@"File", @"File")] autorelease];
+    [fileMenu addItemWithTitle: PUNTAL(@"Refresh Now", @"Refresh Now") action: @selector(onRefresh:) keyEquivalent: @"r"];
+    [fileMenu addItemWithTitle: PUNTAL(@"Force Quit Selected", @"Force Quit Selected") action: @selector(onForceQuit:) keyEquivalent: @""];
     [fileItem setSubmenu: fileMenu];
 
     [NSApp setMainMenu: mainMenu];
@@ -227,11 +319,11 @@ static NSString *capAct(NSString *cmd)
     [tableView setIntercellSpacing: NSMakeSize(6, 2)];
 
     NSArray *cols = [NSArray arrayWithObjects:
-        [NSArray arrayWithObjects: @"pid",  @"PID",      [NSNumber numberWithDouble: 58.0],  nil],
-        [NSArray arrayWithObjects: @"user", @"User",     [NSNumber numberWithDouble: 72.0],  nil],
-        [NSArray arrayWithObjects: @"cpu",  @"CPU %",    [NSNumber numberWithDouble: 56.0],  nil],
-        [NSArray arrayWithObjects: @"mem",  @"Memory",   [NSNumber numberWithDouble: 76.0],  nil],
-        [NSArray arrayWithObjects: @"cmd",  @"Process",  [NSNumber numberWithDouble: 210.0], nil],
+        [NSArray arrayWithObjects: @"pid",  @"PID",                         [NSNumber numberWithDouble: 58.0],  nil],
+        [NSArray arrayWithObjects: @"user", PUNTAL(@"User", @"User"),       [NSNumber numberWithDouble: 76.0],  nil],
+        [NSArray arrayWithObjects: @"cpu",  PUNTAL(@"CPU %", @"CPU %"),     [NSNumber numberWithDouble: 66.0],  nil],
+        [NSArray arrayWithObjects: @"mem",  PUNTAL(@"Memory", @"Memory"),   [NSNumber numberWithDouble: 80.0],  nil],
+        [NSArray arrayWithObjects: @"cmd",  PUNTAL(@"Process", @"Process"), [NSNumber numberWithDouble: 196.0], nil],
         nil];
     NSUInteger i;
     for (i = 0; i < [cols count]; i++) {
@@ -241,17 +333,18 @@ static NSString *capAct(NSString *cmd)
         [tc setWidth: [[c objectAtIndex: 2] doubleValue]];
         [tableView addTableColumn: tc];
     }
+    [self _updateSortHeaders];
     [sv setDocumentView: tableView];
     [cv addSubview: sv];
 
     NSButton *refBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(14, 14, 100, 26)] autorelease];
-    [refBtn setTitle: @"Refresh"];
+    [refBtn setTitle: PUNTAL(@"Refresh", @"Refresh")];
     [refBtn setTarget: self]; [refBtn setAction: @selector(onRefresh:)];
     [refBtn setAutoresizingMask: NSViewMaxXMargin | NSViewMaxYMargin];
     [cv addSubview: refBtn];
 
     NSButton *fqBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 134, 14, 120, 26)] autorelease];
-    [fqBtn setTitle: @"Force Quit"];
+    [fqBtn setTitle: PUNTAL(@"Force Quit", @"Force Quit")];
     [fqBtn setTarget: self]; [fqBtn setAction: @selector(onForceQuit:)];
     [fqBtn setAutoresizingMask: NSViewMinXMargin | NSViewMaxYMargin];
     [cv addSubview: fqBtn];

@@ -938,7 +938,7 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
     [cv addSubview: descLbl];
 
     NSTextField *copyLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 12, w - 32, 18)] autorelease];
-    [copyLbl setStringValue: @"© 2026 Punta Operating System"];
+    [copyLbl setStringValue: PUNTAL(@"© 2026 Punta Operating System", @"© 2026 Punta Operating System")];
     [copyLbl setFont: [NSFont systemFontOfSize: 10.0]];
     [copyLbl setTextColor: [NSColor colorWithCalibratedWhite: 0.45 alpha: 1.0]];
     [copyLbl setAlignment: NSCenterTextAlignment];
@@ -1427,6 +1427,9 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
         }
         if (sel_isEqual(act, @selector(hide:))) hasHide = YES;
         if (sel_isEqual(act, @selector(terminate:))) hasQuit = YES;
+    }
+    if (hasAbout || hasHide || hasQuit) {
+        [first setTitle: dispName];
     }
 
     if (!hasAbout) {
