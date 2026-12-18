@@ -209,9 +209,12 @@ static int runPrivilegedChpasswd(NSString *user, NSString *pw)
     [v addSubview: autoLoginPopup];
 
     statusLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 8, 480, 20)] autorelease];
-    [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"SignedInAsFmt", @"Signed in as: %@ (uid=%d)"), NSUserName(), (int)geteuid()]];
     [statusLabel setFont: [NSFont systemFontOfSize: 10.5]];
     [statusLabel setBezeled: NO]; [statusLabel setDrawsBackground: NO]; [statusLabel setEditable: NO];
+    puntaConfigureStatusLabel(statusLabel);
+    puntaSetStatusText(statusLabel,
+        [NSString stringWithFormat: PUNTAL(@"SignedInAsFmt", @"Signed in as: %@ (uid=%d)"), puntaShortDisplayName(NSUserName(), 14), (int)geteuid()],
+        [NSString stringWithFormat: PUNTAL(@"SignedInAsFmt", @"Signed in as: %@ (uid=%d)"), NSUserName(), (int)geteuid()]);
     [v addSubview: statusLabel];
 
     [self reloadUsers];
@@ -299,15 +302,16 @@ static int runPrivilegedChpasswd(NSString *user, NSString *pw)
     NSString *sel = [autoLoginPopup titleOfSelectedItem];
     if ([autoLoginPopup indexOfSelectedItem] <= 0 || !sel) {
         int rc = runPrivilegedCmd(@"rm -f /etc/punta-autologin");
-        [statusLabel setStringValue: (rc == 0)
+        puntaSetStatusText(statusLabel, (rc == 0)
             ? PUNTAL(@"AutoLoginDisabledMsg", @"Auto-login disabled (Greeter active).")
-            : PUNTAL(@"AuthFailedMsg", @"Authorization failed.")];
+            : PUNTAL(@"AuthFailedMsg", @"Authorization failed."), nil);
     } else if (isValidUnixUsername(sel)) {
         NSString *cmd = [NSString stringWithFormat: @"printf '%%s\\n' '%@' > /etc/punta-autologin", sel];
         int rc = runPrivilegedCmd(cmd);
-        [statusLabel setStringValue: (rc == 0)
-            ? [NSString stringWithFormat: PUNTAL(@"AutoLoginSetFmt", @"Auto-login set to %@."), sel]
-            : PUNTAL(@"AuthFailedMsg", @"Authorization failed.")];
+        puntaSetStatusText(statusLabel, (rc == 0)
+            ? [NSString stringWithFormat: PUNTAL(@"AutoLoginSetFmt", @"Auto-login set to %@."), puntaShortDisplayName(sel, 14)]
+            : PUNTAL(@"AuthFailedMsg", @"Authorization failed."),
+            (rc == 0) ? [NSString stringWithFormat: PUNTAL(@"AutoLoginSetFmt", @"Auto-login set to %@."), sel] : nil);
     }
 }
 
@@ -412,17 +416,19 @@ static BOOL installLocalAvatarFile(NSString *src, NSString *dest)
         NSString *userAv = [NSHomeDirectory() stringByAppendingPathComponent: @".punta_avatar.png"];
         if (installLocalAvatarFile(src, userAv)) {
             [self updateDetails];
-            [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"PictureUpdatedFmt", @"Picture updated for %@."), sel]];
+            puntaSetStatusText(statusLabel,
+                [NSString stringWithFormat: PUNTAL(@"PictureUpdatedFmt", @"Picture updated for %@."), puntaShortDisplayName(sel, 14)],
+                [NSString stringWithFormat: PUNTAL(@"PictureUpdatedFmt", @"Picture updated for %@."), sel]);
             return;
         }
         if (![fm isReadableFileAtPath: src] || !isReadableImageFile(src)) {
             [self updateDetails];
-            [statusLabel setStringValue: PUNTAL(@"PictureInvalidOrUnreadableMsg", @"Failed to update picture (selected image could not be read).")];
+            puntaSetStatusText(statusLabel, PUNTAL(@"PictureInvalidOrUnreadableMsg", @"Failed to update picture (selected image could not be read)."), nil);
             return;
         }
     } else if (![fm isReadableFileAtPath: src] || !isReadableImageFile(src)) {
         [self updateDetails];
-        [statusLabel setStringValue: PUNTAL(@"PictureInvalidOrUnreadableMsg", @"Failed to update picture (selected image could not be read).")];
+        puntaSetStatusText(statusLabel, PUNTAL(@"PictureInvalidOrUnreadableMsg", @"Failed to update picture (selected image could not be read)."), nil);
         return;
     }
     NSString *escSrc = [src stringByReplacingOccurrencesOfString: @"'" withString: @"'\"'\"'"];
@@ -444,11 +450,15 @@ static BOOL installLocalAvatarFile(NSString *src, NSString *dest)
                 hasLocalOverride = YES;
             }
         }
-        [statusLabel setStringValue: hasLocalOverride
-            ? [NSString stringWithFormat: PUNTAL(@"PictureUpdatedSystemLocalOverrideFmt", @"%@: System picture saved; local picture is shown."), sel]
-            : [NSString stringWithFormat: PUNTAL(@"PictureUpdatedSystemFmt", @"Picture updated for %@ (/Library/UserPictures)."), sel]];
+        puntaSetStatusText(statusLabel,
+            hasLocalOverride
+                ? [NSString stringWithFormat: PUNTAL(@"PictureUpdatedSystemLocalOverrideFmt", @"%@: System picture saved; local picture is shown."), puntaShortDisplayName(sel, 14)]
+                : [NSString stringWithFormat: PUNTAL(@"PictureUpdatedSystemFmt", @"Picture updated for %@ (/Library/UserPictures)."), puntaShortDisplayName(sel, 14)],
+            hasLocalOverride
+                ? [NSString stringWithFormat: PUNTAL(@"PictureUpdatedSystemLocalOverrideFmt", @"%@: System picture saved; local picture is shown."), sel]
+                : [NSString stringWithFormat: PUNTAL(@"PictureUpdatedSystemFmt", @"Picture updated for %@ (/Library/UserPictures)."), sel]);
     } else {
-        [statusLabel setStringValue: PUNTAL(@"PictureUpdateFailedMsg", @"Failed to update picture (authorization required).")];
+        puntaSetStatusText(statusLabel, PUNTAL(@"PictureUpdateFailedMsg", @"Failed to update picture (authorization required)."), nil);
     }
 }
 
@@ -580,18 +590,19 @@ static BOOL installLocalAvatarFile(NSString *src, NSString *dest)
     NSString *sel = [userPopup titleOfSelectedItem];
     NSString *pw = [chgPassField stringValue] ? [chgPassField stringValue] : @"";
     if (!sel || !isValidUnixUsername(sel) || [pw length] == 0) {
-        [statusLabel setStringValue: PUNTAL(@"Enter a non-empty password first.", @"Enter a non-empty password first.")];
+        puntaSetStatusText(statusLabel, PUNTAL(@"Enter a non-empty password first.", @"Enter a non-empty password first."), nil);
         return;
     }
     if (passwordHasInvalidChars(pw)) {
-        [statusLabel setStringValue: PUNTAL(@"PasswordNoNewlineMsg", @"Password cannot contain line breaks.")];
+        puntaSetStatusText(statusLabel, PUNTAL(@"PasswordNoNewlineMsg", @"Password cannot contain line breaks."), nil);
         return;
     }
     int rc = runPrivilegedChpasswd(sel, pw);
     [chgPassField setStringValue: @""];
-    [statusLabel setStringValue: (rc == 0)
-        ? [NSString stringWithFormat: PUNTAL(@"PasswordUpdatedFmt", @"Password updated for %@."), sel]
-        : PUNTAL(@"PasswordUpdateFailedMsg", @"Failed to update password (authorization required).")];
+    puntaSetStatusText(statusLabel, (rc == 0)
+        ? [NSString stringWithFormat: PUNTAL(@"PasswordUpdatedFmt", @"Password updated for %@."), puntaShortDisplayName(sel, 14)]
+        : PUNTAL(@"PasswordUpdateFailedMsg", @"Failed to update password (authorization required)."),
+        (rc == 0) ? [NSString stringWithFormat: PUNTAL(@"PasswordUpdatedFmt", @"Password updated for %@."), sel] : nil);
 }
 
 - (void) onToggleAdmin: (id)sender
@@ -604,9 +615,10 @@ static BOOL installLocalAvatarFile(NSString *src, NSString *dest)
         : [NSString stringWithFormat: @"gpasswd -d '%@' sudo", sel];
     int rc = runPrivilegedCmd(cmd);
     [self updateDetails];
-    [statusLabel setStringValue: (rc == 0)
-        ? [NSString stringWithFormat: PUNTAL(@"SudoUpdatedFmt", @"Updated sudo role for %@."), sel]
-        : PUNTAL(@"SudoUpdateFailedMsg", @"Failed to update sudo role.")];
+    puntaSetStatusText(statusLabel, (rc == 0)
+        ? [NSString stringWithFormat: PUNTAL(@"SudoUpdatedFmt", @"Updated sudo role for %@."), puntaShortDisplayName(sel, 14)]
+        : PUNTAL(@"SudoUpdateFailedMsg", @"Failed to update sudo role."),
+        (rc == 0) ? [NSString stringWithFormat: PUNTAL(@"SudoUpdatedFmt", @"Updated sudo role for %@."), sel] : nil);
 }
 
 - (void) onDeleteUser: (id)sender
@@ -634,9 +646,10 @@ static BOOL installLocalAvatarFile(NSString *src, NSString *dest)
         : [NSString stringWithFormat: @"userdel '%@'", sel];
     int rc = runPrivilegedCmd(cmd);
     [self reloadUsers];
-    [statusLabel setStringValue: (rc == 0)
-        ? [NSString stringWithFormat: PUNTAL(@"DeletedUserFmt", @"Deleted user %@."), sel]
-        : PUNTAL(@"DeleteUserFailedMsg", @"Failed to delete user.")];
+    puntaSetStatusText(statusLabel, (rc == 0)
+        ? [NSString stringWithFormat: PUNTAL(@"DeletedUserFmt", @"Deleted user %@."), puntaShortDisplayName(sel, 14)]
+        : PUNTAL(@"DeleteUserFailedMsg", @"Failed to delete user."),
+        (rc == 0) ? [NSString stringWithFormat: PUNTAL(@"DeletedUserFmt", @"Deleted user %@."), sel] : nil);
 }
 
 - (void) onAddUser: (id)sender
@@ -644,18 +657,18 @@ static BOOL installLocalAvatarFile(NSString *src, NSString *dest)
     NSString *u = [[newUserField stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSString *p = [newPassField stringValue] ? [newPassField stringValue] : @"";
     if (!isValidUnixUsername(u)) {
-        [statusLabel setStringValue: PUNTAL(@"Invalid username (use lowercase letters, digits, _ or -).", @"Invalid username (use lowercase letters, digits, _ or -).")];
+        puntaSetStatusText(statusLabel, PUNTAL(@"Invalid username (use lowercase letters, digits, _ or -).", @"Invalid username (use lowercase letters, digits, _ or -)."), nil);
         return;
     }
     if ([p length] > 0 && passwordHasInvalidChars(p)) {
-        [statusLabel setStringValue: PUNTAL(@"PasswordNoNewlineMsg", @"Password cannot contain line breaks.")];
+        puntaSetStatusText(statusLabel, PUNTAL(@"PasswordNoNewlineMsg", @"Password cannot contain line breaks."), nil);
         return;
     }
     NSString *groups = ([newAdminCheck state] == NSOnState) ? @"-G sudo,audio,video" : @"-G audio,video";
     NSString *cmd = [NSString stringWithFormat: @"useradd -m -s /bin/bash %@ '%@'", groups, u];
     int addRc = runPrivilegedCmd(cmd);
     if (addRc != 0) {
-        [statusLabel setStringValue: PUNTAL(@"Failed to create user.", @"Failed to create user.")];
+        puntaSetStatusText(statusLabel, PUNTAL(@"Failed to create user.", @"Failed to create user."), nil);
         return;
     }
     int pwRc = 0;
@@ -668,9 +681,13 @@ static BOOL installLocalAvatarFile(NSString *src, NSString *dest)
     [userPopup selectItemWithTitle: u];
     [self updateDetails];
     if (pwRc == 0) {
-        [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"CreatedUserFmt", @"Created user %@."), u]];
+        puntaSetStatusText(statusLabel,
+            [NSString stringWithFormat: PUNTAL(@"CreatedUserFmt", @"Created user %@."), puntaShortDisplayName(u, 14)],
+            [NSString stringWithFormat: PUNTAL(@"CreatedUserFmt", @"Created user %@."), u]);
     } else {
-        [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"CreatedUserPasswordFailedFmt", @"Created %@, but password failed. Set it above."), u]];
+        puntaSetStatusText(statusLabel,
+            [NSString stringWithFormat: PUNTAL(@"CreatedUserPasswordFailedFmt", @"Created %@, but password failed. Set it above."), puntaShortDisplayName(u, 14)],
+            [NSString stringWithFormat: PUNTAL(@"CreatedUserPasswordFailedFmt", @"Created %@, but password failed. Set it above."), u]);
     }
 }
 

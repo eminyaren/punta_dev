@@ -2,6 +2,7 @@
 #define PuntaPREFICON_H
 
 #import <AppKit/AppKit.h>
+#import "../PuntaKit/PuntaTextFit.h"
 
 static inline NSImage *makePuntaPaneIcon(CGFloat r, CGFloat g, CGFloat b)
 {

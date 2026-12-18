@@ -192,7 +192,7 @@ def test_localization():
 
     fit_overflows = []
     scanned_users_keys = set()
-    stmt_pat = re.compile(r'\[statusLabel\s+setStringValue:(?:"(?:\\.|[^"\\])*"|[^;])+;', re.S)
+    stmt_pat = re.compile(r'(?:\[statusLabel\s+setStringValue:|puntaSetStatusText\s*\(\s*statusLabel\s*,)(?:"(?:\\.|[^"\\])*"|[^;])+;', re.S)
     for p in sorted(glob.glob(os.path.join(ROOT, "PuntaPrefPanes/*/*.m"))):
         rel = os.path.relpath(p, ROOT)
         src = open(p, errors="replace").read()

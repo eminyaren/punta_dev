@@ -4,6 +4,7 @@
 #import <AppKit/AppKit.h>
 #import "PuntaKit.h"
 #import "PuntaSound.h"
+#import "PuntaTextFit.h"
 #import "../PuntaIcons/PuntaIconLoader.h"
 
 /* ============================================================================
