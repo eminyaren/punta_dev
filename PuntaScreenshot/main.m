@@ -585,12 +585,12 @@ static NSImage *puntaCaptureX11Rect(Display *xdpy, Window root, int rx, int ry, 
     [cv addSubview: bar];
 
     CGFloat x = 8.0;
-    [bar addSubview: puntaToolbarPrimaryButton(NSMakeRect(x, 5, 62, 26), @"fit", PUNTAL(@"Full", @"Full"), PUNTAL(@"Capture Full Screen", @"Capture Full Screen"), self, @selector(onCaptureFull:))];
-    x += 66.0;
-    [bar addSubview: puntaToolbarSubtleButton(NSMakeRect(x, 5, 64, 26), PUNTAL(@"Region", @"Region"), PUNTAL(@"Capture Region", @"Capture Region"), self, @selector(onCaptureRegion:))];
-    x += 68.0;
-    [bar addSubview: puntaToolbarSubtleButton(NSMakeRect(x, 5, 38, 26), @"3s", PUNTAL(@"3s Delay Capture", @"3s Delay Capture"), self, @selector(onCaptureDelay:))];
-    x += 42.0;
+    [bar addSubview: puntaToolbarPrimaryButton(NSMakeRect(x, 5, 30, 26), @"screen", @"", PUNTAL(@"Capture Full Screen", @"Capture Full Screen"), self, @selector(onCaptureFull:))];
+    x += 34.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"region", PUNTAL(@"Capture Region", @"Capture Region"), self, @selector(onCaptureRegion:))];
+    x += 29.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"timer", PUNTAL(@"3s Delay Capture", @"3s Delay Capture"), self, @selector(onCaptureDelay:))];
+    x += 29.0;
     [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"open", PUNTAL(@"Open Image...", @"Open Image..."), self, @selector(onOpen:))];
     x += 30.0;
     [bar addSubview: puntaToolbarSeparator(x)];

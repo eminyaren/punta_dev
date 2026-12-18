@@ -1830,15 +1830,6 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
     NSFrameRectWithWidth(frame, 1.0);
 }
 
-- (void) drawTableHeaderRect: (NSRect)aRect
-                      inView: (NSView *)view
-{
-    [[NSColor colorWithCalibratedRed: 0.941 green: 0.941 blue: 0.957 alpha: 1.0] setFill];
-    NSRectFill(aRect);
-    [[NSColor colorWithCalibratedRed: 0.855 green: 0.855 blue: 0.886 alpha: 1.0] setFill];
-    NSRectFill(NSMakeRect(aRect.origin.x, NSMaxY(aRect) - 1.0, aRect.size.width, 1.0));
-}
-
 - (void) drawTableHeaderCell: (NSTableHeaderCell *)cell
                    withFrame: (NSRect)cellFrame
                       inView: (NSView *)controlView
@@ -1852,15 +1843,17 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
     NSRectFill(cellFrame);
 
     /* Subtle flat bottom and right hairlines */
-    [[NSColor colorWithCalibratedRed: 0.855 green: 0.855 blue: 0.886 alpha: 1.0] setFill];
-    NSRectFill(NSMakeRect(cellFrame.origin.x, NSMaxY(cellFrame) - 1.0, cellFrame.size.width, 1.0));
+    BOOL flipped = [controlView isFlipped];
+    CGFloat botY = flipped ? (NSMaxY(cellFrame) - 1.0) : cellFrame.origin.y;
+    [[NSColor colorWithCalibratedRed: 0.845 green: 0.845 blue: 0.878 alpha: 1.0] setFill];
+    NSRectFill(NSMakeRect(cellFrame.origin.x, botY, cellFrame.size.width, 1.0));
     NSRectFill(NSMakeRect(NSMaxX(cellFrame) - 1.0, cellFrame.origin.y + 3.0, 1.0, MAX(0.0, cellFrame.size.height - 6.0)));
 
     NSString *title = [cell stringValue];
     if (title && [title length] > 0) {
         NSColor *fg = (state == GSThemeHighlightedState || state == GSThemeSelectedState)
             ? puntaThemeAccentColor(1.0)
-            : [NSColor colorWithCalibratedRed: 0.34 green: 0.34 blue: 0.40 alpha: 1.0];
+            : [NSColor colorWithCalibratedRed: 0.30 green: 0.30 blue: 0.36 alpha: 1.0];
         NSFont *font = [NSFont boldSystemFontOfSize: 11.0];
         NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
             font, NSFontAttributeName,
@@ -1869,6 +1862,91 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
         CGFloat x = cellFrame.origin.x + 6.0;
         CGFloat y = cellFrame.origin.y + floor((cellFrame.size.height - sz.height) * 0.5);
         [title drawAtPoint: NSMakePoint(x, y) withAttributes: attrs];
+    }
+}
+
+- (void) drawTabViewBezelRect: (NSRect)aRect
+                  tabViewType: (NSTabViewType)type
+                       inView: (NSView *)view
+{
+    NSRect r = NSInsetRect(aRect, 0.5, 0.5);
+    NSBezierPath *box = puntaRoundedRectPath(r, 4.0);
+    [[NSColor colorWithCalibratedRed: 0.965 green: 0.965 blue: 0.975 alpha: 1.0] setFill];
+    [box fill];
+    [[NSColor colorWithCalibratedRed: 0.78 green: 0.78 blue: 0.82 alpha: 1.0] setStroke];
+    [box setLineWidth: 1.0];
+    [box stroke];
+}
+
+- (void) drawTabViewRect: (NSRect)rect
+                  inView: (NSView *)view
+               withItems: (NSArray *)items
+            selectedItem: (NSTabViewItem *)item
+{
+    /* Let super compute & store each NSTabViewItem's internal _tabRect for accurate click hit-testing */
+    [super drawTabViewRect: rect inView: view withItems: items selectedItem: item];
+
+    if (![view isKindOfClass: [NSTabView class]]) return;
+    NSTabView *tv = (NSTabView *)view;
+    NSTabViewType type = [tv tabViewType];
+    if (type == NSNoTabsNoBorder || type == NSNoTabsBezelBorder || type == NSNoTabsLineBorder) {
+        return;
+    }
+
+    NSRect bounds = [tv bounds];
+    NSRect bgRect = [self tabViewBackgroundRectForBounds: bounds tabViewType: type];
+
+    /* Cleanly repaint background behind the tab strip to erase default slanted tab chrome */
+    [[NSColor windowBackgroundColor] setFill];
+    NSRectFill(bounds);
+
+    /* Flat modern content card */
+    [self drawTabViewBezelRect: bgRect tabViewType: type inView: view];
+
+    NSColor *accent = puntaThemeAccentColor(1.0);
+    BOOL flipped = [tv isFlipped];
+    NSUInteger i, count = [items count];
+    for (i = 0; i < count; i++) {
+        NSTabViewItem *it = [items objectAtIndex: i];
+        NSRect tr = [it _tabRect];
+        if (tr.size.width <= 2.0 || tr.size.height <= 2.0) continue;
+
+        BOOL isSel = (it == item);
+        NSRect tabR = NSInsetRect(tr, 1.0, 0.0);
+        if (isSel) {
+            [[NSColor colorWithCalibratedRed: 0.965 green: 0.965 blue: 0.975 alpha: 1.0] setFill];
+            NSRectFill(tabR);
+            /* Crisp 1px top/side hairline + 2px live accent bar on active tab */
+            [[NSColor colorWithCalibratedRed: 0.78 green: 0.78 blue: 0.82 alpha: 1.0] setFill];
+            NSRectFill(NSMakeRect(NSMinX(tabR), NSMinY(tabR), 1.0, tabR.size.height));
+            NSRectFill(NSMakeRect(NSMaxX(tabR) - 1.0, NSMinY(tabR), 1.0, tabR.size.height));
+            [accent setFill];
+            CGFloat barY = flipped ? NSMinY(tabR) : (NSMaxY(tabR) - 2.0);
+            NSRectFill(NSMakeRect(NSMinX(tabR), barY, tabR.size.width, 2.0));
+            /* Seamlessly cover content box top line under active tab */
+            [[NSColor colorWithCalibratedRed: 0.965 green: 0.965 blue: 0.975 alpha: 1.0] setFill];
+            CGFloat seamY = flipped ? (NSMaxY(tabR) - 1.0) : (NSMinY(tabR) - 1.0);
+            NSRectFill(NSMakeRect(NSMinX(tabR) + 1.0, seamY, MAX(0.0, tabR.size.width - 2.0), 3.0));
+        } else {
+            [[NSColor colorWithCalibratedRed: 0.90 green: 0.90 blue: 0.925 alpha: 1.0] setFill];
+            NSRectFill(NSInsetRect(tabR, 0.0, 1.0));
+            [[NSColor colorWithCalibratedRed: 0.82 green: 0.82 blue: 0.86 alpha: 1.0] set];
+            NSFrameRectWithWidth(NSInsetRect(tabR, 0.0, 1.0), 1.0);
+        }
+
+        NSString *lbl = [it label];
+        if (lbl && [lbl length] > 0) {
+            NSFont *f = isSel ? [NSFont boldSystemFontOfSize: 11.5] : [NSFont systemFontOfSize: 11.5];
+            NSColor *fg = isSel
+                ? [NSColor colorWithCalibratedRed: 0.14 green: 0.14 blue: 0.18 alpha: 1.0]
+                : [NSColor colorWithCalibratedRed: 0.36 green: 0.36 blue: 0.42 alpha: 1.0];
+            NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
+                f, NSFontAttributeName, fg, NSForegroundColorAttributeName, nil];
+            NSSize sz = [lbl sizeWithAttributes: attrs];
+            CGFloat lx = NSMinX(tabR) + floor((tabR.size.width - sz.width) * 0.5);
+            CGFloat ly = NSMinY(tabR) + floor((tabR.size.height - sz.height) * 0.5);
+            [lbl drawAtPoint: NSMakePoint(lx, ly) withAttributes: attrs];
+        }
     }
 }
 

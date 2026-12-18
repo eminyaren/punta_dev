@@ -708,7 +708,7 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
     bx += 32.0;
     [toolbar addSubview: puntaToolbarSeparator(bx)];
     bx += 7.0;
-    [toolbar addSubview: puntaToolbarIconButton(NSMakeRect(bx, 5, 26, 26), @"sidebar", PUNTAL(@"Switch Theme", @"Switch Theme"), self, @selector(onCycleTheme:))];
+    [toolbar addSubview: puntaToolbarIconButton(NSMakeRect(bx, 5, 26, 26), @"theme", PUNTAL(@"Switch Theme", @"Switch Theme"), self, @selector(onCycleTheme:))];
     bx += 34.0;
 
     pathLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(bx, 9, w - bx - 10, 18)] autorelease];

@@ -74,7 +74,56 @@ static inline NSBezierPath *_puntaRoundRect(NSRect r, CGFloat rad)
     return p;
 }
 
-/* Crisp 1.75 px stroke monochrome vector icon renderer (24x24 design grid -> px x px) */
+/* Official Lucide icon font lookup (PuntaFonts/lucide.ttf -> /Library/Fonts/lucide.ttf) */
+static inline NSFont *puntaLucideFont(CGFloat pt)
+{
+    NSFont *f = [NSFont fontWithName: @"lucide" size: pt];
+    if (!f) f = [NSFont fontWithName: @"Lucide" size: pt];
+    return f;
+}
+
+static inline NSString *puntaLucideGlyph(NSString *name)
+{
+    if (!name) return nil;
+    unichar ch = 0;
+    if ([name isEqualToString: @"back"])                                      ch = 0xe06e; /* chevron-left */
+    else if ([name isEqualToString: @"forward"])                              ch = 0xe06f; /* chevron-right */
+    else if ([name isEqualToString: @"up"])                                   ch = 0xe04a; /* arrow-up */
+    else if ([name isEqualToString: @"reload"] || [name isEqualToString: @"refresh"]) ch = 0xe145; /* refresh-cw */
+    else if ([name isEqualToString: @"stop"] || [name isEqualToString: @"close"])     ch = 0xe1b2; /* x */
+    else if ([name isEqualToString: @"home"])                                 ch = 0xe0f5; /* home */
+    else if ([name isEqualToString: @"open"])                                 ch = 0xe247; /* folder-open */
+    else if ([name isEqualToString: @"folder"])                               ch = 0xe0d7; /* folder */
+    else if ([name isEqualToString: @"new"])                                  ch = 0xe0c9; /* file-plus */
+    else if ([name isEqualToString: @"save"])                                 ch = 0xe14d; /* save */
+    else if ([name isEqualToString: @"add"] || [name isEqualToString: @"create"])     ch = 0xe13d; /* plus */
+    else if ([name isEqualToString: @"remove"])                               ch = 0xe11c; /* minus */
+    else if ([name isEqualToString: @"zoom-in"])                              ch = 0xe1b6; /* zoom-in */
+    else if ([name isEqualToString: @"zoom-out"])                             ch = 0xe1b7; /* zoom-out */
+    else if ([name isEqualToString: @"fit"])                                  ch = 0xe257; /* scan */
+    else if ([name isEqualToString: @"rotate-left"])                          ch = 0xe148; /* rotate-ccw */
+    else if ([name isEqualToString: @"rotate-right"])                         ch = 0xe149; /* rotate-cw */
+    else if ([name isEqualToString: @"downloads"] || [name isEqualToString: @"extract-here"]) ch = 0xe0b2; /* download */
+    else if ([name isEqualToString: @"extract-to"])                           ch = 0xe337; /* folder-output */
+    else if ([name isEqualToString: @"cut"])                                  ch = 0xe14e; /* scissors */
+    else if ([name isEqualToString: @"copy"])                                 ch = 0xe09e; /* copy */
+    else if ([name isEqualToString: @"paste"])                                ch = 0xe085; /* clipboard */
+    else if ([name isEqualToString: @"undo"])                                 ch = 0xe2a1; /* undo-2 */
+    else if ([name isEqualToString: @"sidebar"])                              ch = 0xe12a; /* panel-left */
+    else if ([name isEqualToString: @"theme"])                                ch = 0xe2b2; /* sun-moon */
+    else if ([name isEqualToString: @"trash"])                                ch = 0xe18e; /* trash-2 */
+    else if ([name isEqualToString: @"search"])                               ch = 0xe151; /* search */
+    else if ([name isEqualToString: @"star"])                                 ch = 0xe176; /* star */
+    else if ([name isEqualToString: @"info"])                                 ch = 0xe0f9; /* info */
+    else if ([name isEqualToString: @"calendar"])                             ch = 0xe063; /* calendar */
+    else if ([name isEqualToString: @"screen"] || [name isEqualToString: @"full"])    ch = 0xe11d; /* monitor */
+    else if ([name isEqualToString: @"region"] || [name isEqualToString: @"crop"])    ch = 0xe0ab; /* crop */
+    else if ([name isEqualToString: @"timer"])                                ch = 0xe1e0; /* timer */
+    if (ch == 0) return nil;
+    return [NSString stringWithCharacters: &ch length: 1];
+}
+
+/* Crisp 1.75 px stroke monochrome vector icon renderer (fallback when Lucide font unavailable) */
 static inline NSImage *puntaVectorIcon(NSString *name, NSColor *color, CGFloat px)
 {
     if (px < 10.0) px = 16.0;
@@ -427,25 +476,67 @@ typedef enum {
     BOOL hasTitle = (title && [title length] > 0);
     BOOL hasIcon = (_iconName && [_iconName length] > 0);
     CGFloat icoSz = 15.0;
+    NSFont *icoFont = hasIcon ? puntaLucideFont(icoSz) : nil;
+    NSString *glyph = (icoFont && hasIcon) ? puntaLucideGlyph(_iconName) : nil;
 
     if (hasIcon && !hasTitle) {
-        NSImage *im = puntaVectorIcon(_iconName, fg, icoSz);
-        CGFloat ix = floor((b.size.width - icoSz) * 0.5);
-        CGFloat iy = floor((b.size.height - icoSz) * 0.5);
-        [im drawInRect: NSMakeRect(ix, iy, icoSz, icoSz) fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
+        if (glyph) {
+            NSDictionary *gAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+                icoFont, NSFontAttributeName, fg, NSForegroundColorAttributeName, nil];
+            NSSize gsz = [glyph sizeWithAttributes: gAttrs];
+            [glyph drawAtPoint: NSMakePoint(floor((b.size.width - gsz.width) * 0.5),
+                                            floor((b.size.height - gsz.height) * 0.5))
+                withAttributes: gAttrs];
+        } else {
+            NSImage *im = puntaVectorIcon(_iconName, fg, icoSz);
+            CGFloat ix = floor((b.size.width - icoSz) * 0.5);
+            CGFloat iy = floor((b.size.height - icoSz) * 0.5);
+            NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+            [ctx saveGraphicsState];
+            if ([self isFlipped]) {
+                NSAffineTransform *xf = [NSAffineTransform transform];
+                [xf translateXBy: 0.0 yBy: b.size.height];
+                [xf scaleXBy: 1.0 yBy: -1.0];
+                [xf concat];
+            }
+            [im drawInRect: NSMakeRect(ix, iy, icoSz, icoSz) fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
+            [ctx restoreGraphicsState];
+        }
     } else if (hasIcon && hasTitle) {
         NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
             [self font] ? [self font] : [NSFont systemFontOfSize: 12.0], NSFontAttributeName,
             fg, NSForegroundColorAttributeName, nil];
         NSSize tsz = [title sizeWithAttributes: attrs];
         CGFloat gap = 5.0;
-        CGFloat total = icoSz + gap + tsz.width;
+        CGFloat iconW = icoSz;
+        NSDictionary *gAttrs = nil;
+        NSSize gsz = NSMakeSize(icoSz, icoSz);
+        if (glyph) {
+            gAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+                icoFont, NSFontAttributeName, fg, NSForegroundColorAttributeName, nil];
+            gsz = [glyph sizeWithAttributes: gAttrs];
+            iconW = gsz.width;
+        }
+        CGFloat total = iconW + gap + tsz.width;
         CGFloat x0 = floor((b.size.width - total) * 0.5);
         if (x0 < 6.0) x0 = 6.0;
-        NSImage *im = puntaVectorIcon(_iconName, fg, icoSz);
-        [im drawInRect: NSMakeRect(x0, floor((b.size.height - icoSz) * 0.5), icoSz, icoSz)
-              fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
-        [title drawAtPoint: NSMakePoint(x0 + icoSz + gap, floor((b.size.height - tsz.height) * 0.5))
+        if (glyph) {
+            [glyph drawAtPoint: NSMakePoint(x0, floor((b.size.height - gsz.height) * 0.5)) withAttributes: gAttrs];
+        } else {
+            NSImage *im = puntaVectorIcon(_iconName, fg, icoSz);
+            NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+            [ctx saveGraphicsState];
+            if ([self isFlipped]) {
+                NSAffineTransform *xf = [NSAffineTransform transform];
+                [xf translateXBy: 0.0 yBy: b.size.height];
+                [xf scaleXBy: 1.0 yBy: -1.0];
+                [xf concat];
+            }
+            [im drawInRect: NSMakeRect(x0, floor((b.size.height - icoSz) * 0.5), icoSz, icoSz)
+                  fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
+            [ctx restoreGraphicsState];
+        }
+        [title drawAtPoint: NSMakePoint(x0 + iconW + gap, floor((b.size.height - tsz.height) * 0.5))
             withAttributes: attrs];
     } else if (hasTitle) {
         NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:

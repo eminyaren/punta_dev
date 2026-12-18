@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "../PuntaKit/PuntaKit.h"
+#import "../PuntaKit/PuntaToolbar.h"
 #import <PreferencePanes/NSPreferencePane.h>
 
 @interface PuntaPaneEntry : NSObject
@@ -563,19 +564,18 @@ static const CGFloat kSettingsToolbarH   = 46.0;
 
     NSView *cv = [window contentView];
 
-    /* Top Platinum toolbar */
-    toolbarBar = [[[NSView alloc] initWithFrame: NSMakeRect(0, 516.0, kSettingsFixedWidth, kSettingsToolbarH)] autorelease];
-    [toolbarBar setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+    /* Top Flat-Platinum toolbar */
+    toolbarBar = puntaMakeToolbar(NSMakeRect(0, 516.0, kSettingsFixedWidth, kSettingsToolbarH));
     [cv addSubview: toolbarBar];
 
-    showAllBtn = [[PuntaSetFlatButton alloc] initWithFrame: NSMakeRect(12, 10, 116, 26)];
-    [showAllBtn setTitle: PUNTAL(@"< Show All", @"< Show All")];
-    [showAllBtn setTarget: self];
-    [showAllBtn setAction: @selector(showAll:)];
+    showAllBtn = [puntaToolbarSubtleButton(NSMakeRect(10, (kSettingsToolbarH - 26.0) * 0.5, 118, 26),
+                                           PUNTAL(@"< Show All", @"< Show All"),
+                                           PUNTAL(@"Show All", @"Show All"),
+                                           self, @selector(showAll:)) retain];
     [showAllBtn setEnabled: NO];
     [toolbarBar addSubview: showAllBtn];
 
-    titleLabel = [[NSTextField alloc] initWithFrame: NSMakeRect(136, 12, 260, 20)];
+    titleLabel = [[NSTextField alloc] initWithFrame: NSMakeRect(136, (kSettingsToolbarH - 20.0) * 0.5, 260, 20)];
     [titleLabel setStringValue: PUNTAL(@"System Settings", @"System Settings")];
     [titleLabel setFont: [NSFont boldSystemFontOfSize: 13.5]];
     [titleLabel setBezeled: NO];
@@ -586,16 +586,11 @@ static const CGFloat kSettingsToolbarH   = 46.0;
     [titleLabel setSelectable: NO];
     [toolbarBar addSubview: titleLabel];
 
-    searchField = [[NSSearchField alloc] initWithFrame: NSMakeRect(428, 10, 180, 24)];
+    searchField = [[NSSearchField alloc] initWithFrame: NSMakeRect(428, (kSettingsToolbarH - 24.0) * 0.5, 180, 24)];
     [searchField setAutoresizingMask: NSViewMinXMargin];
     [searchField setDelegate: (id<NSTextFieldDelegate>)self];
     [[searchField cell] setPlaceholderString: PUNTAL(@"Search settings...", @"Search settings...")];
     [toolbarBar addSubview: searchField];
-
-    NSBox *topSep = [[[NSBox alloc] initWithFrame: NSMakeRect(0, 0, kSettingsFixedWidth, 1)] autorelease];
-    [topSep setBoxType: NSBoxSeparator];
-    [topSep setAutoresizingMask: NSViewWidthSizable];
-    [toolbarBar addSubview: topSep];
 
     contentHost = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, kSettingsFixedWidth, 516.0)] autorelease];
     [contentHost setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
