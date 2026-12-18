@@ -3,7 +3,7 @@
 @interface HelloPuntaController : NSObject <NSApplicationDelegate>
 {
     NSWindow *win;
-    NSTextField *statusLabel;
+    PuntaStatusBarView *statusBar;
 }
 @end
 
@@ -11,10 +11,19 @@
 
 - (void) applicationDidFinishLaunching: (NSNotification *)notif
 {
-    win = puntaStandardWindow(@"HelloPunta", 480.0, 280.0);
+    win = puntaStandardWindow(@"HelloPunta", 520.0, 300.0);
     NSView *cv = [win contentView];
+    CGFloat w = [cv bounds].size.width;
+    CGFloat h = [cv bounds].size.height;
 
-    NSTextField *title = [[[NSTextField alloc] initWithFrame: NSMakeRect(24, 190, 432, 34)] autorelease];
+    /* Standard 36 px Flat-Platinum Toolbar */
+    PuntaToolbarView *bar = puntaMakeToolbar(NSMakeRect(0, h - PUNTA_TOOLBAR_HEIGHT, w, PUNTA_TOOLBAR_HEIGHT));
+    [cv addSubview: bar];
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(8, 5, 26, 26), @"open", PUNTAL(@"Open...", @"Open..."), self, @selector(onOpenFile:))];
+    [bar addSubview: puntaToolbarSeparator(38)];
+    [bar addSubview: puntaToolbarPrimaryButton(NSMakeRect(46, 5, 118, 26), @"info", PUNTAL(@"Notification", @"Notification"), PUNTAL(@"Notification", @"Notification"), self, @selector(onToast:))];
+
+    NSTextField *title = [[[NSTextField alloc] initWithFrame: NSMakeRect(24, h * 0.5 + 4, w - 48, 30)] autorelease];
     [title setStringValue: @"Punta OS Native SDK Demo"];
     [title setAlignment: NSCenterTextAlignment];
     [title setFont: [NSFont boldSystemFontOfSize: 16.0]];
@@ -22,22 +31,18 @@
     [title setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
     [cv addSubview: title];
 
-    statusLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(24, 146, 432, 24)] autorelease];
-    [statusLabel setStringValue: @"Built with PuntaKit / PuntaSDK.h"];
-    [statusLabel setAlignment: NSCenterTextAlignment];
-    [statusLabel setBezeled: NO]; [statusLabel setDrawsBackground: NO]; [statusLabel setEditable: NO];
-    [statusLabel setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
-    [cv addSubview: statusLabel];
+    NSTextField *sub = [[[NSTextField alloc] initWithFrame: NSMakeRect(24, h * 0.5 - 24, w - 48, 22)] autorelease];
+    [sub setStringValue: @"Built with PuntaKit / PuntaSDK.h (Flat-Platinum UI)"];
+    [sub setAlignment: NSCenterTextAlignment];
+    [sub setTextColor: [NSColor colorWithCalibratedRed: 0.36 green: 0.36 blue: 0.42 alpha: 1.0]];
+    [sub setBezeled: NO]; [sub setDrawsBackground: NO]; [sub setEditable: NO];
+    [sub setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+    [cv addSubview: sub];
 
-    NSButton *toastBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(76, 76, 150, 30)] autorelease];
-    [toastBtn setTitle: @"Notification"];
-    [toastBtn setTarget: self]; [toastBtn setAction: @selector(onToast:)];
-    [cv addSubview: toastBtn];
-
-    NSButton *openBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(254, 76, 150, 30)] autorelease];
-    [openBtn setTitle: PUNTAL(@"Open", @"Open")];
-    [openBtn setTarget: self]; [openBtn setAction: @selector(onOpenFile:)];
-    [cv addSubview: openBtn];
+    /* Standard 24 px Status Bar with Hover Tooltip */
+    statusBar = puntaMakeStatusBar(NSMakeRect(0, 0, w, PUNTA_STATUSBAR_HEIGHT));
+    [statusBar setLeftText: @"Ready" tooltip: nil];
+    [cv addSubview: statusBar];
 
     [win makeKeyAndOrderFront: nil];
 }
@@ -52,7 +57,7 @@
     NSOpenPanel *op = [NSOpenPanel openPanel];
     if ([op runModal] == NSOKButton && [[op filenames] count] > 0) {
         NSString *p = [[op filenames] objectAtIndex: 0];
-        [statusLabel setStringValue: [p lastPathComponent]];
+        [statusBar setLeftText: [p lastPathComponent] tooltip: p];
     }
 }
 

@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "../PuntaKit/PuntaKit.h"
+#import "../PuntaKit/PuntaToolbar.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <signal.h>
@@ -314,19 +315,30 @@ static NSComparisonResult puntaActCompareRows(id a, id b, void *ctx)
 
     NSView *cv = [win contentView];
 
-    summaryLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(14, h - 34, w - 28, 22)] autorelease];
-    [summaryLbl setFont: [NSFont boldSystemFontOfSize: 12.0]];
+    PuntaToolbarView *bar = puntaMakeToolbar(NSMakeRect(0, h - PUNTA_TOOLBAR_HEIGHT, w, PUNTA_TOOLBAR_HEIGHT));
+    [cv addSubview: bar];
+
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(8, 5, 26, 26), @"refresh", PUNTAL(@"Refresh", @"Refresh"), self, @selector(onRefresh:))];
+    [bar addSubview: puntaToolbarSeparator(38)];
+
+    summaryLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(46, 9, w - 178, 18)] autorelease];
+    [summaryLbl setFont: [NSFont boldSystemFontOfSize: 11.5]];
     [summaryLbl setBezeled: NO]; [summaryLbl setDrawsBackground: NO];
     [summaryLbl setBackgroundColor: [NSColor clearColor]];
     [summaryLbl setEditable: NO]; [summaryLbl setSelectable: NO];
-    [summaryLbl setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
-    [cv addSubview: summaryLbl];
+    [summaryLbl setAutoresizingMask: NSViewWidthSizable];
+    puntaConfigureStatusLabel(summaryLbl);
+    [bar addSubview: summaryLbl];
 
-    NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(14, 52, w - 28, h - 94)] autorelease];
+    PuntaToolbarButton *fqBtn = puntaToolbarSubtleButton(NSMakeRect(w - 124, 5, 116, 26), PUNTAL(@"Force Quit", @"Force Quit"), PUNTAL(@"Force Quit", @"Force Quit"), self, @selector(onForceQuit:));
+    [fqBtn setAutoresizingMask: NSViewMinXMargin];
+    [bar addSubview: fqBtn];
+
+    NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 0, w, h - PUNTA_TOOLBAR_HEIGHT)] autorelease];
     [sv setHasVerticalScroller: YES];
     [sv setHasHorizontalScroller: NO];
     [sv setAutohidesScrollers: YES];
-    [sv setBorderType: NSBezelBorder];
+    [sv setBorderType: NSNoBorder];
     [sv setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
 
     tableView = [[[PuntaCleanTableView alloc] initWithFrame: [[sv contentView] bounds]] autorelease];
@@ -355,18 +367,6 @@ static NSComparisonResult puntaActCompareRows(id a, id b, void *ctx)
     [self _updateSortHeaders];
     [sv setDocumentView: tableView];
     [cv addSubview: sv];
-
-    NSButton *refBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(14, 14, 100, 26)] autorelease];
-    [refBtn setTitle: PUNTAL(@"Refresh", @"Refresh")];
-    [refBtn setTarget: self]; [refBtn setAction: @selector(onRefresh:)];
-    [refBtn setAutoresizingMask: NSViewMaxXMargin | NSViewMaxYMargin];
-    [cv addSubview: refBtn];
-
-    NSButton *fqBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 134, 14, 120, 26)] autorelease];
-    [fqBtn setTitle: PUNTAL(@"Force Quit", @"Force Quit")];
-    [fqBtn setTarget: self]; [fqBtn setAction: @selector(onForceQuit:)];
-    [fqBtn setAutoresizingMask: NSViewMinXMargin | NSViewMaxYMargin];
-    [cv addSubview: fqBtn];
 
     [self reloadData];
     timer = [NSTimer scheduledTimerWithTimeInterval: 3.0 target: self selector: @selector(onTimer:) userInfo: nil repeats: YES];

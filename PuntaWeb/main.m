@@ -10,7 +10,7 @@
 #include <wpe/unstable/fdo-shm.h>
 #include <wayland-server-core.h>
 
-#define TOOLBAR_HEIGHT  34.0
+#define TOOLBAR_HEIGHT  36.0
 #define BMBAR_HEIGHT    24.0
 #define TABBAR_HEIGHT   26.0
 #define FINDBAR_HEIGHT  28.0
@@ -2801,7 +2801,7 @@ static NSColor *puntaWebAccentColor(void)
     [win setDelegate: (id)self];
 
     NSView *cv = [win contentView];
-    CGFloat ty = h - TOOLBAR_HEIGHT + 4.0;
+    CGFloat ty = h - TOOLBAR_HEIGHT + 5.0;
 
     /* Simgesel Araç Çubuğu Butonları */
     PuntaWebToolBtn *backBtn = [[[PuntaWebToolBtn alloc] initWithFrame: NSMakeRect(8.0, ty, 26.0, 26.0)

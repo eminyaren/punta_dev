@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "../PuntaKit/PuntaKit.h"
+#import "../PuntaKit/PuntaToolbar.h"
 #include <signal.h>
 #include <execinfo.h>
 #include <unistd.h>
@@ -11,108 +12,6 @@ static void punta_prev_segv(int sig)
     backtrace_symbols_fd(arr, n, STDERR_FILENO);
     _exit(1);
 }
-
-@interface PuntaPrevSymButton : NSButton
-{
-    NSString *_sym;
-    BOOL _pressed;
-}
-- (void) setSymbolName: (NSString *)s;
-@end
-
-@implementation PuntaPrevSymButton
-- (void) dealloc { [_sym release]; [super dealloc]; }
-- (void) setSymbolName: (NSString *)s { [_sym autorelease]; _sym = [s copy]; [self setNeedsDisplay: YES]; }
-
-- (void) drawRect: (NSRect)dirty
-{
-    NSRect b = [self bounds];
-    if (_pressed) {
-        [[NSColor colorWithCalibratedWhite: 0.80 alpha: 1.0] setFill];
-        NSRectFill(NSInsetRect(b, 1, 1));
-    }
-    NSColor *fg = [NSColor colorWithCalibratedWhite: 0.16 alpha: 1.0];
-    [fg setStroke];
-    [fg setFill];
-    CGFloat cx = NSMidX(b), cy = NSMidY(b);
-    NSBezierPath *p = [NSBezierPath bezierPath];
-    [p setLineWidth: 1.6];
-
-    if ([_sym isEqualToString: @"open"]) {
-        [[NSColor colorWithCalibratedRed: 0.36 green: 0.58 blue: 0.82 alpha: 1.0] setFill];
-        NSRectFill(NSMakeRect(cx - 8, cy + 3, 6, 3));
-        [[NSColor colorWithCalibratedRed: 0.46 green: 0.67 blue: 0.89 alpha: 1.0] setFill];
-        NSRectFill(NSMakeRect(cx - 8, cy - 6, 16, 10));
-        [[NSColor colorWithCalibratedRed: 0.25 green: 0.42 blue: 0.62 alpha: 1.0] setStroke];
-        [NSBezierPath strokeRect: NSMakeRect(cx - 8, cy - 6, 16, 10)];
-    } else if ([_sym isEqualToString: @"prev"]) {
-        [p moveToPoint: NSMakePoint(cx + 3, cy + 5)];
-        [p lineToPoint: NSMakePoint(cx - 4, cy)];
-        [p lineToPoint: NSMakePoint(cx + 3, cy - 5)];
-        [p stroke];
-    } else if ([_sym isEqualToString: @"next"]) {
-        [p moveToPoint: NSMakePoint(cx - 3, cy + 5)];
-        [p lineToPoint: NSMakePoint(cx + 4, cy)];
-        [p lineToPoint: NSMakePoint(cx - 3, cy - 5)];
-        [p stroke];
-    } else if ([_sym isEqualToString: @"zout"]) {
-        [p appendBezierPathWithOvalInRect: NSMakeRect(cx - 6, cy - 4, 10, 10)];
-        [p moveToPoint: NSMakePoint(cx + 2, cy - 2)];
-        [p lineToPoint: NSMakePoint(cx + 7, cy - 7)];
-        [p moveToPoint: NSMakePoint(cx - 4, cy + 1)];
-        [p lineToPoint: NSMakePoint(cx + 2, cy + 1)];
-        [p stroke];
-    } else if ([_sym isEqualToString: @"zin"]) {
-        [p appendBezierPathWithOvalInRect: NSMakeRect(cx - 6, cy - 4, 10, 10)];
-        [p moveToPoint: NSMakePoint(cx + 2, cy - 2)];
-        [p lineToPoint: NSMakePoint(cx + 7, cy - 7)];
-        [p moveToPoint: NSMakePoint(cx - 4, cy + 1)];
-        [p lineToPoint: NSMakePoint(cx + 2, cy + 1)];
-        [p moveToPoint: NSMakePoint(cx - 1, cy - 2)];
-        [p lineToPoint: NSMakePoint(cx - 1, cy + 4)];
-        [p stroke];
-    } else if ([_sym isEqualToString: @"fit"]) {
-        [p moveToPoint: NSMakePoint(cx - 6, cy + 2)]; [p lineToPoint: NSMakePoint(cx - 6, cy + 6)]; [p lineToPoint: NSMakePoint(cx - 2, cy + 6)];
-        [p moveToPoint: NSMakePoint(cx + 2, cy + 6)]; [p lineToPoint: NSMakePoint(cx + 6, cy + 6)]; [p lineToPoint: NSMakePoint(cx + 6, cy + 2)];
-        [p moveToPoint: NSMakePoint(cx + 6, cy - 2)]; [p lineToPoint: NSMakePoint(cx + 6, cy - 6)]; [p lineToPoint: NSMakePoint(cx + 2, cy - 6)];
-        [p moveToPoint: NSMakePoint(cx - 2, cy - 6)]; [p lineToPoint: NSMakePoint(cx - 6, cy - 6)]; [p lineToPoint: NSMakePoint(cx - 6, cy - 2)];
-        [p stroke];
-    } else if ([_sym isEqualToString: @"1to1"]) {
-        NSDictionary *a = [NSDictionary dictionaryWithObjectsAndKeys:
-            [NSFont boldSystemFontOfSize: 10.0], NSFontAttributeName, fg, NSForegroundColorAttributeName, nil];
-        [@"1:1" drawAtPoint: NSMakePoint(cx - 8, cy - 6) withAttributes: a];
-    } else if ([_sym isEqualToString: @"rotl"]) {
-        [p appendBezierPathWithArcWithCenter: NSMakePoint(cx, cy) radius: 6 startAngle: 0 endAngle: 250 clockwise: NO];
-        [p stroke];
-        NSBezierPath *ar = [NSBezierPath bezierPath];
-        [ar moveToPoint: NSMakePoint(cx - 7, cy + 1)];
-        [ar lineToPoint: NSMakePoint(cx - 4, cy - 4)];
-        [ar lineToPoint: NSMakePoint(cx - 1, cy + 1)];
-        [ar closePath]; [ar fill];
-    } else if ([_sym isEqualToString: @"rotr"]) {
-        [p appendBezierPathWithArcWithCenter: NSMakePoint(cx, cy) radius: 6 startAngle: 180 endAngle: -70 clockwise: YES];
-        [p stroke];
-        NSBezierPath *ar = [NSBezierPath bezierPath];
-        [ar moveToPoint: NSMakePoint(cx + 7, cy + 1)];
-        [ar lineToPoint: NSMakePoint(cx + 4, cy - 4)];
-        [ar lineToPoint: NSMakePoint(cx + 1, cy + 1)];
-        [ar closePath]; [ar fill];
-    }
-}
-
-- (void) mouseDown: (NSEvent *)ev
-{
-    _pressed = YES; [self setNeedsDisplay: YES];
-    NSEvent *n = nil;
-    while ((n = [[self window] nextEventMatchingMask: NSLeftMouseUpMask | NSLeftMouseDraggedMask])) {
-        if ([n type] == NSLeftMouseUp) break;
-    }
-    _pressed = NO; [self setNeedsDisplay: YES];
-    if (NSPointInRect([self convertPoint: [n locationInWindow] fromView: nil], [self bounds])) {
-        [self sendAction: [self action] to: [self target]];
-    }
-}
-@end
 
 @interface PuntaPreviewCanvas : NSView
 {
@@ -187,7 +86,8 @@ static void punta_prev_segv(int sig)
     NSWindow *window;
     NSScrollView *scrollView;
     PuntaPreviewCanvas *canvas;
-    NSTextField *statusLabel;
+    PuntaStatusBarView *statusBar;
+    PuntaToolbarButton *fitBtn;
     NSMutableArray *siblings;
     NSInteger currentIdx;
     NSString *currentPath;
@@ -209,7 +109,8 @@ static void punta_prev_segv(int sig)
 {
     NSImage *img = [canvas image];
     if (!img) {
-        [statusLabel setStringValue: PUNTAL(@"No image loaded", @"No image loaded")];
+        [statusBar setLeftText: PUNTAL(@"No image loaded", @"No image loaded") tooltip: nil];
+        [statusBar setRightText: @""];
         return;
     }
     NSSize sz = [img size];
@@ -224,9 +125,10 @@ static void punta_prev_segv(int sig)
     [canvas setFrame: NSMakeRect(0, 0, w, h)];
     [canvas setNeedsDisplay: YES];
 
-    [statusLabel setStringValue: [NSString stringWithFormat:
-        @"%@   —   %.0f × %.0f px   —   %.0f%%   (%ld / %lu)",
-        currentPath ? [currentPath lastPathComponent] : @"",
+    NSString *fname = currentPath ? [currentPath lastPathComponent] : @"";
+    [statusBar setLeftText: fname tooltip: currentPath ? currentPath : fname];
+    [statusBar setRightText: [NSString stringWithFormat:
+        @"%.0f × %.0f px · %.0f%%  (%ld / %lu)",
         sz.width, sz.height, z * 100.0,
         (long)(currentIdx >= 0 ? currentIdx + 1 : 1),
         (unsigned long)([siblings count] > 0 ? [siblings count] : 1)]];
@@ -386,66 +288,50 @@ static void punta_prev_segv(int sig)
     [window setDelegate: (id<NSWindowDelegate>)self];
 
     NSView *cv = [window contentView];
-    NSView *bar = [[[NSView alloc] initWithFrame: NSMakeRect(0, 502, 760, 38)] autorelease];
-    [bar setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+    PuntaToolbarView *bar = puntaMakeToolbar(NSMakeRect(0, 540 - PUNTA_TOOLBAR_HEIGHT, 760, PUNTA_TOOLBAR_HEIGHT));
     [cv addSubview: bar];
 
-    CGFloat x = 10.0;
-    NSButton *openBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(x, 6, 70, 26)] autorelease];
-    [openBtn setTitle: PUNTAL(@"Open...", @"Open...")];
-    [openBtn setTarget: self]; [openBtn setAction: @selector(onOpen:)];
-    [bar addSubview: openBtn];
-    x += 76.0;
-
-    PuntaPrevSymButton *prevBtn = [[[PuntaPrevSymButton alloc] initWithFrame: NSMakeRect(x, 6, 28, 26)] autorelease];
-    [prevBtn setSymbolName: @"prev"];
-    [prevBtn setToolTip: PUNTAL(@"Previous Image", @"Previous Image")];
-    [prevBtn setTarget: self]; [prevBtn setAction: @selector(onPrev:)];
-    [bar addSubview: prevBtn];
+    CGFloat x = 8.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"open", PUNTAL(@"Open Image...", @"Open Image..."), self, @selector(onOpen:))];
+    x += 30.0;
+    [bar addSubview: puntaToolbarSeparator(x)];
+    x += 7.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"back", PUNTAL(@"Previous Image", @"Previous Image"), self, @selector(onPrev:))];
+    x += 29.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"forward", PUNTAL(@"Next Image", @"Next Image"), self, @selector(onNext:))];
     x += 32.0;
+    [bar addSubview: puntaToolbarSeparator(x)];
+    x += 7.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"zoom-out", PUNTAL(@"Zoom Out", @"Zoom Out"), self, @selector(onZoomOut:))];
+    x += 29.0;
+    [bar addSubview: puntaToolbarSubtleButton(NSMakeRect(x, 5, 48, 26), @"100%", PUNTAL(@"Actual Size", @"Actual Size"), self, @selector(onActualSize:))];
+    x += 51.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"zoom-in", PUNTAL(@"Zoom In", @"Zoom In"), self, @selector(onZoomIn:))];
+    x += 29.0;
+    fitBtn = puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"fit", PUNTAL(@"Fit to Window", @"Fit to Window"), self, @selector(onFit:));
+    [bar addSubview: fitBtn];
+    x += 32.0;
+    [bar addSubview: puntaToolbarSeparator(x)];
+    x += 7.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"rotate-left", PUNTAL(@"Rotate Left", @"Rotate Left"), self, @selector(onRotateLeft:))];
+    x += 29.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"rotate-right", PUNTAL(@"Rotate Right", @"Rotate Right"), self, @selector(onRotateRight:))];
 
-    PuntaPrevSymButton *nextBtn = [[[PuntaPrevSymButton alloc] initWithFrame: NSMakeRect(x, 6, 28, 26)] autorelease];
-    [nextBtn setSymbolName: @"next"];
-    [nextBtn setToolTip: PUNTAL(@"Next Image", @"Next Image")];
-    [nextBtn setTarget: self]; [nextBtn setAction: @selector(onNext:)];
-    [bar addSubview: nextBtn];
-    x += 38.0;
-
-    NSArray *btns = [NSArray arrayWithObjects:
-        [NSArray arrayWithObjects: @"-",      @"onZoomOut:",     [NSNumber numberWithDouble: 34], nil],
-        [NSArray arrayWithObjects: @"100%",   @"onActualSize:",  [NSNumber numberWithDouble: 52], nil],
-        [NSArray arrayWithObjects: @"Fit",    @"onFit:",         [NSNumber numberWithDouble: 46], nil],
-        [NSArray arrayWithObjects: @"+",      @"onZoomIn:",      [NSNumber numberWithDouble: 34], nil],
-        [NSArray arrayWithObjects: @"Rot L",  @"onRotateLeft:",  [NSNumber numberWithDouble: 54], nil],
-        [NSArray arrayWithObjects: @"Rot R",  @"onRotateRight:", [NSNumber numberWithDouble: 54], nil],
-        nil];
-    NSUInteger i;
-    for (i = 0; i < [btns count]; i++) {
-        NSArray *b = [btns objectAtIndex: i];
-        CGFloat w = [[b objectAtIndex: 2] doubleValue];
-        NSButton *btn = [[[NSButton alloc] initWithFrame: NSMakeRect(x, 6, w, 26)] autorelease];
-        [btn setTitle: [b objectAtIndex: 0]];
-        [btn setTarget: self];
-        [btn setAction: NSSelectorFromString([b objectAtIndex: 1])];
-        [bar addSubview: btn];
-        x += w + 6.0;
-    }
-
-    scrollView = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 24, 760, 478)] autorelease];
+    scrollView = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, PUNTA_STATUSBAR_HEIGHT, 760, 540 - PUNTA_TOOLBAR_HEIGHT - PUNTA_STATUSBAR_HEIGHT)] autorelease];
     [scrollView setHasVerticalScroller: YES];
     [scrollView setHasHorizontalScroller: YES];
     [scrollView setAutohidesScrollers: YES];
     [scrollView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
 
-    canvas = [[[PuntaPreviewCanvas alloc] initWithFrame: NSMakeRect(0, 0, 760, 478)] autorelease];
+    canvas = [[[PuntaPreviewCanvas alloc] initWithFrame: NSMakeRect(0, 0, 760, 540 - PUNTA_TOOLBAR_HEIGHT - PUNTA_STATUSBAR_HEIGHT)] autorelease];
     [scrollView setDocumentView: canvas];
     [cv addSubview: scrollView];
 
-    statusLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(10, 4, 740, 16)] autorelease];
-    [statusLabel setFont: [NSFont systemFontOfSize: 11.0]];
-    [statusLabel setBezeled: NO]; [statusLabel setDrawsBackground: NO]; [statusLabel setEditable: NO];
-    [statusLabel setAutoresizingMask: NSViewWidthSizable | NSViewMaxYMargin];
-    [cv addSubview: statusLabel];
+    statusBar = puntaMakeStatusBar(NSMakeRect(0, 0, 760, PUNTA_STATUSBAR_HEIGHT));
+    [statusBar setLeftText: PUNTAL(@"No image loaded", @"No image loaded") tooltip: nil];
+    [cv addSubview: statusBar];
+
+    NSUInteger i;
 
     [window makeKeyAndOrderFront: nil];
     [NSApp activateIgnoringOtherApps: YES];

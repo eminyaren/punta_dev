@@ -5,6 +5,7 @@
 #import "PuntaKit.h"
 #import "PuntaSound.h"
 #import "PuntaTextFit.h"
+#import "PuntaToolbar.h"
 #import "../PuntaIcons/PuntaIconLoader.h"
 
 /* ============================================================================

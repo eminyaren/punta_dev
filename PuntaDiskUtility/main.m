@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "../PuntaKit/PuntaKit.h"
+#import "../PuntaKit/PuntaToolbar.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1200,18 +1201,19 @@ static NSString *duMkfsCommand(NSString *fs, NSString *dev, NSString *label)
     [win setTitle: appTitle];
     NSView *cv = [win contentView];
 
-    diskPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(16, h - 42, w - 120, 26) pullsDown: NO] autorelease];
+    PuntaToolbarView *bar = puntaMakeToolbar(NSMakeRect(0, h - PUNTA_TOOLBAR_HEIGHT, w, PUNTA_TOOLBAR_HEIGHT));
+    [cv addSubview: bar];
+
+    diskPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(10, 5, w - 52, 26) pullsDown: NO] autorelease];
     [diskPopup setTarget: self]; [diskPopup setAction: @selector(onDiskChanged:)];
-    [diskPopup setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
-    [cv addSubview: diskPopup];
+    [diskPopup setAutoresizingMask: NSViewWidthSizable];
+    [bar addSubview: diskPopup];
 
-    NSButton *refBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(w - 96, h - 42, 80, 26)] autorelease];
-    [refBtn setTitle: PUNTAL(@"Refresh", @"Refresh")];
-    [refBtn setTarget: self]; [refBtn setAction: @selector(onRefresh:)];
-    [refBtn setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
-    [cv addSubview: refBtn];
+    PuntaToolbarButton *refBtn = puntaToolbarIconButton(NSMakeRect(w - 34, 5, 26, 26), @"refresh", PUNTAL(@"Refresh", @"Refresh"), self, @selector(onRefresh:));
+    [refBtn setAutoresizingMask: NSViewMinXMargin];
+    [bar addSubview: refBtn];
 
-    partBar = [[[PuntaPartBarView alloc] initWithFrame: NSMakeRect(16, h - 114, w - 32, 60)] autorelease];
+    partBar = [[[PuntaPartBarView alloc] initWithFrame: NSMakeRect(16, h - 108, w - 32, 60)] autorelease];
     [partBar setTarget: self action: @selector(onBarSelect:)];
     [partBar setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
     [cv addSubview: partBar];
@@ -1296,12 +1298,10 @@ static NSString *duMkfsCommand(NSString *fs, NSString *dev, NSString *label)
     [applyBtn setEnabled: NO];
     [cv addSubview: applyBtn];
 
-    statusLbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 10, w - 32, 20)] autorelease];
-    [statusLbl setStringValue: PUNTAL(@"DiskUtilityHint", @"Select a partition or free space above to resize, create, format, or delete.")];
-    [statusLbl setFont: [NSFont systemFontOfSize: 11.0]];
-    [statusLbl setBezeled: NO]; [statusLbl setDrawsBackground: NO]; [statusLbl setEditable: NO];
-    [statusLbl setAutoresizingMask: NSViewWidthSizable | NSViewMaxYMargin];
-    [cv addSubview: statusLbl];
+    PuntaStatusBarView *sbar = puntaMakeStatusBar(NSMakeRect(0, 0, w, PUNTA_STATUSBAR_HEIGHT));
+    statusLbl = [sbar leftLabel];
+    [sbar setLeftText: PUNTAL(@"DiskUtilityHint", @"Select a partition or free space above to resize, create, format, or delete.") tooltip: nil];
+    [cv addSubview: sbar];
 
     [self _scanDisks];
     [win makeKeyAndOrderFront: nil];

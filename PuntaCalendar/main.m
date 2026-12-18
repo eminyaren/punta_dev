@@ -1,26 +1,12 @@
 #import <AppKit/AppKit.h>
 #import "../PuntaKit/PuntaKit.h"
+#import "../PuntaKit/PuntaToolbar.h"
 #include <stdio.h>
 
 static NSColor *puntaCalAccentColor(void)
 {
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    [ud synchronize];
-    NSString *hex = [ud stringForKey: @"PuntaDesktopColor"];
-    if (!hex || ![hex hasPrefix: @"#"] || [hex length] != 7) {
-        return [NSColor colorWithCalibratedRed: 0.22 green: 0.44 blue: 0.74 alpha: 1.0];
-    }
-    unsigned int ri = 0, gi = 0, bi = 0;
-    sscanf([hex UTF8String] + 1, "%02x%02x%02x", &ri, &gi, &bi);
-    CGFloat r = ri / 255.0, g = gi / 255.0, b = bi / 255.0;
-    CGFloat lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    if (lum > 0.62) {
-        CGFloat k = 0.58 / lum;
-        r *= k; g *= k; b *= k;
-    } else if (lum < 0.15) {
-        r += 0.12; g += 0.12; b += 0.15;
-    }
-    return [NSColor colorWithCalibratedRed: r green: g blue: b alpha: 1.0];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    return puntaAccentColor(1.0);
 }
 
 static int puntaDaysInMonth(int y, int m)
@@ -88,13 +74,18 @@ static int puntaWeekdayMonFirst(int y, int m, int day)
     [[NSColor whiteColor] setFill];
     NSRectFill(b);
 
-    NSArray *wdays = [NSArray arrayWithObjects: @"Mon", @"Tue", @"Wed", @"Thu", @"Fri", @"Sat", @"Sun", nil];
+    NSArray *wdays = [NSArray arrayWithObjects:
+        PUNTAL(@"CalMon", @"Mon"), PUNTAL(@"CalTue", @"Tue"), PUNTAL(@"CalWed", @"Wed"),
+        PUNTAL(@"CalThu", @"Thu"), PUNTAL(@"CalFri", @"Fri"), PUNTAL(@"CalSat", @"Sat"),
+        PUNTAL(@"CalSun", @"Sun"), nil];
     CGFloat cw = b.size.width / 7.0;
     CGFloat hdrH = 24.0;
     CGFloat ch = (b.size.height - hdrH) / 6.0;
 
-    [[NSColor colorWithCalibratedRed: 0.94 green: 0.95 blue: 0.97 alpha: 1.0] setFill];
+    [[NSColor colorWithCalibratedRed: 0.941 green: 0.941 blue: 0.957 alpha: 1.0] setFill];
     NSRectFill(NSMakeRect(0, 0, b.size.width, hdrH));
+    [[NSColor colorWithCalibratedRed: 0.855 green: 0.855 blue: 0.886 alpha: 1.0] setFill];
+    NSRectFill(NSMakeRect(0, hdrH - 1.0, b.size.width, 1.0));
 
     NSMutableParagraphStyle *cps = [[[NSMutableParagraphStyle alloc] init] autorelease];
     [cps setAlignment: NSCenterTextAlignment];
@@ -135,7 +126,7 @@ static int puntaWeekdayMonFirst(int y, int m, int day)
         NSString *key = [NSString stringWithFormat: @"%04d-%02d-%02d", year, month, d];
         NSArray *evList = [eventsByDate objectForKey: key];
 
-        NSColor *tc = isSel ? [NSColor whiteColor] : [NSColor colorWithCalibratedWhite: 0.15 alpha: 1.0];
+        NSColor *tc = isSel ? puntaContrastTextColor(accent) : [NSColor colorWithCalibratedWhite: 0.15 alpha: 1.0];
         NSDictionary *dAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
             (isToday || isSel ? [NSFont boldSystemFontOfSize: 12.5] : [NSFont systemFontOfSize: 12.5]), NSFontAttributeName,
             tc, NSForegroundColorAttributeName,
@@ -211,12 +202,16 @@ static int puntaWeekdayMonFirst(int y, int m, int day)
 
 - (void) refreshUI
 {
-    static const char *mNames[12] = {
-        "January", "February", "March", "April", "May", "June",
-        "July", "August", "September", "October", "November", "December"
-    };
-    [monthLabel setStringValue: [NSString stringWithFormat: @"%s %d", mNames[curMonth - 1], curYear]];
-    [dayHeader setStringValue: [NSString stringWithFormat: @"%04d-%02d-%02d", curYear, curMonth, curDay]];
+    NSArray *mNames = [NSArray arrayWithObjects:
+        PUNTAL(@"CalMonth1", @"January"), PUNTAL(@"CalMonth2", @"February"),
+        PUNTAL(@"CalMonth3", @"March"), PUNTAL(@"CalMonth4", @"April"),
+        PUNTAL(@"CalMonth5", @"May"), PUNTAL(@"CalMonth6", @"June"),
+        PUNTAL(@"CalMonth7", @"July"), PUNTAL(@"CalMonth8", @"August"),
+        PUNTAL(@"CalMonth9", @"September"), PUNTAL(@"CalMonth10", @"October"),
+        PUNTAL(@"CalMonth11", @"November"), PUNTAL(@"CalMonth12", @"December"), nil];
+    NSString *mName = (curMonth >= 1 && curMonth <= 12) ? [mNames objectAtIndex: (NSUInteger)(curMonth - 1)] : @"";
+    [monthLabel setStringValue: [NSString stringWithFormat: @"%@ %d", mName, curYear]];
+    [dayHeader setStringValue: [NSString stringWithFormat: @"%02d %@ %d", curDay, mName, curYear]];
     [gridView setYear: curYear month: curMonth selectedDay: curDay];
     [gridView setEventsByDate: allEvents];
 
@@ -263,7 +258,7 @@ static int puntaWeekdayMonFirst(int y, int m, int day)
     NSString *title = [[titleField stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if ([title length] == 0) return;
     NSString *tm = [[timeField stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if ([tm length] == 0) tm = @"All Day";
+    if ([tm length] == 0) tm = PUNTAL(@"All Day", @"All Day");
 
     NSString *key = [NSString stringWithFormat: @"%04d-%02d-%02d", curYear, curMonth, curDay];
     NSMutableArray *arr = [NSMutableArray arrayWithArray: ([allEvents objectForKey: key] ?: [NSArray array])];
@@ -336,46 +331,42 @@ static int puntaWeekdayMonFirst(int y, int m, int day)
     [mainWin setTitle: PUNTAL(@"Calendar", @"Calendar")];
     [mainWin setReleasedWhenClosed: NO];
     NSView *cv = [mainWin contentView];
+    PuntaToolbarView *bar = puntaMakeToolbar(NSMakeRect(0, h - PUNTA_TOOLBAR_HEIGHT, w, PUNTA_TOOLBAR_HEIGHT));
+    [cv addSubview: bar];
 
-    NSButton *prevBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(14, h - 38, 34, 24)] autorelease];
-    [prevBtn setTitle: @"<"];
-    [prevBtn setTarget: self]; [prevBtn setAction: @selector(onPrevMonth:)];
-    [cv addSubview: prevBtn];
+    CGFloat tx = 8.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(tx, 5, 26, 26), @"back", PUNTAL(@"Previous Month", @"Previous Month"), self, @selector(onPrevMonth:))];
+    tx += 29.0;
+    [bar addSubview: puntaToolbarSubtleButton(NSMakeRect(tx, 5, 64, 26), PUNTAL(@"Today", @"Today"), PUNTAL(@"Go to Today", @"Go to Today"), self, @selector(onToday:))];
+    tx += 67.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(tx, 5, 26, 26), @"forward", PUNTAL(@"Next Month", @"Next Month"), self, @selector(onNextMonth:))];
+    tx += 34.0;
 
-    monthLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(54, h - 36, 200, 20)] autorelease];
+    monthLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(tx, 8, 220, 20)] autorelease];
     [monthLabel setBezeled: NO]; [monthLabel setDrawsBackground: NO];
     [monthLabel setEditable: NO]; [monthLabel setSelectable: NO];
-    [monthLabel setAlignment: NSCenterTextAlignment];
-    [monthLabel setFont: [NSFont boldSystemFontOfSize: 14.0]];
-    [cv addSubview: monthLabel];
+    [monthLabel setFont: [NSFont boldSystemFontOfSize: 13.5]];
+    [bar addSubview: monthLabel];
 
-    NSButton *nextBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(260, h - 38, 34, 24)] autorelease];
-    [nextBtn setTitle: @">"];
-    [nextBtn setTarget: self]; [nextBtn setAction: @selector(onNextMonth:)];
-    [cv addSubview: nextBtn];
+    dayHeader = [[[NSTextField alloc] initWithFrame: NSMakeRect(w - 258, 9, 246, 18)] autorelease];
+    [dayHeader setBezeled: NO]; [dayHeader setDrawsBackground: NO];
+    [dayHeader setEditable: NO]; [dayHeader setSelectable: NO];
+    [dayHeader setAlignment: NSRightTextAlignment];
+    [dayHeader setTextColor: [NSColor colorWithCalibratedRed: 0.34 green: 0.34 blue: 0.40 alpha: 1.0]];
+    [dayHeader setFont: [NSFont boldSystemFontOfSize: 12.0]];
+    [bar addSubview: dayHeader];
 
-    NSButton *todayBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(306, h - 38, 68, 24)] autorelease];
-    [todayBtn setTitle: PUNTAL(@"Today", @"Today")];
-    [todayBtn setTarget: self]; [todayBtn setAction: @selector(onToday:)];
-    [cv addSubview: todayBtn];
-
-    gridView = [[[PuntaCalendarGridView alloc] initWithFrame: NSMakeRect(14, 14, 380, h - 62)] autorelease];
+    gridView = [[[PuntaCalendarGridView alloc] initWithFrame: NSMakeRect(12, 12, 382, h - PUNTA_TOOLBAR_HEIGHT - 24)] autorelease];
     [gridView setTodayY: curYear m: curMonth d: curDay];
     [gridView setTarget: self action: @selector(onGridClick:)];
     [cv addSubview: gridView];
 
-    dayHeader = [[[NSTextField alloc] initWithFrame: NSMakeRect(410, h - 36, 256, 20)] autorelease];
-    [dayHeader setBezeled: NO]; [dayHeader setDrawsBackground: NO];
-    [dayHeader setEditable: NO]; [dayHeader setSelectable: NO];
-    [dayHeader setFont: [NSFont boldSystemFontOfSize: 13.0]];
-    [cv addSubview: dayHeader];
-
-    NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(410, 96, 256, h - 144)] autorelease];
+    NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(408, 84, 260, h - PUNTA_TOOLBAR_HEIGHT - 96)] autorelease];
     [sv setHasVerticalScroller: YES];
     [sv setAutohidesScrollers: YES];
-    [sv setBorderType: NSBezelBorder];
+    [sv setBorderType: NSLineBorder];
 
-    evTable = [[[NSTableView alloc] initWithFrame: NSMakeRect(0, 0, 254, h - 146)] autorelease];
+    evTable = [[[NSTableView alloc] initWithFrame: NSMakeRect(0, 0, 258, h - PUNTA_TOOLBAR_HEIGHT - 98)] autorelease];
     [evTable setDataSource: self];
     [evTable setDelegate: self];
     [evTable setDrawsGrid: NO];
@@ -389,29 +380,26 @@ static int puntaWeekdayMonFirst(int y, int m, int day)
 
     NSTableColumn *cTit = [[[NSTableColumn alloc] initWithIdentifier: @"title"] autorelease];
     [[cTit headerCell] setStringValue: PUNTAL(@"Event", @"Event")];
-    [cTit setWidth: 180];
+    [cTit setWidth: 184];
     [evTable addTableColumn: cTit];
 
     [sv setDocumentView: evTable];
     [cv addSubview: sv];
 
-    timeField = [[[NSTextField alloc] initWithFrame: NSMakeRect(410, 58, 66, 24)] autorelease];
+    timeField = [[[NSTextField alloc] initWithFrame: NSMakeRect(408, 48, 64, 26)] autorelease];
     [timeField setStringValue: @"09:00"];
     [cv addSubview: timeField];
 
-    titleField = [[[NSTextField alloc] initWithFrame: NSMakeRect(482, 58, 184, 24)] autorelease];
+    titleField = [[[NSTextField alloc] initWithFrame: NSMakeRect(478, 48, 190, 26)] autorelease];
     [titleField setTarget: self]; [titleField setAction: @selector(onAddEvent:)];
     [cv addSubview: titleField];
 
-    NSButton *addBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(410, 18, 120, 26)] autorelease];
-    [addBtn setTitle: PUNTAL(@"Add Event", @"Add Event")];
+    PuntaToolbarButton *addBtn = puntaToolbarPrimaryButton(NSMakeRect(408, 14, 224, 26), @"add", PUNTAL(@"Add Event", @"Add Event"), PUNTAL(@"Add Event", @"Add Event"), self, @selector(onAddEvent:));
     [addBtn setKeyEquivalent: @"\r"];
-    [addBtn setTarget: self]; [addBtn setAction: @selector(onAddEvent:)];
     [cv addSubview: addBtn];
 
-    NSButton *delBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(546, 18, 120, 26)] autorelease];
-    [delBtn setTitle: PUNTAL(@"Delete", @"Delete")];
-    [delBtn setTarget: self]; [delBtn setAction: @selector(onDeleteEvent:)];
+    PuntaToolbarButton *delBtn = puntaToolbarIconButton(NSMakeRect(638, 14, 30, 26), @"trash", PUNTAL(@"Delete", @"Delete"), self, @selector(onDeleteEvent:));
+    [delBtn setBtnStyle: PuntaToolbarBtnSubtle];
     [cv addSubview: delBtn];
 
     [self refreshUI];

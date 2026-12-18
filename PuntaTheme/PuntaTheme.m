@@ -1775,7 +1775,7 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
 
     NSRect r = NSInsetRect(frame, 1.0, 1.0);
     if (r.size.width < 4.0 || r.size.height < 4.0) r = frame;
-    CGFloat rad = 5.0;
+    CGFloat rad = 4.0;
     if (rad > MIN(r.size.width, r.size.height) * 0.45) {
         rad = MIN(r.size.width, r.size.height) * 0.45;
     }
@@ -1783,28 +1783,93 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
 
     BOOL enabled = [cell isEnabled];
     BOOL pressed = (state == GSThemeHighlightedState || state == GSThemeSelectedState);
+    BOOL isDefault = ([cell isKindOfClass: [NSButtonCell class]] &&
+                      [[(NSButtonCell *)cell keyEquivalent] isEqualToString: @"\r"]);
+
     if (!enabled) {
-        [[NSColor colorWithCalibratedWhite: 0.91 alpha: 1.0] setFill];
+        [[NSColor colorWithCalibratedRed: 0.92 green: 0.92 blue: 0.94 alpha: 1.0] setFill];
     } else if (pressed) {
-        [[NSColor colorWithCalibratedWhite: 0.82 alpha: 1.0] setFill];
+        if (isDefault || state == GSThemeSelectedState) {
+            [puntaThemeAccentColor(0.24) setFill];
+        } else {
+            [[NSColor colorWithCalibratedRed: 0.85 green: 0.85 blue: 0.89 alpha: 1.0] setFill];
+        }
+    } else if (isDefault) {
+        [puntaThemeAccentColor(0.12) setFill];
     } else {
-        [[NSColor colorWithCalibratedWhite: 0.96 alpha: 1.0] setFill];
+        [[NSColor colorWithCalibratedRed: 0.973 green: 0.973 blue: 0.980 alpha: 1.0] setFill];
     }
     [p fill];
 
-    BOOL isDefault = ([cell isKindOfClass: [NSButtonCell class]] &&
-                      [[(NSButtonCell *)cell keyEquivalent] isEqualToString: @"\r"]);
     if (!enabled) {
-        [[NSColor colorWithCalibratedWhite: 0.72 alpha: 1.0] setStroke];
+        [[NSColor colorWithCalibratedRed: 0.82 green: 0.82 blue: 0.86 alpha: 1.0] setStroke];
         [p setLineWidth: 1.0];
     } else if (isDefault || state == GSThemeSelectedState) {
-        [puntaThemeAccentColor(1.0) setStroke];
-        [p setLineWidth: 1.5];
+        [puntaThemeAccentColor(0.85) setStroke];
+        [p setLineWidth: 1.25];
+    } else if (pressed) {
+        [[NSColor colorWithCalibratedRed: 0.62 green: 0.62 blue: 0.68 alpha: 1.0] setStroke];
+        [p setLineWidth: 1.0];
     } else {
-        [[NSColor colorWithCalibratedWhite: (pressed ? 0.30 : 0.48) alpha: 1.0] setStroke];
+        [[NSColor colorWithCalibratedRed: 0.776 green: 0.776 blue: 0.816 alpha: 1.0] setStroke];
         [p setLineWidth: 1.0];
     }
     [p stroke];
+}
+
+- (void) drawBorderType: (NSBorderType)aType
+                  frame: (NSRect)frame
+                   view: (NSView *)view
+{
+    if (aType == NSNoBorder) return;
+    if (aType == NSGrooveBorder) {
+        [[NSColor colorWithCalibratedRed: 0.82 green: 0.82 blue: 0.86 alpha: 1.0] set];
+    } else {
+        [[NSColor colorWithCalibratedRed: 0.76 green: 0.76 blue: 0.80 alpha: 1.0] set];
+    }
+    NSFrameRectWithWidth(frame, 1.0);
+}
+
+- (void) drawTableHeaderRect: (NSRect)aRect
+                      inView: (NSView *)view
+{
+    [[NSColor colorWithCalibratedRed: 0.941 green: 0.941 blue: 0.957 alpha: 1.0] setFill];
+    NSRectFill(aRect);
+    [[NSColor colorWithCalibratedRed: 0.855 green: 0.855 blue: 0.886 alpha: 1.0] setFill];
+    NSRectFill(NSMakeRect(aRect.origin.x, NSMaxY(aRect) - 1.0, aRect.size.width, 1.0));
+}
+
+- (void) drawTableHeaderCell: (NSTableHeaderCell *)cell
+                   withFrame: (NSRect)cellFrame
+                      inView: (NSView *)controlView
+                       state: (GSThemeControlState)state
+{
+    if (state == GSThemeHighlightedState || state == GSThemeSelectedState) {
+        [puntaThemeAccentColor(0.14) setFill];
+    } else {
+        [[NSColor colorWithCalibratedRed: 0.941 green: 0.941 blue: 0.957 alpha: 1.0] setFill];
+    }
+    NSRectFill(cellFrame);
+
+    /* Subtle flat bottom and right hairlines */
+    [[NSColor colorWithCalibratedRed: 0.855 green: 0.855 blue: 0.886 alpha: 1.0] setFill];
+    NSRectFill(NSMakeRect(cellFrame.origin.x, NSMaxY(cellFrame) - 1.0, cellFrame.size.width, 1.0));
+    NSRectFill(NSMakeRect(NSMaxX(cellFrame) - 1.0, cellFrame.origin.y + 3.0, 1.0, MAX(0.0, cellFrame.size.height - 6.0)));
+
+    NSString *title = [cell stringValue];
+    if (title && [title length] > 0) {
+        NSColor *fg = (state == GSThemeHighlightedState || state == GSThemeSelectedState)
+            ? puntaThemeAccentColor(1.0)
+            : [NSColor colorWithCalibratedRed: 0.34 green: 0.34 blue: 0.40 alpha: 1.0];
+        NSFont *font = [NSFont boldSystemFontOfSize: 11.0];
+        NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
+            font, NSFontAttributeName,
+            fg, NSForegroundColorAttributeName, nil];
+        NSSize sz = [title sizeWithAttributes: attrs];
+        CGFloat x = cellFrame.origin.x + 6.0;
+        CGFloat y = cellFrame.origin.y + floor((cellFrame.size.height - sz.height) * 0.5);
+        [title drawAtPoint: NSMakePoint(x, y) withAttributes: attrs];
+    }
 }
 
 - (void) drawMenuRect: (NSRect)rect

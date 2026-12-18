@@ -349,6 +349,16 @@ def test_security_api_presence():
                 fail(f"PuntaSDK.h missing {sym}")
     else:
         fail("Missing PuntaKit/PuntaSDK.h")
+    tb_path = os.path.join(ROOT, "PuntaKit/PuntaToolbar.h")
+    if os.path.exists(tb_path):
+        ttxt = open(tb_path).read()
+        for sym in ("puntaAccentColor", "puntaVectorIcon", "puntaMakeToolbar", "puntaToolbarIconButton", "puntaMakeStatusBar"):
+            if sym in ttxt:
+                ok(f"PuntaToolbar.h exports {sym}")
+            else:
+                fail(f"PuntaToolbar.h missing {sym}")
+    else:
+        fail("Missing PuntaKit/PuntaToolbar.h")
 
 
 def _discover_objc_targets():

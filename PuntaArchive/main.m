@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "../PuntaKit/PuntaKit.h"
+#import "../PuntaKit/PuntaToolbar.h"
 
 static NSString *capArch(NSString *cmd, int *exitCode)
 {
@@ -26,7 +27,7 @@ static NSString *capArch(NSString *cmd, int *exitCode)
     NSWindow *window;
     NSTableView *tableView;
     NSPopUpButton *formatPopup;
-    NSTextField *statusLabel;
+    PuntaStatusBarView *statusBar;
     NSMutableArray *entries;
     NSString *currentArchive;
 }
@@ -74,8 +75,8 @@ static NSString *capArch(NSString *cmd, int *exitCode)
 
     [tableView reloadData];
     [window setTitle: [NSString stringWithFormat: @"%@ — %@", [path lastPathComponent], PUNTAL(@"Archive", @"Archive")]];
-    [statusLabel setStringValue: [NSString stringWithFormat: @"%@  (%lu item(s))",
-        [path lastPathComponent], (unsigned long)[entries count]]];
+    [statusBar setLeftText: [path lastPathComponent] tooltip: path];
+    [statusBar setRightText: [NSString stringWithFormat: PUNTAL(@"ArchiveItemsFmt", @"%lu item(s)"), (unsigned long)[entries count]]];
     [window makeKeyAndOrderFront: nil];
     [NSApp activateIgnoringOtherApps: YES];
 }
@@ -88,7 +89,7 @@ static NSString *capArch(NSString *cmd, int *exitCode)
     for (ei = 0; ei < [entries count]; ei++) {
         NSString *mem = [entries objectAtIndex: ei];
         if (!puntaIsSafeArchiveMember(mem)) {
-            [statusLabel setStringValue: PUNTAL(@"Blocked unsafe archive path (path traversal detected)", @"Blocked unsafe archive path (path traversal detected)")];
+            [statusBar setLeftText: PUNTAL(@"Blocked unsafe archive path (path traversal detected)", @"Blocked unsafe archive path (path traversal detected)") tooltip: nil];
             NSRunAlertPanel(PUNTAL(@"Unsafe Archive", @"Unsafe Archive"),
                             PUNTAL(@"Archive contains an unsafe path (%@) and was blocked.", @"Archive contains an unsafe path (%@) and was blocked."),
                             PUNTAL(@"OK", @"OK"), nil, nil, mem);
@@ -121,15 +122,16 @@ static NSString *capArch(NSString *cmd, int *exitCode)
     int rc = 0;
     capArch(cmd, &rc);
     if (rc == 0) {
-        [statusLabel setStringValue: [NSString stringWithFormat: @"Extracted to %@", destDir]];
+        NSString *msg = [NSString stringWithFormat: PUNTAL(@"ExtractedToFmt", @"Extracted to %@"), [destDir lastPathComponent]];
+        [statusBar setLeftText: msg tooltip: destDir];
         [[NSDistributedNotificationCenter defaultCenter]
             postNotificationName: @"PuntaShowNotification"
                           object: nil
                         userInfo: [NSDictionary dictionaryWithObjectsAndKeys:
-                            @"Archive Extracted", @"title",
+                            PUNTAL(@"Archive Extracted", @"Archive Extracted"), @"title",
                             [destDir lastPathComponent], @"message", nil]];
     } else {
-        [statusLabel setStringValue: PUNTAL(@"Extraction failed (check if unrar/7z/unzip is installed)", @"Extraction failed (check if unrar/7z/unzip is installed)")];
+        [statusBar setLeftText: PUNTAL(@"Extraction failed (check if unrar/7z/unzip is installed)", @"Extraction failed (check if unrar/7z/unzip is installed)") tooltip: nil];
     }
 }
 
@@ -221,9 +223,9 @@ static NSString *capArch(NSString *cmd, int *exitCode)
     capArch(cmd, &rc);
     if (rc == 0) {
         [self openArchiveAtPath: outPath];
-        [statusLabel setStringValue: [NSString stringWithFormat: @"Created %@", [outPath lastPathComponent]]];
+        [statusBar setLeftText: [NSString stringWithFormat: PUNTAL(@"CreatedArchiveFmt", @"Created %@"), [outPath lastPathComponent]] tooltip: outPath];
     } else {
-        [statusLabel setStringValue: PUNTAL(@"Compression failed", @"Compression failed")];
+        [statusBar setLeftText: PUNTAL(@"Compression failed", @"Compression failed") tooltip: nil];
     }
 }
 
@@ -252,40 +254,32 @@ static NSString *capArch(NSString *cmd, int *exitCode)
     [window setTitle: PUNTAL(@"Archive", @"Archive")];
 
     NSView *cv = [window contentView];
-    NSView *bar = [[[NSView alloc] initWithFrame: NSMakeRect(0, 400, 660, 40)] autorelease];
-    [bar setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+    PuntaToolbarView *bar = puntaMakeToolbar(NSMakeRect(0, 440 - PUNTA_TOOLBAR_HEIGHT, 660, PUNTA_TOOLBAR_HEIGHT));
     [cv addSubview: bar];
 
-    CGFloat x = 10.0;
-    NSArray *btns = [NSArray arrayWithObjects:
-        [NSArray arrayWithObjects: @"Open...", @"onOpen:", [NSNumber numberWithDouble: 72], nil],
-        [NSArray arrayWithObjects: @"Extract Here", @"onExtractHere:", [NSNumber numberWithDouble: 98], nil],
-        [NSArray arrayWithObjects: @"Extract To...", @"onExtractTo:", [NSNumber numberWithDouble: 94], nil],
-        [NSArray arrayWithObjects: @"Create Archive...", @"onCreateArchive:", [NSNumber numberWithDouble: 122], nil],
-        nil];
-    NSUInteger i;
-    for (i = 0; i < [btns count]; i++) {
-        NSArray *b = [btns objectAtIndex: i];
-        CGFloat w = [[b objectAtIndex: 2] doubleValue];
-        NSButton *btn = [[[NSButton alloc] initWithFrame: NSMakeRect(x, 7, w, 26)] autorelease];
-        [btn setTitle: [b objectAtIndex: 0]];
-        [btn setTarget: self];
-        [btn setAction: NSSelectorFromString([b objectAtIndex: 1])];
-        [bar addSubview: btn];
-        x += w + 6.0;
-    }
+    CGFloat x = 8.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"open", PUNTAL(@"Open Archive...", @"Open Archive..."), self, @selector(onOpen:))];
+    x += 29.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"extract-here", PUNTAL(@"Extract Here", @"Extract Here"), self, @selector(onExtractHere:))];
+    x += 29.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"extract-to", PUNTAL(@"Extract To...", @"Extract To..."), self, @selector(onExtractTo:))];
+    x += 32.0;
+    [bar addSubview: puntaToolbarSeparator(x)];
+    x += 8.0;
+    [bar addSubview: puntaToolbarPrimaryButton(NSMakeRect(x, 5, 88, 26), @"create", PUNTAL(@"Create", @"Create"), PUNTAL(@"Create Archive...", @"Create Archive..."), self, @selector(onCreateArchive:))];
 
-    formatPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(x + 4, 7, 118, 26) pullsDown: NO] autorelease];
+    formatPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(660 - 126, 5, 118, 26) pullsDown: NO] autorelease];
+    [formatPopup setAutoresizingMask: NSViewMinXMargin];
     [formatPopup addItemsWithTitles: [NSArray arrayWithObjects: @"ZIP (.zip)", @"TAR.GZ (.tar.gz)", @"TAR.XZ (.tar.xz)", @"7Z (.7z)", nil]];
     [bar addSubview: formatPopup];
 
-    NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 24, 660, 376)] autorelease];
+    NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, PUNTA_STATUSBAR_HEIGHT, 660, 440 - PUNTA_TOOLBAR_HEIGHT - PUNTA_STATUSBAR_HEIGHT)] autorelease];
     [sv setHasVerticalScroller: YES];
     [sv setAutohidesScrollers: YES];
-    [sv setBorderType: NSBezelBorder];
+    [sv setBorderType: NSNoBorder];
     [sv setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
 
-    tableView = [[[NSTableView alloc] initWithFrame: NSMakeRect(0, 0, 640, 376)] autorelease];
+    tableView = [[[NSTableView alloc] initWithFrame: NSMakeRect(0, 0, 640, 380)] autorelease];
     NSTableColumn *col = [[[NSTableColumn alloc] initWithIdentifier: @"name"] autorelease];
     [[col headerCell] setStringValue: PUNTAL(@"Archive Contents", @"Archive Contents")];
     [col setWidth: 620];
@@ -295,12 +289,11 @@ static NSString *capArch(NSString *cmd, int *exitCode)
     [sv setDocumentView: tableView];
     [cv addSubview: sv];
 
-    statusLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(10, 4, 640, 16)] autorelease];
-    [statusLabel setStringValue: PUNTAL(@"Open an archive or click Create Archive... to compress files.", @"Open an archive or click Create Archive... to compress files.")];
-    [statusLabel setFont: [NSFont systemFontOfSize: 11.0]];
-    [statusLabel setBezeled: NO]; [statusLabel setDrawsBackground: NO]; [statusLabel setEditable: NO];
-    [statusLabel setAutoresizingMask: NSViewWidthSizable | NSViewMaxYMargin];
-    [cv addSubview: statusLabel];
+    statusBar = puntaMakeStatusBar(NSMakeRect(0, 0, 660, PUNTA_STATUSBAR_HEIGHT));
+    [statusBar setLeftText: PUNTAL(@"Open an archive or click Create Archive... to compress files.", @"Open an archive or click Create Archive... to compress files.") tooltip: nil];
+    [cv addSubview: statusBar];
+
+    NSUInteger i;
 
     [window makeKeyAndOrderFront: nil];
     [NSApp activateIgnoringOtherApps: YES];

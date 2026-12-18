@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "../PuntaKit/PuntaKit.h"
+#import "../PuntaKit/PuntaToolbar.h"
 #import <math.h>
 #include <signal.h>
 #include <execinfo.h>
@@ -580,74 +581,64 @@ static NSImage *puntaCaptureX11Rect(Display *xdpy, Window root, int rx, int ry, 
     [window setDelegate: self];
 
     NSView *cv = [window contentView];
-    NSView *bar = [[[NSView alloc] initWithFrame: NSMakeRect(0, 520, 840, 40)] autorelease];
-    [bar setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+    PuntaToolbarView *bar = puntaMakeToolbar(NSMakeRect(0, 560 - PUNTA_TOOLBAR_HEIGHT, 840, PUNTA_TOOLBAR_HEIGHT));
     [cv addSubview: bar];
 
     CGFloat x = 8.0;
-    NSArray *capBtns = [NSArray arrayWithObjects:
-        [NSArray arrayWithObjects: @"Full",    @"onCaptureFull:",   [NSNumber numberWithDouble: 48], nil],
-        [NSArray arrayWithObjects: @"Region",  @"onCaptureRegion:", [NSNumber numberWithDouble: 60], nil],
-        [NSArray arrayWithObjects: @"3s",      @"onCaptureDelay:",  [NSNumber numberWithDouble: 36], nil],
-        [NSArray arrayWithObjects: @"Open...", @"onOpen:",          [NSNumber numberWithDouble: 62], nil],
-        nil];
-    NSUInteger i;
-    for (i = 0; i < [capBtns count]; i++) {
-        NSArray *b = [capBtns objectAtIndex: i];
-        CGFloat w = [[b objectAtIndex: 2] doubleValue];
-        NSButton *btn = [[[NSButton alloc] initWithFrame: NSMakeRect(x, 7, w, 26)] autorelease];
-        [btn setTitle: [b objectAtIndex: 0]];
-        [btn setTarget: self];
-        [btn setAction: NSSelectorFromString([b objectAtIndex: 1])];
-        [bar addSubview: btn];
-        x += w + 5.0;
-    }
+    [bar addSubview: puntaToolbarPrimaryButton(NSMakeRect(x, 5, 62, 26), @"fit", PUNTAL(@"Full", @"Full"), PUNTAL(@"Capture Full Screen", @"Capture Full Screen"), self, @selector(onCaptureFull:))];
+    x += 66.0;
+    [bar addSubview: puntaToolbarSubtleButton(NSMakeRect(x, 5, 64, 26), PUNTAL(@"Region", @"Region"), PUNTAL(@"Capture Region", @"Capture Region"), self, @selector(onCaptureRegion:))];
+    x += 68.0;
+    [bar addSubview: puntaToolbarSubtleButton(NSMakeRect(x, 5, 38, 26), @"3s", PUNTAL(@"3s Delay Capture", @"3s Delay Capture"), self, @selector(onCaptureDelay:))];
+    x += 42.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"open", PUNTAL(@"Open Image...", @"Open Image..."), self, @selector(onOpen:))];
+    x += 30.0;
+    [bar addSubview: puntaToolbarSeparator(x)];
+    x += 8.0;
 
-    toolPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(x + 4, 7, 92, 26) pullsDown: NO] autorelease];
-    [toolPopup addItemsWithTitles: [NSArray arrayWithObjects: @"Pen", @"Rect", @"Arrow", @"Highlight", @"Text Note", nil]];
+    toolPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(x, 5, 102, 26) pullsDown: NO] autorelease];
+    [toolPopup addItemsWithTitles: [NSArray arrayWithObjects:
+        PUNTAL(@"Pen", @"Pen"), PUNTAL(@"Rect", @"Rect"), PUNTAL(@"Arrow", @"Arrow"),
+        PUNTAL(@"Highlight", @"Highlight"), PUNTAL(@"Text Note", @"Text Note"), nil]];
     [toolPopup setTarget: self]; [toolPopup setAction: @selector(onChangeTool:)];
     [bar addSubview: toolPopup];
-    x += 102.0;
+    x += 108.0;
 
-    colorPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(x, 7, 76, 26) pullsDown: NO] autorelease];
-    [colorPopup addItemsWithTitles: [NSArray arrayWithObjects: @"Red", @"Blue", @"Yellow", @"Green", @"Black", nil]];
+    colorPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(x, 5, 84, 26) pullsDown: NO] autorelease];
+    [colorPopup addItemsWithTitles: [NSArray arrayWithObjects:
+        PUNTAL(@"Red", @"Red"), PUNTAL(@"Blue", @"Blue"), PUNTAL(@"Yellow", @"Yellow"),
+        PUNTAL(@"Green", @"Green"), PUNTAL(@"Black", @"Black"), nil]];
     [colorPopup setTarget: self]; [colorPopup setAction: @selector(onChangeColor:)];
     [bar addSubview: colorPopup];
-    x += 82.0;
+    x += 90.0;
 
-    NSArray *actBtns = [NSArray arrayWithObjects:
-        [NSArray arrayWithObjects: @"Undo",    @"onUndo:",  [NSNumber numberWithDouble: 52], nil],
-        [NSArray arrayWithObjects: @"Clear",   @"onClear:", [NSNumber numberWithDouble: 52], nil],
-        [NSArray arrayWithObjects: @"Copy",    @"onCopy:",  [NSNumber numberWithDouble: 52], nil],
-        [NSArray arrayWithObjects: @"Save...", @"onSave:",  [NSNumber numberWithDouble: 64], nil],
-        nil];
-    for (i = 0; i < [actBtns count]; i++) {
-        NSArray *b = [actBtns objectAtIndex: i];
-        CGFloat w = [[b objectAtIndex: 2] doubleValue];
-        NSButton *btn = [[[NSButton alloc] initWithFrame: NSMakeRect(x, 7, w, 26)] autorelease];
-        [btn setTitle: [b objectAtIndex: 0]];
-        [btn setTarget: self];
-        [btn setAction: NSSelectorFromString([b objectAtIndex: 1])];
-        [bar addSubview: btn];
-        x += w + 5.0;
-    }
+    [bar addSubview: puntaToolbarSeparator(x)];
+    x += 7.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"undo", PUNTAL(@"Undo", @"Undo"), self, @selector(onUndo:))];
+    x += 29.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"trash", PUNTAL(@"Clear", @"Clear"), self, @selector(onClear:))];
+    x += 29.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"copy", PUNTAL(@"Copy", @"Copy"), self, @selector(onCopy:))];
+    x += 29.0;
+    [bar addSubview: puntaToolbarIconButton(NSMakeRect(x, 5, 26, 26), @"save", PUNTAL(@"Save...", @"Save..."), self, @selector(onSave:))];
 
-    scrollView = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 24, 840, 496)] autorelease];
+    scrollView = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, PUNTA_STATUSBAR_HEIGHT, 840, 560 - PUNTA_TOOLBAR_HEIGHT - PUNTA_STATUSBAR_HEIGHT)] autorelease];
     [scrollView setHasVerticalScroller: YES];
     [scrollView setHasHorizontalScroller: YES];
     [scrollView setAutohidesScrollers: YES];
+    [scrollView setBorderType: NSNoBorder];
     [scrollView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
 
-    canvas = [[[PuntaAnnotCanvas alloc] initWithFrame: NSMakeRect(0, 0, 840, 496)] autorelease];
+    canvas = [[[PuntaAnnotCanvas alloc] initWithFrame: NSMakeRect(0, 0, 840, 560 - PUNTA_TOOLBAR_HEIGHT - PUNTA_STATUSBAR_HEIGHT)] autorelease];
     [scrollView setDocumentView: canvas];
     [cv addSubview: scrollView];
 
-    statusLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(10, 4, 820, 16)] autorelease];
-    [statusLabel setStringValue: PUNTAL(@"Choose Full, Region, 3s Delay, or Open an image to annotate.", @"Choose Full, Region, 3s Delay, or Open an image to annotate.")];
-    [statusLabel setFont: [NSFont systemFontOfSize: 11.0]];
-    [statusLabel setBezeled: NO]; [statusLabel setDrawsBackground: NO]; [statusLabel setEditable: NO];
-    [statusLabel setAutoresizingMask: NSViewWidthSizable | NSViewMaxYMargin];
-    [cv addSubview: statusLabel];
+    PuntaStatusBarView *sbar = puntaMakeStatusBar(NSMakeRect(0, 0, 840, PUNTA_STATUSBAR_HEIGHT));
+    statusLabel = [sbar leftLabel];
+    [sbar setLeftText: PUNTAL(@"Choose Full, Region, 3s Delay, or Open an image to annotate.", @"Choose Full, Region, 3s Delay, or Open an image to annotate.") tooltip: nil];
+    [cv addSubview: sbar];
+
+    NSUInteger i;
 
     [window makeKeyAndOrderFront: nil];
     [NSApp activateIgnoringOtherApps: YES];

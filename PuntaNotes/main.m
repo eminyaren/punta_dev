@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "../PuntaKit/PuntaKit.h"
+#import "../PuntaKit/PuntaToolbar.h"
 
 /* ============================================================================
  * PuntaNotes — Tablı, Satır Numaralı, Sözdizimi Renklendirmeli ve Temalı Editör
@@ -663,7 +664,7 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
     if (win) return;
     tabs = [[NSMutableArray alloc] init];
     [tabs addObject: [NSMutableDictionary dictionaryWithObjectsAndKeys:
-        @"Untitled", @"title", @"", @"text", [NSNumber numberWithBool: NO], @"dirty",
+        PUNTAL(@"Untitled", @"Untitled"), @"title", @"", @"text", [NSNumber numberWithBool: NO], @"dirty",
         [NSNumber numberWithUnsignedInteger: 0], @"selLoc", nil]];
     activeTab = 0;
 
@@ -684,48 +685,51 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
 
     NSView *cv = [win contentView];
 
-    /* Üst Simgesel Araç Çubuğu (28px) */
-    toolbar = [[[NSView alloc] initWithFrame: NSMakeRect(0, h - 28, w, 28)] autorelease];
-    [toolbar setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+    /* Üst Simgesel Araç Çubuğu (36px — PuntaToolbar) */
+    toolbar = puntaMakeToolbar(NSMakeRect(0, h - PUNTA_TOOLBAR_HEIGHT, w, PUNTA_TOOLBAR_HEIGHT));
     [cv addSubview: toolbar];
 
-    struct { int kind; SEL sel; NSString *tip; } btns[] = {
-        { 0, @selector(onNew:),        @"New Tab" },
-        { 1, @selector(onOpen:),       @"Open..." },
-        { 2, @selector(onSave:),       @"Save" },
-        { 3, @selector(onCutBtn:),     @"Cut" },
-        { 4, @selector(onCopyBtn:),    @"Copy" },
-        { 5, @selector(onPasteBtn:),   @"Paste" },
-        { 6, @selector(onUndoBtn:),    @"Undo" },
-        { 7, @selector(onCycleTheme:), @"Switch Theme (Light / Dark / Solarized)" }
-    };
-    CGFloat bx = 6.0;
-    int bi;
-    for (bi = 0; bi < 8; bi++) {
-        PuntaNotesIconBtn *b = [[[PuntaNotesIconBtn alloc]
-            initWithFrame: NSMakeRect(bx, 3, 24, 22) kind: btns[bi].kind target: self action: btns[bi].sel] autorelease];
-        [b setToolTip: btns[bi].tip];
-        [toolbar addSubview: b];
-        bx += 27.0;
-        if (bi == 2 || bi == 6) bx += 6.0;
-    }
+    CGFloat bx = 8.0;
+    [toolbar addSubview: puntaToolbarIconButton(NSMakeRect(bx, 5, 26, 26), @"new", PUNTAL(@"New Tab", @"New Tab"), self, @selector(onNew:))];
+    bx += 29.0;
+    [toolbar addSubview: puntaToolbarIconButton(NSMakeRect(bx, 5, 26, 26), @"open", PUNTAL(@"Open...", @"Open..."), self, @selector(onOpen:))];
+    bx += 29.0;
+    [toolbar addSubview: puntaToolbarIconButton(NSMakeRect(bx, 5, 26, 26), @"save", PUNTAL(@"Save", @"Save"), self, @selector(onSave:))];
+    bx += 32.0;
+    [toolbar addSubview: puntaToolbarSeparator(bx)];
+    bx += 7.0;
+    [toolbar addSubview: puntaToolbarIconButton(NSMakeRect(bx, 5, 26, 26), @"cut", PUNTAL(@"Cut", @"Cut"), self, @selector(onCutBtn:))];
+    bx += 29.0;
+    [toolbar addSubview: puntaToolbarIconButton(NSMakeRect(bx, 5, 26, 26), @"copy", PUNTAL(@"Copy", @"Copy"), self, @selector(onCopyBtn:))];
+    bx += 29.0;
+    [toolbar addSubview: puntaToolbarIconButton(NSMakeRect(bx, 5, 26, 26), @"paste", PUNTAL(@"Paste", @"Paste"), self, @selector(onPasteBtn:))];
+    bx += 29.0;
+    [toolbar addSubview: puntaToolbarIconButton(NSMakeRect(bx, 5, 26, 26), @"undo", PUNTAL(@"Undo", @"Undo"), self, @selector(onUndoBtn:))];
+    bx += 32.0;
+    [toolbar addSubview: puntaToolbarSeparator(bx)];
+    bx += 7.0;
+    [toolbar addSubview: puntaToolbarIconButton(NSMakeRect(bx, 5, 26, 26), @"sidebar", PUNTAL(@"Switch Theme", @"Switch Theme"), self, @selector(onCycleTheme:))];
+    bx += 34.0;
 
-    pathLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(bx + 4, 5, w - bx - 12, 18)] autorelease];
-    [pathLabel setStringValue: PUNTAL(@"Untitled", @"Untitled")];
-    [pathLabel setFont: [NSFont systemFontOfSize: 10.5]];
+    pathLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(bx, 9, w - bx - 10, 18)] autorelease];
+    [pathLabel setFont: [NSFont systemFontOfSize: 11.0]];
+    [pathLabel setTextColor: [NSColor colorWithCalibratedRed: 0.36 green: 0.36 blue: 0.42 alpha: 1.0]];
+    [pathLabel setAlignment: NSRightTextAlignment];
     [pathLabel setBezeled: NO]; [pathLabel setDrawsBackground: NO]; [pathLabel setEditable: NO];
     [pathLabel setAutoresizingMask: NSViewWidthSizable];
+    puntaConfigureStatusLabel(pathLabel);
+    puntaSetStatusText(pathLabel, PUNTAL(@"Untitled", @"Untitled"), PUNTAL(@"Untitled", @"Untitled"));
     [toolbar addSubview: pathLabel];
 
     /* Sekme Çubuğu (24px) */
-    tabBar = [[[NSView alloc] initWithFrame: NSMakeRect(0, h - 52, w, 24)] autorelease];
+    tabBar = [[[NSView alloc] initWithFrame: NSMakeRect(0, h - PUNTA_TOOLBAR_HEIGHT - 24.0, w, 24.0)] autorelease];
     [tabBar setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
     [cv addSubview: tabBar];
     [self rebuildTabBar];
 
     /* Satır Numarası Şeridi (40px sol) + İnce Çerçevesiz Editör Alanı */
     CGFloat gutterW = 40.0;
-    CGFloat bodyH = h - 52.0;
+    CGFloat bodyH = h - PUNTA_TOOLBAR_HEIGHT - 24.0;
 
     scrollView = [[[NSScrollView alloc] initWithFrame: NSMakeRect(gutterW, 0, w - gutterW, bodyH)] autorelease];
     [scrollView setHasVerticalScroller: YES];
