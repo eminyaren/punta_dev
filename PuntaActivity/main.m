@@ -187,11 +187,37 @@ static NSComparisonResult puntaActCompareRows(id a, id b, void *ctx)
     [procs sortUsingFunction: puntaActCompareRows context: &ctx];
 }
 
+- (NSString *) _selectedPid
+{
+    NSInteger r = [tableView selectedRow];
+    if (r >= 0 && r < (NSInteger)[procs count]) {
+        return [[[[procs objectAtIndex: (NSUInteger)r] objectForKey: @"pid"] copy] autorelease];
+    }
+    return nil;
+}
+
+- (void) _restoreSelectionForPid: (NSString *)prevPid
+{
+    if (!prevPid) {
+        [tableView deselectAll: nil];
+        return;
+    }
+    NSUInteger i;
+    for (i = 0; i < [procs count]; i++) {
+        if ([[[procs objectAtIndex: i] objectForKey: @"pid"] isEqualToString: prevPid]) {
+            [tableView selectRowIndexes: [NSIndexSet indexSetWithIndex: i] byExtendingSelection: NO];
+            return;
+        }
+    }
+    [tableView deselectAll: nil];
+}
+
 - (void) tableView: (NSTableView *)tv didClickTableColumn: (NSTableColumn *)tc
 {
     (void)tv;
     NSString *cid = [tc identifier];
     if (!cid) return;
+    NSString *prevPid = [self _selectedPid];
     if ([cid isEqualToString: sortCol]) {
         sortAsc = !sortAsc;
     } else {
@@ -201,6 +227,7 @@ static NSComparisonResult puntaActCompareRows(id a, id b, void *ctx)
     [self _updateSortHeaders];
     [self _sortProcs];
     [tableView reloadData];
+    [self _restoreSelectionForPid: prevPid];
 }
 
 - (void) reloadData
@@ -211,28 +238,28 @@ static NSComparisonResult puntaActCompareRows(id a, id b, void *ctx)
         stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     [summaryLbl setStringValue: [NSString stringWithFormat: @"%@    |    %@: %@", mem, PUNTAL(@"Load Avg", @"Load Avg"), load]];
 
-    NSInteger prevRow = [tableView selectedRow];
-    NSString *prevPid = (prevRow >= 0 && prevRow < (NSInteger)[procs count])
-        ? [[[[procs objectAtIndex: (NSUInteger)prevRow] objectForKey: @"pid"] copy] autorelease] : nil;
+    NSString *prevPid = [self _selectedPid];
 
     [procs removeAllObjects];
-    NSString *psOut = capAct(@"ps -eo pid=,user=,pcpu=,rss=,comm= --sort=-pcpu 2>/dev/null | head -n 120");
+    pid_t selfPid = getpid();
+    NSString *psOut = capAct(@"exec ps -eo pid=,ppid=,user=,pcpu=,rss=,comm= 2>/dev/null");
     NSArray *lines = [psOut componentsSeparatedByString: @"\n"];
     NSUInteger i;
     for (i = 0; i < [lines count]; i++) {
         NSString *ln = [[lines objectAtIndex: i] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if ([ln length] == 0) continue;
         NSScanner *sc = [NSScanner scannerWithString: ln];
-        NSString *pid = nil, *usr = nil, *cpu = nil, *rss = nil, *cmd = nil;
+        NSString *pid = nil, *ppid = nil, *usr = nil, *cpu = nil, *rss = nil, *cmd = nil;
         NSCharacterSet *ws = [NSCharacterSet whitespaceCharacterSet];
         if ([sc scanUpToCharactersFromSet: ws intoString: &pid] &&
+            [sc scanUpToCharactersFromSet: ws intoString: &ppid] &&
             [sc scanUpToCharactersFromSet: ws intoString: &usr] &&
             [sc scanUpToCharactersFromSet: ws intoString: &cpu] &&
             [sc scanUpToCharactersFromSet: ws intoString: &rss]) {
             NSUInteger loc = [sc scanLocation];
             cmd = (loc < [ln length]) ? [[ln substringFromIndex: loc] stringByTrimmingCharactersInSet: ws] : @"";
-            /* Etkinlik Monitörü'nün kendi geçici ps/head alt sürecini sahte %100 olarak listeleme */
-            if ([cmd isEqualToString: @"ps"] || [cmd isEqualToString: @"head"]) continue;
+            /* Yalnızca Etkinlik Monitörü'nün kendi geçici ps alt sürecini atla */
+            if ([cmd isEqualToString: @"ps"] && [ppid intValue] == (int)selfPid) continue;
             double mb = [rss doubleValue] / 1024.0;
             [procs addObject: [NSDictionary dictionaryWithObjectsAndKeys:
                 pid, @"pid",
@@ -247,15 +274,7 @@ static NSComparisonResult puntaActCompareRows(id a, id b, void *ctx)
     }
     [self _sortProcs];
     [tableView reloadData];
-
-    if (prevPid) {
-        for (i = 0; i < [procs count]; i++) {
-            if ([[[procs objectAtIndex: i] objectForKey: @"pid"] isEqualToString: prevPid]) {
-                [tableView selectRowIndexes: [NSIndexSet indexSetWithIndex: i] byExtendingSelection: NO];
-                break;
-            }
-        }
-    }
+    [self _restoreSelectionForPid: prevPid];
 }
 
 - (void) setupMenu

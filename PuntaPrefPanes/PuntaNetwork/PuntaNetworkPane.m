@@ -327,8 +327,8 @@ static BOOL puntaIsValidBtMac(NSString *mac)
         stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if ([gw length] > 0) [gwField setStringValue: gw];
 
-    [statusLabel setStringValue: [NSString stringWithFormat: @"IP: %@\nGateway: %@",
-        ([ip4 length] > 0 ? ip4 : @"None"), ([gw length] > 0 ? gw : @"None")]];
+    [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"NetIpGatewayFmt", @"IP: %@\nGateway: %@"),
+        ([ip4 length] > 0 ? ip4 : PUNTAL(@"None", @"None")), ([gw length] > 0 ? gw : PUNTAL(@"None", @"None"))]];
 }
 
 - (void) reloadInterfaces

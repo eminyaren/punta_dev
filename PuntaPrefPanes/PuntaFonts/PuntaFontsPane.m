@@ -393,7 +393,7 @@ static NSString *shQuoteFontArg(NSString *s)
         int rc = 0;
         capFontCmd([NSString stringWithFormat: @"fc-cache -f %@ >/dev/null 2>&1", shQuoteFontArg(userDir)], &rc);
         [self _scanFonts];
-        [statusLabel setStringValue: [NSString stringWithFormat: @"Installed %lu font(s) for current user (~/Library/Fonts)", (unsigned long)copied]];
+        [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"FontsInstalledUserFmt", @"Installed %lu font(s) for current user (~/Library/Fonts)"), (unsigned long)copied]];
     } else {
         NSString *sysDir = @"/Library/Fonts";
         if ([fm isWritableFileAtPath: sysDir]) {
@@ -425,8 +425,8 @@ static NSString *shQuoteFontArg(NSString *s)
         }
         [self _scanFonts];
         [statusLabel setStringValue: (copied > 0)
-            ? [NSString stringWithFormat: @"Installed %lu font(s) for all users (/Library/Fonts)", (unsigned long)copied]
-            : @"System font installation cancelled or failed"];
+            ? [NSString stringWithFormat: PUNTAL(@"FontsInstalledSystemFmt", @"Installed %lu font(s) for all users (/Library/Fonts)"), (unsigned long)copied]
+            : PUNTAL(@"FontsInstallFailedMsg", @"System font installation cancelled or failed")];
     }
 }
 
@@ -480,7 +480,7 @@ static NSString *shQuoteFontArg(NSString *s)
     int rc = 0;
     capFontCmd([NSString stringWithFormat: @"defaults write NSGlobalDomain %@ '%@'", key, fam], &rc);
     [self _refreshSystemFontLabel];
-    [statusLabel setStringValue: [NSString stringWithFormat: @"%@ set to %@ (applies to newly launched apps)", role, fam]];
+    [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"FontRoleSetFmt", @"%@ set to %@ (applies to newly launched apps)"), role, fam]];
 }
 
 - (void) onResetSystemFont: (id)sender

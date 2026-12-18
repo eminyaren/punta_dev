@@ -63,7 +63,7 @@
   make test
   python3 tests/run_tests.py --strict
   ```
-  (89/89 otomatik kontrol: 633/633 birebir Türkçe/İngilizce yerelleştirme eşitliği, sözdizimi/güvenlik hijyeni, 11 kabuk betiği için `bash -n`, `puntawm` C derleme denetimi, Debian chroot başlıklarıyla 36 Objective-C hedefinin derleme doğrulaması, `*Info.plist` `NSExecutable`/`APP_NAME` eşitliği, benzersiz `machine-id`, kurulum/UEFI/multi-ESP/fstab canlı güvenlik testleri ve sıfır eski marka gerileme koruyucusu.)
+  (90+ otomatik kontrol: 860+ birebir Türkçe/İngilizce yerelleştirme eşitliği, sözdizimi/güvenlik hijyeni, 11 kabuk betiği için `bash -n`, `puntawm` C derleme denetimi, Debian chroot başlıklarıyla 36 Objective-C hedefinin derleme doğrulaması, `*Info.plist` `NSExecutable`/`APP_NAME` eşitliği, benzersiz `machine-id`, kurulum/UEFI/multi-ESP/fstab canlı güvenlik testleri ve sıfır eski marka gerileme koruyucusu.)
 
 ---
 

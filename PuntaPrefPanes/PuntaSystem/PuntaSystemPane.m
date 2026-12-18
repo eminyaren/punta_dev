@@ -186,10 +186,10 @@ static NSString *puntaParseLsblkField(NSString *line, NSString *key)
 
     diskTable = [[[NSTableView alloc] initWithFrame: NSMakeRect(0, 0, 456, 218)] autorelease];
     NSArray *cols = [NSArray arrayWithObjects:
-        [NSArray arrayWithObjects: @"dev", @"Device", [NSNumber numberWithDouble: 110.0], nil],
-        [NSArray arrayWithObjects: @"size", @"Size", [NSNumber numberWithDouble: 68.0], nil],
-        [NSArray arrayWithObjects: @"fs", @"Format", [NSNumber numberWithDouble: 72.0], nil],
-        [NSArray arrayWithObjects: @"mount", @"Mount Point", [NSNumber numberWithDouble: 196.0], nil],
+        [NSArray arrayWithObjects: @"dev", PUNTAL(@"Device", @"Device"), [NSNumber numberWithDouble: 110.0], nil],
+        [NSArray arrayWithObjects: @"size", PUNTAL(@"Size", @"Size"), [NSNumber numberWithDouble: 68.0], nil],
+        [NSArray arrayWithObjects: @"fs", PUNTAL(@"Format", @"Format"), [NSNumber numberWithDouble: 72.0], nil],
+        [NSArray arrayWithObjects: @"mount", PUNTAL(@"Mount Point", @"Mount Point"), [NSNumber numberWithDouble: 196.0], nil],
         nil];
     NSUInteger ci;
     for (ci = 0; ci < [cols count]; ci++) {
@@ -325,8 +325,8 @@ static NSString *puntaParseLsblkField(NSString *line, NSString *key)
     NSString *qDev = puntaShellQuote(dev);
     int rc = puntaRunPrivileged([NSString stringWithFormat: @"umount -- %@ >/dev/null 2>&1 || true; %@ %@", qDev, mkfs, qDev]);
     [diskStatusLabel setStringValue: (rc == 0)
-        ? [NSString stringWithFormat: @"Formatted %@ successfully", dev]
-        : [NSString stringWithFormat: @"Format failed on %@", dev]];
+        ? [NSString stringWithFormat: PUNTAL(@"FormattedSuccessFmt", @"Formatted %@ successfully"), dev]
+        : [NSString stringWithFormat: PUNTAL(@"FormatFailedFmt", @"Format failed on %@"), dev]];
     [[NSDistributedNotificationCenter defaultCenter] postNotificationName: @"PuntaDesktopReload" object: nil];
     [self _reloadDisks];
 }

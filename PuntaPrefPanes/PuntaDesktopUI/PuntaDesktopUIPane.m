@@ -124,9 +124,9 @@ static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
     NSView *v2 = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 460, 260)] autorelease];
 
     NSArray *barToggles = [NSArray arrayWithObjects:
-        [NSArray arrayWithObjects: @"Show Seconds in Clock", @"ShowSeconds", [NSNumber numberWithBool: [[barDom objectForKey: @"ShowSeconds"] boolValue]], nil],
-        [NSArray arrayWithObjects: @"Show Date in Menu Bar", @"ShowDate",    [NSNumber numberWithBool: [[barDom objectForKey: @"ShowDate"] boolValue]], nil],
-        [NSArray arrayWithObjects: @"Use 12-Hour Format",    @"Use12Hour",   [NSNumber numberWithBool: [[barDom objectForKey: @"Use12Hour"] boolValue]], nil],
+        [NSArray arrayWithObjects: PUNTAL(@"Show Seconds in Clock", @"Show Seconds in Clock"), @"ShowSeconds", [NSNumber numberWithBool: [[barDom objectForKey: @"ShowSeconds"] boolValue]], nil],
+        [NSArray arrayWithObjects: PUNTAL(@"Show Date in Menu Bar", @"Show Date in Menu Bar"), @"ShowDate",    [NSNumber numberWithBool: [[barDom objectForKey: @"ShowDate"] boolValue]], nil],
+        [NSArray arrayWithObjects: PUNTAL(@"Use 12-Hour Format", @"Use 12-Hour Format"),       @"Use12Hour",   [NSNumber numberWithBool: [[barDom objectForKey: @"Use12Hour"] boolValue]], nil],
         nil];
     NSUInteger i;
     for (i = 0; i < [barToggles count]; i++) {

@@ -49,6 +49,39 @@ static int runPrivilegedCmd(NSString *cmd)
     return system([full UTF8String]);
 }
 
+static BOOL passwordHasInvalidChars(NSString *pw)
+{
+    if (!pw) return NO;
+    return ([pw rangeOfCharacterFromSet: [NSCharacterSet newlineCharacterSet]].location != NSNotFound);
+}
+
+/* Pass username:password strictly over stdin to chpasswd (never in shell command or process argv) */
+static int runPrivilegedChpasswd(NSString *user, NSString *pw)
+{
+    if (!user || !isValidUnixUsername(user) || !pw || [pw length] == 0) return -1;
+    if (passwordHasInvalidChars(pw)) return -1;
+
+    NSString *cmd = nil;
+    if (geteuid() == 0) {
+        cmd = @"/usr/sbin/chpasswd";
+    } else if (system("sudo -n true >/dev/null 2>&1") == 0) {
+        cmd = @"sudo -n /usr/sbin/chpasswd";
+    } else {
+        const char *ask = (access("/usr/local/bin/punta-askpass", X_OK) == 0) ? "/usr/local/bin/punta-askpass"
+                        : (access("/usr/bin/punta-askpass", X_OK) == 0) ? "/usr/bin/punta-askpass" : NULL;
+        if (ask) {
+            cmd = [NSString stringWithFormat: @"SUDO_ASKPASS='%s' sudo -A /usr/sbin/chpasswd", ask];
+        } else {
+            cmd = @"sudo -n /usr/sbin/chpasswd";
+        }
+    }
+    FILE *fp = popen([cmd UTF8String], "w");
+    if (!fp) return -1;
+    fprintf(fp, "%s:%s\n", [user UTF8String], [pw UTF8String]);
+    fflush(fp);
+    return pclose(fp);
+}
+
 @interface PuntaUsersPane : NSPreferencePane
 {
     NSPopUpButton      *userPopup;
@@ -176,7 +209,7 @@ static int runPrivilegedCmd(NSString *cmd)
     [v addSubview: autoLoginPopup];
 
     statusLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(20, 8, 480, 20)] autorelease];
-    [statusLabel setStringValue: [NSString stringWithFormat: @"Signed in as: %@ (uid=%d)", NSUserName(), (int)geteuid()]];
+    [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"SignedInAsFmt", @"Signed in as: %@ (uid=%d)"), NSUserName(), (int)geteuid()]];
     [statusLabel setFont: [NSFont systemFontOfSize: 10.5]];
     [statusLabel setBezeled: NO]; [statusLabel setDrawsBackground: NO]; [statusLabel setEditable: NO];
     [v addSubview: statusLabel];
@@ -266,13 +299,15 @@ static int runPrivilegedCmd(NSString *cmd)
     NSString *sel = [autoLoginPopup titleOfSelectedItem];
     if ([autoLoginPopup indexOfSelectedItem] <= 0 || !sel) {
         int rc = runPrivilegedCmd(@"rm -f /etc/punta-autologin");
-        [statusLabel setStringValue: (rc == 0) ? @"Auto-login disabled (Greeter active)." : @"Authorization failed."];
+        [statusLabel setStringValue: (rc == 0)
+            ? PUNTAL(@"AutoLoginDisabledMsg", @"Auto-login disabled (Greeter active).")
+            : PUNTAL(@"AuthFailedMsg", @"Authorization failed.")];
     } else if (isValidUnixUsername(sel)) {
         NSString *cmd = [NSString stringWithFormat: @"printf '%%s\\n' '%@' > /etc/punta-autologin", sel];
         int rc = runPrivilegedCmd(cmd);
         [statusLabel setStringValue: (rc == 0)
-            ? [NSString stringWithFormat: @"Auto-login set to %@.", sel]
-            : @"Authorization failed."];
+            ? [NSString stringWithFormat: PUNTAL(@"AutoLoginSetFmt", @"Auto-login set to %@."), sel]
+            : PUNTAL(@"AuthFailedMsg", @"Authorization failed.")];
     }
 }
 
@@ -334,28 +369,87 @@ static NSImage *makePresetAvatar(int idx)
 - (void) _onPickAvatarFile: (id)sender { [NSApp stopModalWithCode: 2]; }
 - (void) _onPickAvatarCancel: (id)sender { [NSApp stopModalWithCode: 0]; }
 
+static BOOL isReadableImageFile(NSString *path)
+{
+    if (!path || [path length] == 0) return NO;
+    NSImage *img = [[[NSImage alloc] initWithContentsOfFile: path] autorelease];
+    return (img != nil && [img size].width > 0 && [img size].height > 0);
+}
+
+/* Read src bytes (dereferencing symlinks into an independent regular file), write to a sibling
+ * temp file, verify it loads as an image, then atomically replace dest.
+ * Never removes or modifies dest on failure. */
+static BOOL installLocalAvatarFile(NSString *src, NSString *dest)
+{
+    if (!src || !dest || [src length] == 0 || [dest length] == 0) return NO;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSData *data = [NSData dataWithContentsOfFile: src];
+    if (!data || [data length] == 0) return NO;
+    NSString *dir = [dest stringByDeletingLastPathComponent];
+    NSString *tmpPath = [dir stringByAppendingPathComponent:
+        [NSString stringWithFormat: @".punta_avatar.tmp.%d.png", (int)getpid()]];
+    [fm removeItemAtPath: tmpPath error: NULL];
+    if (![data writeToFile: tmpPath atomically: NO]) {
+        [fm removeItemAtPath: tmpPath error: NULL];
+        return NO;
+    }
+    if (!isReadableImageFile(tmpPath)) {
+        [fm removeItemAtPath: tmpPath error: NULL];
+        return NO;
+    }
+    if (rename([tmpPath fileSystemRepresentation], [dest fileSystemRepresentation]) != 0) {
+        [fm removeItemAtPath: tmpPath error: NULL];
+        return NO;
+    }
+    return YES;
+}
+
 - (void) _installPicturePath: (NSString *)src forUser: (NSString *)sel
 {
+    if (!src || !sel || !isValidUnixUsername(sel)) return;
     NSFileManager *fm = [NSFileManager defaultManager];
     if ([sel isEqualToString: NSUserName()]) {
         NSString *userAv = [NSHomeDirectory() stringByAppendingPathComponent: @".punta_avatar.png"];
-        [fm removeItemAtPath: userAv error: NULL];
-        if ([fm copyItemAtPath: src toPath: userAv error: NULL]) {
+        if (installLocalAvatarFile(src, userAv)) {
             [self updateDetails];
-            [statusLabel setStringValue: [NSString stringWithFormat: @"Picture updated for %@.", sel]];
+            [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"PictureUpdatedFmt", @"Picture updated for %@."), sel]];
             return;
         }
+        if (![fm isReadableFileAtPath: src] || !isReadableImageFile(src)) {
+            [self updateDetails];
+            [statusLabel setStringValue: PUNTAL(@"PictureInvalidOrUnreadableMsg", @"Failed to update picture (selected image could not be read).")];
+            return;
+        }
+    } else if (![fm isReadableFileAtPath: src] || !isReadableImageFile(src)) {
+        [self updateDetails];
+        [statusLabel setStringValue: PUNTAL(@"PictureInvalidOrUnreadableMsg", @"Failed to update picture (selected image could not be read).")];
+        return;
     }
     NSString *escSrc = [src stringByReplacingOccurrencesOfString: @"'" withString: @"'\"'\"'"];
     NSString *dst = [NSString stringWithFormat: @"/Library/UserPictures/%@.png", sel];
+    NSString *tmpDst = [NSString stringWithFormat: @"/Library/UserPictures/.%@.tmp.%d.png", sel, (int)getpid()];
     NSString *cmd = [NSString stringWithFormat:
-        @"mkdir -p /Library/UserPictures && chmod 755 /Library/UserPictures && cp -f '%@' '%@' && chmod 644 '%@'",
-        escSrc, dst, dst];
+        @"mkdir -p /Library/UserPictures && chmod 755 /Library/UserPictures && "
+        @"rm -f '%@' && { cp -Lf '%@' '%@' && chmod 644 '%@' && mv -f '%@' '%@' || { rm -f '%@'; exit 1; }; }",
+        tmpDst, escSrc, tmpDst, tmpDst, tmpDst, dst, tmpDst];
     int rc = runPrivilegedCmd(cmd);
     [self updateDetails];
-    [statusLabel setStringValue: (rc == 0)
-        ? [NSString stringWithFormat: @"Picture updated for %@ (/Library/UserPictures).", sel]
-        : @"Failed to update picture (authorization required)."];
+    if (rc == 0) {
+        BOOL hasLocalOverride = NO;
+        struct passwd *pw = getpwnam([sel UTF8String]);
+        if (pw && pw->pw_dir) {
+            NSString *localAv = [[NSString stringWithUTF8String: pw->pw_dir]
+                stringByAppendingPathComponent: @".punta_avatar.png"];
+            if ([fm fileExistsAtPath: localAv] && isReadableImageFile(localAv)) {
+                hasLocalOverride = YES;
+            }
+        }
+        [statusLabel setStringValue: hasLocalOverride
+            ? [NSString stringWithFormat: PUNTAL(@"PictureUpdatedSystemLocalOverrideFmt", @"%@: System picture saved; local picture is shown."), sel]
+            : [NSString stringWithFormat: PUNTAL(@"PictureUpdatedSystemFmt", @"Picture updated for %@ (/Library/UserPictures)."), sel]];
+    } else {
+        [statusLabel setStringValue: PUNTAL(@"PictureUpdateFailedMsg", @"Failed to update picture (authorization required).")];
+    }
 }
 
 - (NSArray *) _presetPicturePaths
@@ -402,7 +496,7 @@ static NSImage *makePresetAvatar(int idx)
                                                backing: NSBackingStoreBuffered
                                                  defer: NO] autorelease];
     [p setReleasedWhenClosed: NO];
-    [p setTitle: [NSString stringWithFormat: @"Picture for %@", sel]];
+    [p setTitle: [NSString stringWithFormat: PUNTAL(@"PictureForUserFmt", @"Picture for %@"), sel]];
     NSView *pv = [p contentView];
 
     NSTextField *lbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, h - 32, w - 32, 18)] autorelease];
@@ -463,9 +557,11 @@ static NSImage *makePresetAvatar(int idx)
             NSData *tiff = [im TIFFRepresentation];
             NSBitmapImageRep *rep = tiff ? [NSBitmapImageRep imageRepWithData: tiff] : nil;
             NSData *png = rep ? [rep representationUsingType: NSPNGFileType properties: nil] : nil;
-            NSString *tmpPath = @"/tmp/punta_preset_avatar.png";
+            NSString *tmpPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                [NSString stringWithFormat: @"punta_preset_avatar_%d.png", (int)getpid()]];
             if (png && [png writeToFile: tmpPath atomically: YES]) {
                 [self _installPicturePath: tmpPath forUser: sel];
+                [[NSFileManager defaultManager] removeItemAtPath: tmpPath error: NULL];
             }
         }
     } else if (res == 2) {
@@ -487,13 +583,15 @@ static NSImage *makePresetAvatar(int idx)
         [statusLabel setStringValue: PUNTAL(@"Enter a non-empty password first.", @"Enter a non-empty password first.")];
         return;
     }
-    NSString *escPw = [pw stringByReplacingOccurrencesOfString: @"'" withString: @"'\"'\"'"];
-    NSString *cmd = [NSString stringWithFormat: @"printf '%%s:%%s\\n' '%@' '%@' | chpasswd", sel, escPw];
-    int rc = runPrivilegedCmd(cmd);
+    if (passwordHasInvalidChars(pw)) {
+        [statusLabel setStringValue: PUNTAL(@"PasswordNoNewlineMsg", @"Password cannot contain line breaks.")];
+        return;
+    }
+    int rc = runPrivilegedChpasswd(sel, pw);
     [chgPassField setStringValue: @""];
     [statusLabel setStringValue: (rc == 0)
-        ? [NSString stringWithFormat: @"Password updated for %@.", sel]
-        : @"Failed to update password (authorization required)."];
+        ? [NSString stringWithFormat: PUNTAL(@"PasswordUpdatedFmt", @"Password updated for %@."), sel]
+        : PUNTAL(@"PasswordUpdateFailedMsg", @"Failed to update password (authorization required).")];
 }
 
 - (void) onToggleAdmin: (id)sender
@@ -507,20 +605,38 @@ static NSImage *makePresetAvatar(int idx)
     int rc = runPrivilegedCmd(cmd);
     [self updateDetails];
     [statusLabel setStringValue: (rc == 0)
-        ? [NSString stringWithFormat: @"Updated sudo role for %@.", sel]
-        : @"Failed to update sudo role."];
+        ? [NSString stringWithFormat: PUNTAL(@"SudoUpdatedFmt", @"Updated sudo role for %@."), sel]
+        : PUNTAL(@"SudoUpdateFailedMsg", @"Failed to update sudo role.")];
 }
 
 - (void) onDeleteUser: (id)sender
 {
     NSString *sel = [userPopup titleOfSelectedItem];
     if (!sel || !isValidUnixUsername(sel) || [sel isEqualToString: @"root"] || [sel isEqualToString: NSUserName()]) return;
-    NSString *cmd = [NSString stringWithFormat: @"userdel -r '%@'", sel];
+    struct passwd *pw = getpwnam([sel UTF8String]);
+    NSString *homeDir = (pw && pw->pw_dir) ? [NSString stringWithUTF8String: pw->pw_dir]
+                                           : [NSString stringWithFormat: @"/Users/%@", sel];
+    /* Default button is Cancel; explicitly show account & home directory and allow keeping home files */
+    NSString *delMsg = [NSString stringWithFormat:
+        PUNTAL(@"DeleteUserConfirmFmt", @"Account '%@' (home folder: %@) will be deleted. Choose whether to keep or permanently remove the home folder."),
+        sel, homeDir];
+    NSInteger ans = NSRunAlertPanel(
+        PUNTAL(@"DeleteUserConfirmTitle", @"Delete User Account?"),
+        @"%@",
+        PUNTAL(@"Cancel", @"Cancel"),
+        PUNTAL(@"DeleteAccountKeepHome", @"Delete Account (Keep Home)"),
+        PUNTAL(@"DeleteAccountAndHome", @"Delete Account & Home"),
+        delMsg);
+    if (ans != NSAlertAlternateReturn && ans != NSAlertOtherReturn) return;
+    BOOL removeHome = (ans == NSAlertOtherReturn);
+    NSString *cmd = removeHome
+        ? [NSString stringWithFormat: @"userdel -r '%@'", sel]
+        : [NSString stringWithFormat: @"userdel '%@'", sel];
     int rc = runPrivilegedCmd(cmd);
     [self reloadUsers];
     [statusLabel setStringValue: (rc == 0)
-        ? [NSString stringWithFormat: @"Deleted user %@.", sel]
-        : @"Failed to delete user."];
+        ? [NSString stringWithFormat: PUNTAL(@"DeletedUserFmt", @"Deleted user %@."), sel]
+        : PUNTAL(@"DeleteUserFailedMsg", @"Failed to delete user.")];
 }
 
 - (void) onAddUser: (id)sender
@@ -531,21 +647,30 @@ static NSImage *makePresetAvatar(int idx)
         [statusLabel setStringValue: PUNTAL(@"Invalid username (use lowercase letters, digits, _ or -).", @"Invalid username (use lowercase letters, digits, _ or -).")];
         return;
     }
+    if ([p length] > 0 && passwordHasInvalidChars(p)) {
+        [statusLabel setStringValue: PUNTAL(@"PasswordNoNewlineMsg", @"Password cannot contain line breaks.")];
+        return;
+    }
     NSString *groups = ([newAdminCheck state] == NSOnState) ? @"-G sudo,audio,video" : @"-G audio,video";
-    NSString *escPw = [p stringByReplacingOccurrencesOfString: @"'" withString: @"'\"'\"'"];
-    NSString *cmd = ([p length] > 0)
-        ? [NSString stringWithFormat: @"useradd -m -s /bin/bash %@ '%@' && printf '%%s:%%s\\n' '%@' '%@' | chpasswd", groups, u, u, escPw]
-        : [NSString stringWithFormat: @"useradd -m -s /bin/bash %@ '%@'", groups, u];
-    int rc = runPrivilegedCmd(cmd);
-    if (rc == 0) {
-        [newUserField setStringValue: @""];
-        [newPassField setStringValue: @""];
-        [self reloadUsers];
-        [userPopup selectItemWithTitle: u];
-        [self updateDetails];
-        [statusLabel setStringValue: [NSString stringWithFormat: @"Created user %@.", u]];
-    } else {
+    NSString *cmd = [NSString stringWithFormat: @"useradd -m -s /bin/bash %@ '%@'", groups, u];
+    int addRc = runPrivilegedCmd(cmd);
+    if (addRc != 0) {
         [statusLabel setStringValue: PUNTAL(@"Failed to create user.", @"Failed to create user.")];
+        return;
+    }
+    int pwRc = 0;
+    if ([p length] > 0) {
+        pwRc = runPrivilegedChpasswd(u, p);
+    }
+    [newUserField setStringValue: @""];
+    [newPassField setStringValue: @""];
+    [self reloadUsers];
+    [userPopup selectItemWithTitle: u];
+    [self updateDetails];
+    if (pwRc == 0) {
+        [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"CreatedUserFmt", @"Created user %@."), u]];
+    } else {
+        [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"CreatedUserPasswordFailedFmt", @"Created %@, but password failed. Set it above."), u]];
     }
 }
 

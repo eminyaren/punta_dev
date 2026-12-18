@@ -46,12 +46,14 @@ def iter_source_files(exts=(".h", ".m", ".c")):
 def test_localization():
     print("\n1. Localization & Alert Coverage")
     tables = {}
+    table_vals = {}
     for lang in ("tr.strings", "en.strings"):
         path = os.path.join(ROOT, "PuntaLocalization", lang)
         if not os.path.exists(path):
             fail(f"Missing localization file: {path}")
             continue
         keys = []
+        vals = {}
         bad_lines = []
         with open(path, encoding="utf-8") as f:
             for i, line in enumerate(f, 1):
@@ -63,6 +65,7 @@ def test_localization():
                     bad_lines.append((i, s))
                 else:
                     keys.append(m.group(1))
+                    vals[m.group(1)] = m.group(2)
         if bad_lines:
             fail(f"{lang}: syntax error at line {bad_lines[0][0]}: {bad_lines[0][1]}")
         else:
@@ -73,6 +76,7 @@ def test_localization():
         else:
             ok(f"{lang}: zero duplicate keys")
         tables[lang] = set(keys)
+        table_vals[lang] = vals
 
     used_keys = set()
     unloc_alerts = []
@@ -134,6 +138,108 @@ def test_localization():
         fail(f"Unlocalized UI literals in Control Panel panes/Settings: {pref_unloc[:5]}")
     else:
         ok("0 unlocalized UI setter literals across all 14 Control Panel panes & Settings")
+
+    # Also guard direct drawAtPoint: literals in PuntaWeb and hardcoded ternary/format status strings in Control Panel panes
+    draw_pat = re.compile(r'@"([^"\\]*(?:\\.[^"\\]*)*)"\s+drawAtPoint:')
+    web_draw_unloc = []
+    web_path = os.path.join(ROOT, "PuntaWeb/main.m")
+    for lineno, line in enumerate(open(web_path, errors="replace"), 1):
+        for m in draw_pat.finditer(line):
+            val = m.group(1).strip()
+            if val and not re.fullmatch(r'[\d\s.:/%+\-—–•×x<>()\[\]|▲▼★✓✗!?]+', val):
+                web_draw_unloc.append(f"PuntaWeb/main.m:{lineno} (\"{val[:28]}\")")
+    if web_draw_unloc:
+        fail(f"Unlocalized drawAtPoint: literals in PuntaWeb: {web_draw_unloc[:5]}")
+    else:
+        ok("0 unlocalized drawAtPoint: literals in PuntaWeb")
+
+    # Guard nested stringWithFormat: and ternary status literals in PuntaUsersPane
+    nested_fmt_pat = re.compile(r'(?:setStringValue|setTitle)\s*:\s*\[NSString\s+stringWithFormat\s*:\s*@"([^"]*[A-Za-z]{3,}[^"]*)"')
+    nested_unloc = []
+    for p in sorted(glob.glob(os.path.join(ROOT, "PuntaPrefPanes/*/*.m"))):
+        rel = os.path.relpath(p, ROOT)
+        for lineno, line in enumerate(open(p, errors="replace"), 1):
+            if line.strip().startswith(("//", "/*", "*")):
+                continue
+            for m in nested_fmt_pat.finditer(line):
+                val = m.group(1).strip()
+                if not val or val in skip_toks or val.startswith(("/", "%")):
+                    continue
+                if re.fullmatch(r'[\d\s.:/%+\-—–•×x<>()\[\]|@a-zA-Z0-9]*%[@dlfsu0-9.]+[\s/%a-zA-Z0-9()]*', val) and len(re.findall(r'[A-Za-z]{4,}', val)) == 0:
+                    continue
+                nested_unloc.append(f"{rel}:{lineno} (\"{val[:28]}\")")
+    if nested_unloc:
+        fail(f"Unlocalized nested stringWithFormat: UI literals in Control Panel panes: {nested_unloc[:5]}")
+    else:
+        ok("0 unlocalized nested stringWithFormat: UI literals in Control Panel panes")
+
+    # Guard single-line statusLabel text fit across Control Panel panes (both EN and TR)
+    font_loader = None
+    try:
+        from PIL import ImageFont as _PILFont
+        for _fp in (
+            "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ):
+            if os.path.exists(_fp):
+                font_loader = lambda pt, fp=_fp: _PILFont.truetype(fp, max(8, round(pt * 96.0 / 72.0)))
+                break
+    except Exception:
+        font_loader = None
+
+    fit_overflows = []
+    scanned_users_keys = set()
+    stmt_pat = re.compile(r'\[statusLabel\s+setStringValue:(?:"(?:\\.|[^"\\])*"|[^;])+;', re.S)
+    for p in sorted(glob.glob(os.path.join(ROOT, "PuntaPrefPanes/*/*.m"))):
+        rel = os.path.relpath(p, ROOT)
+        src = open(p, errors="replace").read()
+        m = re.search(
+            r"statusLabel\s*=\s*\[+NSTextField\s+alloc\]\s*initWithFrame:\s*NSMakeRect\([^,]+,[^,]+,\s*([0-9.]+)\s*,\s*([0-9.]+)\)",
+            src,
+        )
+        if not m:
+            continue
+        w, h = float(m.group(1)), float(m.group(2))
+        if h > 26.0:
+            continue
+        fm = re.search(r"\[statusLabel\s+setFont:\s*\[NSFont\s+systemFontOfSize:\s*([0-9.]+)", src)
+        pt = float(fm.group(1)) if fm else 11.0
+        fobj = font_loader(pt) if font_loader else None
+        for stmt_m in stmt_pat.finditer(src):
+            stmt = stmt_m.group(0)
+            for key in re.findall(r'PUNTAL\(@"([^"]+)"', stmt):
+                if rel.endswith("PuntaUsersPane.m"):
+                    scanned_users_keys.add(key)
+                for lang_name, tbl in (("en", table_vals.get("en.strings", {})), ("tr", table_vals.get("tr.strings", {}))):
+                    val = tbl.get(key, "")
+                    n_str = val.count("%@")
+                    if n_str == 1:
+                        sample_cases = [("sampleuser",), ("mehmetyilmaz2026",)]
+                    elif n_str > 1:
+                        sample_cases = [("sampleuser",) + ("sample",) * (n_str - 1)]
+                    else:
+                        sample_cases = [()]
+                    for toks in sample_cases:
+                        sample = val
+                        for t in toks:
+                            sample = sample.replace("%@", t, 1)
+                        sample = (
+                            sample.replace("%d", "1000")
+                            .replace("%ld", "1000")
+                            .replace("%%", "%")
+                        )
+                        px = fobj.getlength(sample) if fobj else len(sample) * pt * 0.62
+                        if px > w:
+                            fit_overflows.append(f"{rel} [{lang_name}] {px:.0f}px>{w:.0f}px ({key}, toks={toks})")
+    if "PictureUpdatedSystemFmt" not in scanned_users_keys or "PictureUpdatedSystemLocalOverrideFmt" not in scanned_users_keys:
+        fit_overflows.append("statusLabel scanner missed ternary branch keys in PuntaUsersPane.m")
+    if fit_overflows:
+        fail(f"Single-line statusLabel text overflows in Control Panel panes: {fit_overflows[:5]}")
+    else:
+        ok("All single-line Control Panel statusLabel strings fit within their frame (EN & TR, up to 16-char names)")
 
 
 def test_code_hygiene():
@@ -668,6 +774,39 @@ def test_regressions():
         ok("puntawm/client.c frees all created X11 cursors cleanly (zero cursor leak)")
     else:
         fail("puntawm/client.c leaks X11 cursors (XCreateFontCursor != XFreeCursor)")
+
+    users_m = open(os.path.join(ROOT, "PuntaPrefPanes/PuntaUsers/PuntaUsersPane.m"), errors="replace").read()
+    if (
+        "runPrivilegedChpasswd" in users_m
+        and "| chpasswd" not in users_m
+        and "DeleteUserConfirmTitle" in users_m
+        and "DeleteAccountKeepHome" in users_m
+        and "passwordHasInvalidChars" in users_m
+        and "CreatedUserPasswordFailedFmt" in users_m
+    ):
+        ok("PuntaUsersPane passes passwords via stdin, rejects newlines, handles partial creation & requires Cancel-default delete confirmation")
+    else:
+        fail("PuntaUsersPane missing stdin chpasswd, newline rejection, partial creation handling, or Cancel-default delete confirmation")
+
+    if (
+        "removeItemAtPath: userAv" not in users_m
+        and "installLocalAvatarFile" in users_m
+        and "isReadableImageFile" in users_m
+        and "[NSData dataWithContentsOfFile: src]" in users_m
+        and "cp -Lf" in users_m
+        and "rename([tmpPath fileSystemRepresentation], [dest fileSystemRepresentation])" in users_m
+        and "PictureInvalidOrUnreadableMsg" in users_m
+        and "PictureUpdatedSystemLocalOverrideFmt" in users_m
+    ):
+        ok("PuntaUsersPane replaces avatar atomically as independent regular file (dereferences symlinks & reports local override)")
+    else:
+        fail("PuntaUsersPane still removes existing avatar before copy, preserves symlinks, or misses local override notice")
+
+    act_m = open(os.path.join(ROOT, "PuntaActivity/main.m"), errors="replace").read()
+    if "head -n 120" not in act_m and "_restoreSelectionForPid:" in act_m and "exec ps -eo pid=,ppid=" in act_m and "[ppid intValue] == (int)selfPid" in act_m:
+        ok("PuntaActivity sorts all processes, skips only own ps subprocess, and preserves/clears selected PID")
+    else:
+        fail("PuntaActivity still truncates processes, broadly hides ps, or misses PID selection safety")
 
     # Top-level Makefile apps loop check
     env_clean = {k: v for k, v in os.environ.items() if k != "app"}

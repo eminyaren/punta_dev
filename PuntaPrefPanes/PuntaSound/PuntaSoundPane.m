@@ -207,7 +207,7 @@ static NSString *capSnd(NSString *cmd)
 - (void) onMicSlide: (id)sender
 {
     int pct = [micSlider intValue];
-    [micLabel setStringValue: [NSString stringWithFormat: @"Input volume: %d%%", pct]];
+    [micLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"InputVolumePctFmt", @"Input volume: %d%%"), pct]];
     NSString *cmd = [NSString stringWithFormat: @"amixer -q sset Capture %d%% >/dev/null 2>&1", pct];
     system([cmd UTF8String]);
 }

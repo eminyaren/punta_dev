@@ -695,12 +695,12 @@ static NSString *defaultCustomPattern(void)
     NSString *patCols = [ud stringForKey: @"PuntaCustomPatternColors"];
 
     if ([mode isEqualToString: @"image"]) {
-        [statusLabel setStringValue: [NSString stringWithFormat: @"Style: image (%@)  |  Backdrop: %@", fit, hex]];
+        [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"WpStyleImageBackdropFmt", @"Style: image (%@)  |  Backdrop: %@"), fit, hex]];
         NSString *fn = imgPath ? [imgPath lastPathComponent] : @"(None)";
-        [imagePathLabel setStringValue: [NSString stringWithFormat: @"Wallpaper: %@", fn]];
+        [imagePathLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"WpFileFmt", @"Wallpaper: %@"), fn]];
         [customImageLabel setStringValue: fn];
     } else {
-        [statusLabel setStringValue: [NSString stringWithFormat: @"Color: %@  |  Style: %@", hex, mode]];
+        [statusLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"WpColorStyleFmt", @"Color: %@  |  Style: %@"), hex, mode]];
         [imagePathLabel setStringValue: PUNTAL(@"Wallpaper: (Colors & Patterns mode)", @"Wallpaper: (Colors & Patterns mode)")];
         [customImageLabel setStringValue: imgPath ? [imgPath lastPathComponent] : @"No external image"];
     }

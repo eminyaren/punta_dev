@@ -292,7 +292,7 @@ static gboolean on_decide_destination(WebKitDownload *download,
         [entry setObject: @"Downloading" forKey: @"status"];
     }
     if (gDownloadDelegate) {
-        NSString *msg = [NSString stringWithFormat: @"İndiriliyor: %@ -> %@", [destPath lastPathComponent], dlDir];
+        NSString *msg = [NSString stringWithFormat: PUNTAL(@"DownloadingToFmt", @"Downloading: %@ -> %@"), [destPath lastPathComponent], dlDir];
         [gDownloadDelegate webViewDownloadStatus: msg];
         [gDownloadDelegate webViewDownloadsUpdated];
     }
@@ -339,7 +339,7 @@ static void on_download_finished(WebKitDownload *download, gpointer user_data)
         }
     }
     if (gDownloadDelegate) {
-        NSString *msg = [NSString stringWithFormat: @"İndirildi: ~/Downloads/%@", fname];
+        NSString *msg = [NSString stringWithFormat: PUNTAL(@"DownloadedToFmt", @"Downloaded: %@"), fname];
         [gDownloadDelegate webViewDownloadStatus: msg];
         [gDownloadDelegate webViewDownloadsUpdated];
     }
@@ -2130,7 +2130,7 @@ static NSColor *puntaWebAccentColor(void)
         NSDictionary *ea = [NSDictionary dictionaryWithObjectsAndKeys:
             [NSFont systemFontOfSize: 11.5], NSFontAttributeName,
             [NSColor colorWithCalibratedWhite: 0.48 alpha: 1.0], NSForegroundColorAttributeName, nil];
-        [@"İndirme yok" drawAtPoint: NSMakePoint(14, 48) withAttributes: ea];
+        [PUNTAL(@"NoDownloadsMsg", @"No downloads") drawAtPoint: NSMakePoint(14, 48) withAttributes: ea];
     } else {
         NSDictionary *fnA = [NSDictionary dictionaryWithObjectsAndKeys:
             [NSFont boldSystemFontOfSize: 11.5], NSFontAttributeName,
@@ -2157,10 +2157,10 @@ static NSColor *puntaWebAccentColor(void)
             [dispFn drawAtPoint: NSMakePoint(12, ry + 6) withAttributes: fnA];
 
             NSString *stDisp = st;
-            if (isActive) stDisp = [NSString stringWithFormat: @"İndiriliyor — %d%%", (int)(prog * 100.0)];
-            else if (isPaused) stDisp = [NSString stringWithFormat: @"Duraklatıldı — %d%%", (int)(prog * 100.0)];
-            else if ([st isEqualToString: @"Completed"]) stDisp = @"Tamamlandı";
-            else if ([st isEqualToString: @"Cancelled"]) stDisp = @"İptal edildi";
+            if (isActive) stDisp = [NSString stringWithFormat: PUNTAL(@"DownloadingPctFmt", @"Downloading — %d%%"), (int)(prog * 100.0)];
+            else if (isPaused) stDisp = [NSString stringWithFormat: PUNTAL(@"PausedPctFmt", @"Paused — %d%%"), (int)(prog * 100.0)];
+            else if ([st isEqualToString: @"Completed"]) stDisp = PUNTAL(@"Completed", @"Completed");
+            else if ([st isEqualToString: @"Cancelled"]) stDisp = PUNTAL(@"Cancelled", @"Cancelled");
             stDisp = puntaTruncateMiddle(stDisp, b.size.width - 108.0, stA);
             [stDisp drawAtPoint: NSMakePoint(12, ry + 23) withAttributes: stA];
 
@@ -2240,8 +2240,8 @@ static NSColor *puntaWebAccentColor(void)
     NSDictionary *footA = [NSDictionary dictionaryWithObjectsAndKeys:
         [NSFont systemFontOfSize: 11.0], NSFontAttributeName,
         puntaWebAccentColor(), NSForegroundColorAttributeName, nil];
-    [@"Klasörü Aç" drawAtPoint: NSMakePoint(12, fy + 9) withAttributes: footA];
-    [@"Tüm İndirmeler..." drawAtPoint: NSMakePoint(b.size.width - 118, fy + 9) withAttributes: footA];
+    [PUNTAL(@"Open Folder", @"Open Folder") drawAtPoint: NSMakePoint(12, fy + 9) withAttributes: footA];
+    [PUNTAL(@"AllDownloadsLink", @"All Downloads...") drawAtPoint: NSMakePoint(b.size.width - 118, fy + 9) withAttributes: footA];
 }
 
 - (void) mouseDown: (NSEvent *)ev
