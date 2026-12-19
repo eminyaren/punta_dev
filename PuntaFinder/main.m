@@ -192,7 +192,7 @@ static NSImage *puntaLoadBundleIcon(NSString *appPath)
 static void puntaDrawMiniIconForEntry(NSDictionary *it, NSRect r)
 {
     BOOL isDir = [[it objectForKey: @"isDir"] boolValue];
-    BOOL isApp = [[it objectForKey: @"typeStr"] isEqualToString: @"Application"];
+    BOOL isApp = puntaEntryIsApp(it);
     CGFloat ox = r.origin.x, oy = r.origin.y, w = r.size.width, h = r.size.height;
 
     if (isApp) {
@@ -2781,6 +2781,7 @@ static void closePuntaMenusDirect(void)
 - (void) canvasDidDoubleClickIndex: (NSInteger)idx;
 - (NSInteger) sortColumn;
 - (BOOL) sortAscending;
+- (BOOL) isInTrash;
 @end
 
 @interface PuntaFinderCanvasView : NSView
@@ -2863,6 +2864,7 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
         BOOL isApp = isDir && [[nm lowercaseString] hasSuffix: @".app"];
         BOOL isPkg = isDir && puntaIsBundlePackageName(nm);
         NSDictionary *attrs = [fm fileAttributesAtPath: fp traverseLink: NO];
+        if (!attrs) continue;
         unsigned long long sz = [[attrs objectForKey: NSFileSize] unsignedLongLongValue];
         NSString *szStr = isDir ? @"--"
             : (sz >= 1048576ULL ? [NSString stringWithFormat: @"%.1f MB", (double)sz / 1048576.0]
@@ -3377,7 +3379,7 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
                     NSString *fp = [it objectForKey: @"fullPath"];
                     BOOL isDir = [[it objectForKey: @"isDir"] boolValue];
                     BOOL isApp = puntaEntryIsApp(it);
-                    if (fp && (!isDir || isApp)) {
+                    if (fp && (!isDir || puntaEntryIsPackage(it))) {
                         if (isApp) {
                             puntaLaunchAppBundle(fp);
                         } else if (delegate && [delegate respondsToSelector: @selector(openFileByTypeAtPath:)]) {
@@ -3776,7 +3778,7 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
             NSString *fp = it ? [it objectForKey: @"fullPath"] : nil;
             BOOL isDir = it ? [[it objectForKey: @"isDir"] boolValue] : NO;
             BOOL isApp = puntaEntryIsApp(it);
-            if (fp && (!isDir || isApp)) {
+            if (fp && (!isDir || puntaEntryIsPackage(it))) {
                 if (isApp) {
                     puntaLaunchAppBundle(fp);
                 } else if (delegate && [delegate respondsToSelector: @selector(openFileByTypeAtPath:)]) {
@@ -3924,7 +3926,7 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
         NSString *fp = [ctxItem objectForKey: @"fullPath"];
         BOOL isDir = [[ctxItem objectForKey: @"isDir"] boolValue];
         [[m addItemWithTitle: PUNTAL(@"Open", @"Open") action: @selector(onCanvasCtxOpen:) keyEquivalent: @""] setTarget: self];
-        if (puntaIsBundlePackageName(fp)) {
+        if (isDir && puntaIsBundlePackageName(fp)) {
             [[m addItemWithTitle: PUNTAL(@"Show Package Contents", @"Show Package Contents") action: @selector(onCanvasCtxShowPackage:) keyEquivalent: @""] setTarget: self];
             if ([[fp lowercaseString] hasSuffix: @".app"]) {
                 [[m addItemWithTitle: PUNTAL(@"Run as Administrator...", @"Run as Administrator...") action: @selector(onCanvasCtxRunAsRoot:) keyEquivalent: @""] setTarget: self];
@@ -3935,12 +3937,13 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
             [[m addItemWithTitle: PUNTAL(@"Open Terminal Here", @"Open Terminal Here") action: @selector(onCanvasCtxOpenTerminal:) keyEquivalent: @""] setTarget: self];
         }
         [[m addItemWithTitle: PUNTAL(@"Get Info", @"Get Info") action: @selector(actionGetInfo:) keyEquivalent: @""] setTarget: delegate];
-        if ([delegate respondsToSelector: @selector(isInTrash)] && [delegate isInTrash]) {
+        BOOL inTrash = ([delegate respondsToSelector: @selector(isInTrash)] && [delegate isInTrash]);
+        if (inTrash && puntaTrashItemIsTopLevel(fp)) {
             [[m addItemWithTitle: PUNTAL(@"Put Back", @"Put Back") action: @selector(actionPutBack:) keyEquivalent: @""] setTarget: delegate];
         }
         BOOL isProtected = puntaIsProtectedPath(fp);
         [m addItem: [NSMenuItem separatorItem]];
-        if (!isProtected) {
+        if (!isProtected && !inTrash) {
             [[m addItemWithTitle: PUNTAL(@"Rename...", @"Rename...") action: @selector(actionRename:) keyEquivalent: @""] setTarget: delegate];
         }
         [[m addItemWithTitle: PUNTAL(@"Copy", @"Copy") action: @selector(actionCopy:) keyEquivalent: @""] setTarget: delegate];
@@ -3951,7 +3954,7 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
         [[m addItemWithTitle: PUNTAL(@"Make Symlink", @"Make Symlink") action: @selector(actionMakeSymlink:) keyEquivalent: @""] setTarget: delegate];
         [[m addItemWithTitle: PUNTAL(@"Compress (.tar.gz)", @"Compress (.tar.gz)") action: @selector(actionCompress:) keyEquivalent: @""] setTarget: delegate];
         if (!isProtected) {
-            [[m addItemWithTitle: PUNTAL(@"Move to Trash", @"Move to Trash") action: @selector(actionTrashOrEmpty:) keyEquivalent: @""] setTarget: delegate];
+            if (!inTrash) [[m addItemWithTitle: PUNTAL(@"Move to Trash", @"Move to Trash") action: @selector(actionTrashOrEmpty:) keyEquivalent: @""] setTarget: delegate];
             [[m addItemWithTitle: PUNTAL(@"Delete Permanently...", @"Delete Permanently...") action: @selector(actionPermanentDelete:) keyEquivalent: @""] setTarget: delegate];
         }
     } else {
@@ -3960,7 +3963,7 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
             [[m addItemWithTitle: PUNTAL(@"New Folder", @"New Folder") action: @selector(actionNewFolder:) keyEquivalent: @""] setTarget: delegate];
             [[m addItemWithTitle: PUNTAL(@"Open Terminal Here", @"Open Terminal Here") action: @selector(actionOpenTerminalHere:) keyEquivalent: @""] setTarget: delegate];
         }
-        [[m addItemWithTitle: PUNTAL(@"Paste", @"Paste") action: @selector(actionPaste:) keyEquivalent: @""] setTarget: delegate];
+        if (!inTrash) [[m addItemWithTitle: PUNTAL(@"Paste", @"Paste") action: @selector(actionPaste:) keyEquivalent: @""] setTarget: delegate];
         [[m addItemWithTitle: PUNTAL(@"Get Info", @"Get Info") action: @selector(actionGetCurrentFolderInfo:) keyEquivalent: @""] setTarget: delegate];
         [m addItem: [NSMenuItem separatorItem]];
         if (viewMode == 0) {
@@ -4047,6 +4050,7 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
 - (void) beginInlineRenameAtIndex: (NSInteger)idx
 {
     [self cancelInlineRename];
+    if ([delegate respondsToSelector: @selector(isInTrash)] && [delegate isInTrash]) return;
     if (idx < 0 || idx >= (NSInteger)[entries count]) return;
     NSDictionary *it = [entries objectAtIndex: (NSUInteger)idx];
     NSString *fp = [it objectForKey: @"fullPath"];
@@ -4325,6 +4329,8 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
     NSMenu           *viewMenuRef;
     BOOL              viewMenuIsDesktop;
 }
+- (PuntaFinderController *) _activeWindowController;
+- (void) actionEmptyTrashGlobal: (id)sender;
 @end
 
 static PuntaFinderController *gPuntaLastActiveFinderCtrl = nil;
@@ -4518,13 +4524,9 @@ static NSMutableArray *puntaBuildDirectoryEntries(NSString *dirPath, NSArray *na
         struct stat st;
         BOOL isDir = NO;
         unsigned long long sz = 0;
-        if (stat([full UTF8String], &st) == 0) {
-            isDir = S_ISDIR(st.st_mode) ? YES : NO;
-            sz = (unsigned long long)st.st_size;
-        } else if (lstat([full UTF8String], &st) == 0) {
-            isDir = S_ISDIR(st.st_mode) ? YES : NO;
-            sz = (unsigned long long)st.st_size;
-        }
+        if (stat([full UTF8String], &st) != 0 && lstat([full UTF8String], &st) != 0) continue;
+        isDir = S_ISDIR(st.st_mode) ? YES : NO;
+        sz = (unsigned long long)st.st_size;
 
         BOOL isApp = isDir && [[name lowercaseString] hasSuffix: @".app"];
         BOOL isPkg = isDir && puntaIsBundlePackageName(name);
@@ -4829,12 +4831,10 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     if (row < 0 || row >= (NSInteger)[entries count]) return;
     NSDictionary *item = [entries objectAtIndex: (NSUInteger)row];
     NSString *full = [item objectForKey: @"fullPath"];
-    NSString *name = [item objectForKey: @"name"];
     BOOL isDir = [[item objectForKey: @"isDir"] boolValue];
 
-    if ([name hasSuffix: @".app"]) {
-        [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
-                                 arguments: [NSArray arrayWithObject: full]];
+    if (puntaEntryIsApp(item)) {
+        puntaLaunchAppBundle(full);
         return;
     }
     if (isDir) {
@@ -4965,7 +4965,14 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     if (trashPath && [raw hasPrefix: @"trash://"]) {
         NSString *sub = [raw substringFromIndex: 8];
         while ([sub hasPrefix: @"/"]) sub = [sub substringFromIndex: 1];
-        NSString *resolved = ([sub length] > 0) ? [trashPath stringByAppendingPathComponent: sub] : trashPath;
+        NSString *candidate = ([sub length] > 0) ? [trashPath stringByAppendingPathComponent: sub] : trashPath;
+        NSString *root = [trashPath stringByResolvingSymlinksInPath];
+        NSString *resolved = [candidate stringByResolvingSymlinksInPath];
+        if (![resolved isEqualToString: root] &&
+            ![resolved hasPrefix: [root stringByAppendingString: @"/"]]) {
+            [pathField setStringValue: [self displayPathForPath: currentPath]];
+            return;
+        }
         [self navigateToPath: resolved pushHistory: YES];
         return;
     }
@@ -4989,22 +4996,13 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 
 - (void) actionTrashOrEmpty: (id)sender
 {
-    NSFileManager *fm = [NSFileManager defaultManager];
-    if ([self isInTrash]) {
-        NSArray *list = [fm directoryContentsAtPath: trashPath];
-        NSString *infoDir = [NSHomeDirectory() stringByAppendingPathComponent: @".local/share/Trash/info"];
-        NSUInteger i;
-        for (i = 0; i < [list count]; i++) {
-            NSString *fn = [list objectAtIndex: i];
-            [fm removeFileAtPath: [trashPath stringByAppendingPathComponent: fn] handler: nil];
-            [fm removeFileAtPath: [infoDir stringByAppendingPathComponent: [fn stringByAppendingString: @".trashinfo"]] handler: nil];
-        }
-        [[NSDistributedNotificationCenter defaultCenter] postNotificationName: @"PuntaTrashChanged" object: nil];
-        [self reloadCurrentDirectory];
+    PuntaFinderController *ac = [self _activeWindowController] ?: self;
+    if ([ac isInTrash]) {
+        [ac actionEmptyTrashGlobal: sender];
         return;
     }
 
-    NSArray *paths = [tableView selectedPaths];
+    NSArray *paths = [ac->tableView selectedPaths];
     if ([paths count] == 0) return;
     BOOL anyOk = NO;
     NSUInteger i;
@@ -5012,7 +5010,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
         if (puntaMoveToTrashPath([paths objectAtIndex: i])) anyOk = YES;
     }
     if (anyOk) {
-        [self reloadCurrentDirectory];
+        [ac reloadCurrentDirectory];
     }
 }
 
@@ -5095,12 +5093,19 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 
 - (void) actionPutBack: (id)sender
 {
-    if (![self isInTrash]) return;
-    NSInteger row = [tableView selectedRow];
-    if (row < 0 || row >= (NSInteger)[entries count]) return;
-    NSString *p = [[entries objectAtIndex: (NSUInteger)row] objectForKey: @"fullPath"];
-    if (puntaPutBackTrashItem(p)) {
-        [self reloadCurrentDirectory];
+    PuntaFinderController *ac = [self _activeWindowController] ?: self;
+    if (![ac isInTrash]) return;
+    NSArray *paths = [ac->tableView selectedPaths];
+    BOOL anyOk = NO;
+    for (NSString *p in paths) {
+        if (puntaPutBackTrashItem(p)) anyOk = YES;
+    }
+    if (anyOk) {
+        if (![[NSFileManager defaultManager] fileExistsAtPath: ac->currentPath]) {
+            [ac navigateToPath: ac->trashPath pushHistory: YES];
+        } else {
+            [ac reloadCurrentDirectory];
+        }
         if (desktopView) [desktopView reloadDesktopItems];
     }
 }
@@ -5226,12 +5231,22 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     }
     if (NSRunAlertPanel(PUNTAL(@"Empty Trash", @"Empty Trash"),
                         PUNTAL(@"Are you sure you want to permanently erase the %lu item(s) in the Trash?", @"Are you sure you want to permanently erase the %lu item(s) in the Trash?"),
-                        PUNTAL(@"Empty Trash", @"Empty Trash"),
-                        PUNTAL(@"Cancel", @"Cancel"), nil, (unsigned long)[items count]) == NSAlertDefaultReturn) {
-        puntaEmptyAllTrashes();
+                        PUNTAL(@"Cancel", @"Cancel"),
+                        PUNTAL(@"Empty Trash", @"Empty Trash"), nil, (unsigned long)[items count]) == NSAlertAlternateReturn) {
+        BOOL allRemoved = puntaEmptyAllTrashes();
         [[NSDistributedNotificationCenter defaultCenter] postNotificationName: @"PuntaTrashChanged" object: nil];
         if (desktopView) [desktopView reloadDesktopItems];
-        [self reloadCurrentDirectory];
+        PuntaFinderController *ac = [self _activeWindowController] ?: self;
+        if ([ac isInTrash] && ![[NSFileManager defaultManager] fileExistsAtPath: ac->currentPath]) {
+            [ac navigateToPath: ac->trashPath pushHistory: YES];
+        } else {
+            [ac reloadCurrentDirectory];
+        }
+        if (!allRemoved) {
+            NSRunAlertPanel(PUNTAL(@"File Operation Error", @"File Operation Error"),
+                            PUNTAL(@"OperationFailed", @"Operation failed."),
+                            PUNTAL(@"OK", @"OK"), nil, nil);
+        }
     }
 }
 
@@ -5309,7 +5324,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
         return;
     }
     NSString *dstDir = tc->currentPath;
-    if (!dstDir) return;
+    if (!dstDir || [tc isInTrash]) return;
     NSArray *sources = (gPuntaClipboardPaths && [gPuntaClipboardPaths count] > 0)
         ? gPuntaClipboardPaths
         : [[NSPasteboard generalPasteboard] propertyListForType: NSFilenamesPboardType];
@@ -5417,7 +5432,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     NSString *full = [item objectForKey: @"fullPath"];
     BOOL isDir = [[item objectForKey: @"isDir"] boolValue];
 
-    if ([full hasSuffix: @".app"]) {
+    if (puntaEntryIsApp(item)) {
         puntaLaunchAppBundle(full);
     } else if (isDir) {
         [self navigateToPath: full pushHistory: YES];
@@ -5652,6 +5667,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 
 - (void) actionRename: (id)sender
 {
+    if ([self isInTrash]) return;
     NSInteger row = [tableView selectedRow];
     if (row >= 0 && row < (NSInteger)[entries count]) {
         [tableView beginInlineRenameAtIndex: row];
@@ -6067,6 +6083,18 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 {
     if ([mi action] == @selector(actionEmptyTrashGlobal:)) {
         return ([puntaAllTrashItemPaths() count] > 0);
+    }
+    PuntaFinderController *ac = [self _activeWindowController];
+    if (ac && [ac isInTrash]) {
+        if ([mi action] == @selector(actionTrashOrEmpty:) ||
+            [mi action] == @selector(actionRename:) ||
+            [mi action] == @selector(actionPaste:)) return NO;
+        if ([mi action] == @selector(actionPutBack:)) {
+            for (NSString *p in [ac->tableView selectedPaths]) {
+                if (puntaTrashItemIsTopLevel(p)) return YES;
+            }
+            return NO;
+        }
     }
     return YES;
 }

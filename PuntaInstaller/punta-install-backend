@@ -767,7 +767,7 @@ for _grp in audio video bluetooth netdev plugdev cdrom; do
     getent group "$_grp" >/dev/null 2>&1 && usermod -aG "$_grp" "$UN" || true
 done
 ln -sfn "/Users/$UN" "/home/$UN"
-mkdir -p "/Users/$UN/Desktop" "/Users/$UN/Documents" "/Users/$UN/Downloads" "/Users/$UN/Library/Defaults"
+mkdir -p "/Users/$UN/Desktop" "/Users/$UN/Documents" "/Users/$UN/Downloads" "/Users/$UN/Library/Preferences"
 chown -R "$UN:$UN" "/Users/$UN"
 
 # Lock root password login so live ISO credentials cannot be used on installed systems

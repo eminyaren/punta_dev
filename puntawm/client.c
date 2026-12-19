@@ -1,6 +1,7 @@
 #include "puntawm.h"
 #include <sys/stat.h>
 #include <signal.h>
+#include <errno.h>
 
 static void update_fullscreen_state_file(void);
 static unsigned long global_focus_seq = 0;
@@ -35,7 +36,7 @@ static pid_t get_client_pid(Window w) {
     pid_t pid = 0;
     if (XGetWindowProperty(dpy, w, net_pid, 0, 1, False, XA_CARDINAL,
                            &at, &af, &ni, &ba, &prop) == Success && prop) {
-        if (ni > 0) pid = (pid_t)(*(unsigned long *)prop);
+        if (at == XA_CARDINAL && af == 32 && ni == 1) pid = (pid_t)(*(unsigned long *)prop);
         XFree(prop);
     }
     return pid;
@@ -622,8 +623,7 @@ void client_unmanage(Client *c, bool window_alive) {
             bool is_ephemeral = closed_is_dialog || closed_transient != None ||
                                 strcmp(closed_cls, "punta-askpass") == 0 ||
                                 strcmp(closed_cls, "PuntaAuth") == 0;
-            bool proc_exited = (!window_alive) ||
-                               (closed_pid > 0 && kill(closed_pid, 0) != 0);
+            bool proc_exited = (closed_pid > 0 && kill(closed_pid, 0) != 0 && errno == ESRCH);
             if (is_ephemeral || proc_exited) {
                 for (Client *curr = clients; curr != NULL; curr = curr->next) {
                     if (curr->is_minimized || curr->desktop != current_desktop) continue;

@@ -33,15 +33,8 @@ def folder_emblem_front(kind, lod, s):
         return (svg_hi + "\n" + svg_fg) if lod == 1 else svg_fg
 
     if kind == "folder":
-        # Clean white embossed folded-corner document emblem
-        d = rounded_poly_d([(74*s, 86*s), (104*s, 86*s), (118*s, 100*s), (118*s, 144*s), (74*s, 144*s)], 4*s)
-        out = [path_el(d, fill=C["cream_light"], stroke=em, sw=(1.6 if lod == 1 else 1.0), opacity=0.95)]
-        if lod == 1:
-            fold = poly_d([(104*s, 86*s), (104*s, 100*s), (118*s, 100*s)])
-            out.append(path_el(fold, fill=hi, stroke=em, sw=1.1))
-            for yy in (110, 120, 130):
-                out.append(line_el((82*s, yy*s), (110*s, yy*s), C["blue_mid"], 2.4, 0.72))
-        return "\n".join(out)
+        # Clean plain Platinum Neo-Classic folder (no document stamp on front cover)
+        return ""
 
     if kind == "home":
         def h_path(dx, dy):
@@ -105,6 +98,104 @@ def folder_emblem_front(kind, lod, s):
             return path_el(d_a, fill="none", stroke=col, sw=7.5*s, opacity=op) + "\n" + bar
         return deboss(a_el(0, 1.8*s, hi, 0.6), a_el(0, 0, em))
 
+    if kind == "folder_caches":
+        def bolt(dx, dy, col, op=1.0):
+            pts = [
+                (102*s+dx, 87*s+dy), (80*s+dx, 118*s+dy), (95*s+dx, 118*s+dy),
+                (89*s+dx, 145*s+dy), (113*s+dx, 112*s+dy), (98*s+dx, 112*s+dy),
+            ]
+            return path_el(rounded_poly_d(pts, 2.2*s), fill=col, opacity=op)
+        def ring(dx, dy, col, op=1.0):
+            return (f'  <circle cx="{96*s+dx:.1f}" cy="{116*s+dy:.1f}" r="{28*s:.1f}" fill="none" '
+                    f'stroke="{col}" stroke-width="{4.5*s:.1f}" stroke-dasharray="{34*s:.1f} {10*s:.1f}" '
+                    f'stroke-linecap="round" opacity="{op}"/>')
+        return deboss(ring(0, 1.8*s, hi, 0.55) + "\n" + bolt(0, 1.8*s, hi, 0.6),
+                      ring(0, 0, em, 0.82) + "\n" + bolt(0, 0, em, 1.0))
+
+    if kind == "folder_fonts":
+        def aa(dx, dy, col, op=1.0):
+            return (f'  <text x="{96*s+dx:.1f}" y="{134*s+dy:.1f}" text-anchor="middle" '
+                    f'font-family="DejaVu Serif, Georgia, serif" font-weight="700" '
+                    f'font-size="{50*s:.1f}" fill="{col}" opacity="{op}">Aa</text>')
+        return deboss(aa(0, 1.8*s, hi, 0.6), aa(0, 0, em, 1.0))
+
+    if kind == "folder_icons":
+        def grid_el(dx, dy, col, op=1.0):
+            sq = f'  <rect x="{70*s+dx:.1f}" y="{90*s+dy:.1f}" width="{22*s:.1f}" height="{22*s:.1f}" rx="{5*s:.1f}" fill="{col}" opacity="{op}"/>'
+            ci = f'  <circle cx="{111*s+dx:.1f}" cy="{101*s+dy:.1f}" r="{11*s:.1f}" fill="{col}" opacity="{op}"/>'
+            tri = path_el(rounded_poly_d([(81*s+dx, 118*s+dy), (93*s+dx, 140*s+dy), (69*s+dx, 140*s+dy)], 3*s), fill=col, opacity=op)
+            dia = path_el(rounded_poly_d([(111*s+dx, 118*s+dy), (123*s+dx, 129*s+dy), (111*s+dx, 140*s+dy), (99*s+dx, 129*s+dy)], 3*s), fill=col, opacity=op)
+            return "\n".join([sq, ci, tri, dia])
+        return deboss(grid_el(0, 1.8*s, hi, 0.6), grid_el(0, 0, em, 1.0))
+
+    if kind == "folder_logs":
+        def log_el(dx, dy, col, op=1.0):
+            out = []
+            for yy, w in ((96, 36), (110, 44), (124, 30), (138, 40)):
+                out.append(f'  <circle cx="{73*s+dx:.1f}" cy="{yy*s+dy:.1f}" r="{3.6*s:.1f}" fill="{col}" opacity="{op}"/>')
+                out.append(f'  <rect x="{82*s+dx:.1f}" y="{(yy-3.2)*s+dy:.1f}" width="{w*s:.1f}" height="{6.4*s:.1f}" rx="{3.2*s:.1f}" fill="{col}" opacity="{op}"/>')
+            return "\n".join(out)
+        return deboss(log_el(0, 1.8*s, hi, 0.6), log_el(0, 0, em, 1.0))
+
+    if kind == "folder_preferences":
+        def sl_el(dx, dy, col, op=1.0):
+            t1 = f'  <rect x="{68*s+dx:.1f}" y="{100*s+dy:.1f}" width="{56*s:.1f}" height="{5.5*s:.1f}" rx="{2.7*s:.1f}" fill="{col}" opacity="{op}"/>'
+            k1 = f'  <circle cx="{85*s+dx:.1f}" cy="{102.8*s+dy:.1f}" r="{8.5*s:.1f}" fill="{col}" opacity="{op}"/>'
+            t2 = f'  <rect x="{68*s+dx:.1f}" y="{126*s+dy:.1f}" width="{56*s:.1f}" height="{5.5*s:.1f}" rx="{2.7*s:.1f}" fill="{col}" opacity="{op}"/>'
+            k2 = f'  <circle cx="{109*s+dx:.1f}" cy="{128.8*s+dy:.1f}" r="{8.5*s:.1f}" fill="{col}" opacity="{op}"/>'
+            return "\n".join([t1, k1, t2, k2])
+        k1_in = f'  <circle cx="{85*s:.1f}" cy="{102.8*s:.1f}" r="{3.6*s:.1f}" fill="{C["blue_mid"]}"/>'
+        k2_in = f'  <circle cx="{109*s:.1f}" cy="{128.8*s:.1f}" r="{3.6*s:.1f}" fill="{C["blue_mid"]}"/>'
+        return deboss(sl_el(0, 1.8*s, hi, 0.6), sl_el(0, 0, em, 1.0)) + "\n" + k1_in + "\n" + k2_in
+
+    if kind == "folder_services":
+        def _gear_p(cx, cy, r_out, r_in, teeth, th=12.0):
+            pts = []
+            for i in range(teeth):
+                a = (360.0 / teeth) * i
+                for ang, rad in [(a - th, r_out), (a + th, r_out),
+                                 (a + 180.0 / teeth - th * 0.85, r_in),
+                                 (a + 180.0 / teeth + th * 0.85, r_in)]:
+                    ar = math.radians(ang)
+                    pts.append((cx + rad * math.cos(ar), cy + rad * math.sin(ar)))
+            return rounded_poly_d(pts, 1.8*s)
+        def gears(dx, dy, col, op=1.0):
+            return (path_el(_gear_p(86*s+dx, 122*s+dy, 19.5*s, 14.5*s, 8, 12.0), fill=col, opacity=op) + "\n" +
+                    path_el(_gear_p(111*s+dx, 102*s+dy, 13.5*s, 9.8*s, 6, 15.0), fill=col, opacity=op))
+        h1 = f'  <circle cx="{86*s:.1f}" cy="{122*s:.1f}" r="{6.5*s:.1f}" fill="{C["blue_mid"]}"/>'
+        h2 = f'  <circle cx="{111*s:.1f}" cy="{102*s:.1f}" r="{4.2*s:.1f}" fill="{C["blue_mid"]}"/>'
+        return deboss(gears(0, 1.8*s, hi, 0.6), gears(0, 0, em, 1.0)) + "\n" + h1 + "\n" + h2
+
+    if kind == "folder_themes":
+        def pal(dx, dy, col, op=1.0):
+            d = (f"M {96*s+dx:.1f} {90*s+dy:.1f} "
+                 f"C {115*s+dx:.1f} {90*s+dy:.1f}, {126*s+dx:.1f} {101*s+dy:.1f}, {126*s+dx:.1f} {115*s+dy:.1f} "
+                 f"C {126*s+dx:.1f} {124*s+dy:.1f}, {119*s+dx:.1f} {127*s+dy:.1f}, {113*s+dx:.1f} {127*s+dy:.1f} "
+                 f"C {108*s+dx:.1f} {127*s+dy:.1f}, {107*s+dx:.1f} {131*s+dy:.1f}, {109*s+dx:.1f} {134*s+dy:.1f} "
+                 f"C {111*s+dx:.1f} {138*s+dy:.1f}, {106*s+dx:.1f} {143*s+dy:.1f}, {96*s+dx:.1f} {143*s+dy:.1f} "
+                 f"C {77*s+dx:.1f} {143*s+dy:.1f}, {66*s+dx:.1f} {131*s+dy:.1f}, {66*s+dx:.1f} {116*s+dy:.1f} "
+                 f"C {66*s+dx:.1f} {101*s+dy:.1f}, {78*s+dx:.1f} {90*s+dy:.1f}, {96*s+dx:.1f} {90*s+dy:.1f} Z")
+            return path_el(d, fill=col, opacity=op)
+        dots = "\n".join([
+            f'  <circle cx="{81*s:.1f}" cy="{115*s:.1f}" r="{4.2*s:.1f}" fill="{C["blue_mid"]}"/>',
+            f'  <circle cx="{88*s:.1f}" cy="{102*s:.1f}" r="{4.2*s:.1f}" fill="{C["blue_mid"]}"/>',
+            f'  <circle cx="{103*s:.1f}" cy="{101*s:.1f}" r="{4.2*s:.1f}" fill="{C["blue_mid"]}"/>',
+            f'  <circle cx="{114*s:.1f}" cy="{111*s:.1f}" r="{4.2*s:.1f}" fill="{C["blue_mid"]}"/>',
+            f'  <circle cx="{89*s:.1f}" cy="{129*s:.1f}" r="{5.0*s:.1f}" fill="{C["blue_mid"]}"/>',
+        ])
+        return deboss(pal(0, 1.8*s, hi, 0.6), pal(0, 0, em, 1.0)) + "\n" + dots
+
+    if kind == "folder_wallpapers":
+        def wp(dx, dy, col, op=1.0):
+            outer = f'  <rect x="{64*s+dx:.1f}" y="{93*s+dy:.1f}" width="{64*s:.1f}" height="{42*s:.1f}" rx="{5*s:.1f}" fill="{col}" opacity="{op}"/>'
+            base = f'  <rect x="{84*s+dx:.1f}" y="{137*s+dy:.1f}" width="{24*s:.1f}" height="{4.5*s:.1f}" rx="{2.2*s:.1f}" fill="{col}" opacity="{op}"/>'
+            return outer + "\n" + base
+        scr = f'  <rect x="{69.5*s:.1f}" y="{98.5*s:.1f}" width="{53*s:.1f}" height="{31*s:.1f}" rx="{2.5*s:.1f}" fill="{C["blue_mid"]}"/>'
+        hill1 = path_el(poly_d([(69.5*s, 129.5*s), (86*s, 112*s), (102*s, 129.5*s)]), fill=em)
+        hill2 = path_el(poly_d([(90*s, 129.5*s), (108*s, 108*s), (122.5*s, 129.5*s)]), fill=em, opacity=0.85)
+        sun = f'  <circle cx="{82*s:.1f}" cy="{106.5*s:.1f}" r="{3.8*s:.1f}" fill="{em}"/>'
+        return deboss(wp(0, 1.8*s, hi, 0.6), wp(0, 0, em, 1.0)) + "\n" + scr + "\n" + hill1 + "\n" + hill2 + "\n" + sun
+
     return ""
 
 
@@ -155,6 +246,14 @@ def make_folder(kind, lod, size):
             "pictures": f'<path d="M 8.5 17.5 L 11 14.2 L 13 16.2 L 14.2 15 L 15.8 17.5 Z" fill="{C["blue_dark"]}"/>',
             "videos": f'<polygon points="10.2,12.8 15,15.3 10.2,17.8" fill="{C["blue_dark"]}"/>',
             "applications": f'<path d="M 9.5 18 L 12 12.5 L 14.5 18 M 10.4 16.2 L 13.6 16.2" fill="none" stroke="{C["blue_dark"]}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
+            "folder_caches": f'<polygon points="12.6,12 9.4,15.5 11.8,15.5 11.2,18.6 14.6,15 12.2,15" fill="{C["blue_dark"]}"/>',
+            "folder_fonts": f'<text x="12" y="17.8" text-anchor="middle" font-family="DejaVu Serif, Georgia, serif" font-weight="700" font-size="6.8" fill="{C["blue_dark"]}">Aa</text>',
+            "folder_icons": f'<rect x="9" y="12.4" width="2.5" height="2.5" rx="0.5" fill="{C["blue_dark"]}"/><circle cx="13.8" cy="13.6" r="1.3" fill="{C["blue_dark"]}"/><polygon points="10.2,15.6 11.6,18.2 8.8,18.2" fill="{C["blue_dark"]}"/><polygon points="13.8,15.6 15.2,16.9 13.8,18.2 12.4,16.9" fill="{C["blue_dark"]}"/>',
+            "folder_logs": f'<line x1="9" y1="13.4" x2="15" y2="13.4" stroke="{C["blue_dark"]}" stroke-width="1.3" stroke-linecap="round"/><line x1="9" y1="15.5" x2="15" y2="15.5" stroke="{C["blue_dark"]}" stroke-width="1.3" stroke-linecap="round"/><line x1="9" y1="17.6" x2="13.5" y2="17.6" stroke="{C["blue_dark"]}" stroke-width="1.3" stroke-linecap="round"/>',
+            "folder_preferences": f'<line x1="8.5" y1="14" x2="15.5" y2="14" stroke="{C["blue_dark"]}" stroke-width="1.2" stroke-linecap="round"/><circle cx="10.8" cy="14" r="1.3" fill="{C["blue_dark"]}"/><line x1="8.5" y1="17" x2="15.5" y2="17" stroke="{C["blue_dark"]}" stroke-width="1.2" stroke-linecap="round"/><circle cx="13.4" cy="17" r="1.3" fill="{C["blue_dark"]}"/>',
+            "folder_services": f'<circle cx="10.8" cy="16.2" r="2.1" fill="none" stroke="{C["blue_dark"]}" stroke-width="1.4"/><circle cx="14.2" cy="13.8" r="1.4" fill="none" stroke="{C["blue_dark"]}" stroke-width="1.2"/>',
+            "folder_themes": f'<circle cx="12" cy="15.3" r="3" fill="{C["blue_dark"]}"/><circle cx="10.8" cy="14.5" r="0.6" fill="{C["blue_mid"]}"/><circle cx="12.6" cy="14.2" r="0.6" fill="{C["blue_mid"]}"/><circle cx="13.3" cy="15.8" r="0.6" fill="{C["blue_mid"]}"/>',
+            "folder_wallpapers": f'<rect x="8.5" y="12.8" width="7" height="4.8" rx="0.8" fill="{C["blue_dark"]}"/><polygon points="9.2,17 11.2,14.8 13,17" fill="{C["blue_mid"]}"/>',
         }
         body = f"""  <path d="M 3 6.5 L 3 19 Q 3 20.5 4.5 20.5 L 19.5 20.5 Q 21 20.5 21 19 L 21 8.5 Q 21 7 19.5 7 L 11.5 7 L 9.8 5.2 Q 9.3 4.8 8.6 4.8 L 4.5 4.8 Q 3 4.8 3 6.5 Z" fill="{C['blue_light']}" stroke="{C['stroke']}" stroke-width="1.4" stroke-linejoin="round"/>
   <rect x="4.5" y="7.2" width="15" height="2.2" rx="0.8" fill="{C['cream_light']}"/>

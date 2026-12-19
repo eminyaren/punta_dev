@@ -186,7 +186,7 @@ static int puntaWeekdayMonFirst(int y, int m, int day)
 
 - (NSString *) eventsFilePath
 {
-    return [NSHomeDirectory() stringByAppendingPathComponent: @"Library/Defaults/PuntaCalendarEvents.plist"];
+    return [puntaUserLibraryDir(@"Preferences") stringByAppendingPathComponent: @"PuntaCalendarEvents.plist"];
 }
 
 - (void) loadEvents

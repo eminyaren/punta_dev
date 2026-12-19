@@ -860,6 +860,33 @@ def test_regressions():
     else:
         fail("puntawm/Makefile missing PuntaThemeConfig.h dependency or PuntaTheme colors/drawButton still hardcoded")
 
+    # Terminal launch and Trash regression guards
+    kit_h = open(os.path.join(ROOT, "PuntaKit/PuntaKit.h"), errors="replace").read()
+    terminal_mk = open(os.path.join(ROOT, "PuntaTerminal/GNUmakefile"), errors="replace").read()
+    terminal_name = re.search(r"^APP_NAME\s*=\s*(\S+)\s*$", terminal_mk, re.M)
+    terminal_open = kit_h.split("static inline void puntaOpenTerminalAtPath", 1)[-1]
+    if terminal_name:
+        name = terminal_name.group(1)
+        if f"pgrep -u %d -x {name} " in terminal_open and f"/Applications/{name}.app" in terminal_open:
+            ok("Open Terminal Here uses the installed Terminal bundle and process name")
+        else:
+            fail("Open Terminal Here uses a different bundle or process name from its GNUmakefile")
+    else:
+        fail("Cannot determine Terminal's installed application name")
+
+    finder_m = open(os.path.join(ROOT, "PuntaFinder/main.m"), errors="replace").read()
+    trash_action = finder_m.split("- (void) actionTrashOrEmpty: (id)sender", 1)[-1].split("\n}\n", 1)[0]
+    restore_action = finder_m.split("- (void) actionPutBack: (id)sender", 1)[-1].split("\n}\n", 1)[0]
+    if (
+        "actionEmptyTrashGlobal: sender" in trash_action
+        and "removeFileAtPath:" not in trash_action
+        and "selectedPaths" in restore_action
+        and "if (!puntaTrashItemIsTopLevel(trashItemPath)) return NO;" in kit_h
+    ):
+        ok("Finder routes emptying through confirmation and restores only selected top-level Trash items")
+    else:
+        fail("Finder Trash emptying or restoration bypasses expected safeguards")
+
     # Top-level Makefile apps loop check
     env_clean = {k: v for k, v in os.environ.items() if k != "app"}
     r_mk = subprocess.run(["make", "-C", ROOT, "apps", "MAKE=echo"], capture_output=True, text=True, env=env_clean)

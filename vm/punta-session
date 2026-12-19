@@ -9,19 +9,31 @@ mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || export XDG_RUNTIME_DIR="/tmp/punta-ru
 mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 LOG_DIR="$XDG_RUNTIME_DIR/punta-${USER:-$UID_NUM}"
-# Eski ~/GNUstep düzeninden doğrudan ~/Library + ~/Library/Defaults düzenine tek seferlik taşıma
+# Eski ~/GNUstep ve ~/Library/Defaults düzeninden tek ~/Library/Preferences düzenine tek seferlik taşıma
 if [ -d "$HOME/GNUstep" ]; then
-    mkdir -p "$HOME/Library"
+    mkdir -p "$HOME/Library/Preferences"
     if [ -d "$HOME/GNUstep/Library" ]; then
         cp -an "$HOME/GNUstep/Library/." "$HOME/Library/" 2>/dev/null || true
     fi
     if [ -d "$HOME/GNUstep/Defaults" ]; then
-        mkdir -p "$HOME/Library/Defaults"
-        cp -an "$HOME/GNUstep/Defaults/." "$HOME/Library/Defaults/" 2>/dev/null || true
+        cp -an "$HOME/GNUstep/Defaults/." "$HOME/Library/Preferences/" 2>/dev/null || true
     fi
     rm -rf "$HOME/GNUstep" 2>/dev/null || true
 fi
-mkdir -p "$LOG_DIR" "$XDG_RUNTIME_DIR/punta" "$HOME/Desktop" "$HOME/.local/share/Trash/files" "$HOME/Library/Defaults" "$HOME/Library/Fonts" "$HOME/Library/Icons" "$HOME/Library/Wallpapers" "$HOME/Library/Themes"
+if [ -d "$HOME/Library/Defaults" ]; then
+    mkdir -p "$HOME/Library/Preferences"
+    cp -an "$HOME/Library/Defaults/." "$HOME/Library/Preferences/" 2>/dev/null || true
+    rm -rf "$HOME/Library/Defaults" 2>/dev/null || true
+fi
+if [ -d "$HOME/Library/PuntaWeb" ]; then
+    mkdir -p "$HOME/Library/Preferences/PuntaWebData" "$HOME/Library/Caches/PuntaWeb"
+    [ -f "$HOME/Library/PuntaWeb/bookmarks.plist" ] && cp -an "$HOME/Library/PuntaWeb/bookmarks.plist" "$HOME/Library/Preferences/PuntaWebBookmarks.plist" 2>/dev/null || true
+    [ -f "$HOME/Library/PuntaWeb/history.plist" ] && cp -an "$HOME/Library/PuntaWeb/history.plist" "$HOME/Library/Preferences/PuntaWebHistory.plist" 2>/dev/null || true
+    [ -d "$HOME/Library/PuntaWeb/data" ] && cp -an "$HOME/Library/PuntaWeb/data/." "$HOME/Library/Preferences/PuntaWebData/" 2>/dev/null || true
+    [ -d "$HOME/Library/PuntaWeb/cache" ] && cp -an "$HOME/Library/PuntaWeb/cache/." "$HOME/Library/Caches/PuntaWeb/" 2>/dev/null || true
+    rm -rf "$HOME/Library/PuntaWeb" 2>/dev/null || true
+fi
+mkdir -p "$LOG_DIR" "$XDG_RUNTIME_DIR/punta" "$HOME/Desktop" "$HOME/.local/share/Trash/files" "$HOME/Library/Preferences" "$HOME/Library/Fonts" "$HOME/Library/Icons" "$HOME/Library/Wallpapers" "$HOME/Library/Themes"
 chmod 700 "$XDG_RUNTIME_DIR/punta" 2>/dev/null || true
 
 # Oturum D-Bus ve PipeWire/WirePlumber ses sunucusu (runuser ile acilan oturumlarda zorunlu)

@@ -300,27 +300,52 @@ static inline NSArray *puntaAllTrashItemPaths(void)
     return res;
 }
 
-static inline void puntaEmptyAllTrashes(void)
+static inline BOOL puntaEmptyAllTrashes(void)
 {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray *dirs = puntaAllTrashFilesDirs();
+    BOOL allRemoved = YES;
     NSUInteger d, i;
     for (d = 0; d < [dirs count]; d++) {
         NSString *filesDir = [dirs objectAtIndex: d];
         NSString *infoDir = [[filesDir stringByDeletingLastPathComponent] stringByAppendingPathComponent: @"info"];
         NSArray *list = [fm directoryContentsAtPath: filesDir];
+        if (!list) {
+            allRemoved = NO;
+            continue;
+        }
         for (i = 0; i < [list count]; i++) {
             NSString *fn = [list objectAtIndex: i];
             if ([fn isEqualToString: @"."] || [fn isEqualToString: @".."]) continue;
-            [fm removeFileAtPath: [filesDir stringByAppendingPathComponent: fn] handler: nil];
-            [fm removeFileAtPath: [infoDir stringByAppendingPathComponent: [fn stringByAppendingString: @".trashinfo"]] handler: nil];
+            NSString *item = [filesDir stringByAppendingPathComponent: fn];
+            NSString *info = [infoDir stringByAppendingPathComponent: [fn stringByAppendingString: @".trashinfo"]];
+            if ([fm removeItemAtPath: item error: NULL]) {
+                if ([fm fileExistsAtPath: info] && ![fm removeItemAtPath: info error: NULL]) allRemoved = NO;
+            } else {
+                allRemoved = NO;
+            }
         }
     }
+    return allRemoved;
+}
+
+/* Only direct children have their own .trashinfo record. Resolve the parent,
+ * leaving a symbolic link item itself intact for restoration. */
+static inline BOOL puntaTrashItemIsTopLevel(NSString *trashItemPath)
+{
+    if (!trashItemPath || ![trashItemPath length]) return NO;
+    NSString *name = [trashItemPath lastPathComponent];
+    if ([name isEqualToString: @"."] || [name isEqualToString: @".."]) return NO;
+    NSString *parent = [[trashItemPath stringByDeletingLastPathComponent] stringByResolvingSymlinksInPath];
+    for (NSString *filesDir in puntaAllTrashFilesDirs()) {
+        if ([parent isEqualToString: [filesDir stringByResolvingSymlinksInPath]]) return YES;
+    }
+    return NO;
 }
 
 static inline BOOL puntaTrashPutBackItem(NSString *trashItemPath, NSString **outRestoredPath)
 {
-    if (!trashItemPath) return NO;
+    if (!puntaTrashItemIsTopLevel(trashItemPath)) return NO;
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *bn = [trashItemPath lastPathComponent];
     NSString *filesParent = [trashItemPath stringByDeletingLastPathComponent];
@@ -328,10 +353,6 @@ static inline BOOL puntaTrashPutBackItem(NSString *trashItemPath, NSString **out
     NSString *siblingInfoDir = [trashRoot stringByAppendingPathComponent: @"info"];
     NSString *infoPath = [siblingInfoDir stringByAppendingPathComponent:
         [NSString stringWithFormat: @"%@.trashinfo", bn]];
-    if (![fm fileExistsAtPath: infoPath]) {
-        infoPath = [puntaTrashInfoDir() stringByAppendingPathComponent:
-            [NSString stringWithFormat: @"%@.trashinfo", bn]];
-    }
     NSString *origPath = nil;
     NSString *infoTxt = [NSString stringWithContentsOfFile: infoPath encoding: NSUTF8StringEncoding error: NULL];
     if (infoTxt) {
@@ -816,7 +837,7 @@ static inline void puntaOpenTerminalAtPath(NSString *dirPath)
         }
     }
     char chk[128];
-    snprintf(chk, sizeof(chk), "pgrep -u %d -x PuntaTerminal >/dev/null 2>&1", (int)getuid());
+    snprintf(chk, sizeof(chk), "pgrep -u %d -x Terminal >/dev/null 2>&1", (int)getuid());
     if (system(chk) == 0) {
         [[NSDistributedNotificationCenter defaultCenter]
             postNotificationName: @"PuntaOpenTerminalAtPath"
@@ -824,7 +845,7 @@ static inline void puntaOpenTerminalAtPath(NSString *dirPath)
         return;
     }
     NSString *cmd = [NSString stringWithFormat:
-        @"PUNTA_TERM_CWD=%@ /usr/bin/openapp /Applications/PuntaTerminal.app >/dev/null 2>&1 &",
+        @"PUNTA_TERM_CWD=%@ /usr/bin/openapp /Applications/Terminal.app >/dev/null 2>&1 &",
         puntaShellQuote(target)];
     system([cmd UTF8String]);
 }

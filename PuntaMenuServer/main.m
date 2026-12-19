@@ -29,6 +29,7 @@ static NSColor *puntaMenuAccentColor(void)
 #include <unistd.h>
 #include <sys/wait.h>
 #include <signal.h>
+#include <errno.h>
 #include <time.h>
 #include <shadow.h>
 #include <crypt.h>
@@ -3814,7 +3815,7 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
     }
 
     if (activeWin == None) {
-        if (lastWin != None && lastWinPid > 0 && kill(lastWinPid, 0) != 0) {
+        if (lastWin != None && lastWinPid > 0 && kill(lastWinPid, 0) != 0 && errno == ESRCH) {
             NSString *deadProc = [lastWinProc retain];
             lastWin = None;
             lastWinPid = 0;

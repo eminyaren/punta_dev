@@ -798,6 +798,7 @@ static NSColor *colorFromUInt(unsigned int c)
 - (void) onOpenTerminalAtPath: (NSNotification *)note
 {
     NSString *dir = [note object];
+    if (![dir isKindOfClass: [NSString class]] || ![dir length]) return;
     PuntaTermWindowController *c = [[[PuntaTermWindowController alloc] initWithWorkingDirectory: dir] autorelease];
     [winCtrls addObject: c];
     [NSApp activateIgnoringOtherApps: YES];

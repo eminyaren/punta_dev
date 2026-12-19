@@ -154,6 +154,21 @@ static inline NSImage *puntaLoadFileTypeIcon(NSString *path, BOOL isDir, CGFloat
         if ([norm isEqualToString: @"/Users"]) return puntaLoadIconForSize(@"users", targetPx);
         if ([norm isEqualToString: @"/Library"] ||
             [norm isEqualToString: [home stringByAppendingPathComponent: @"Library"]]) return puntaLoadIconForSize(@"library", targetPx);
+        {
+            NSString *userLib = [home stringByAppendingPathComponent: @"Library"];
+            NSString *parentDir = [norm stringByDeletingLastPathComponent];
+            if ([parentDir isEqualToString: userLib] || [parentDir isEqualToString: @"/Library"]) {
+                NSString *sub = [norm lastPathComponent];
+                if ([sub isEqualToString: @"Caches"])      return puntaLoadIconForSize(@"folder_caches", targetPx);
+                if ([sub isEqualToString: @"Fonts"])       return puntaLoadIconForSize(@"folder_fonts", targetPx);
+                if ([sub isEqualToString: @"Icons"])       return puntaLoadIconForSize(@"folder_icons", targetPx);
+                if ([sub isEqualToString: @"Logs"])        return puntaLoadIconForSize(@"folder_logs", targetPx);
+                if ([sub isEqualToString: @"Preferences"]) return puntaLoadIconForSize(@"folder_preferences", targetPx);
+                if ([sub isEqualToString: @"Services"])    return puntaLoadIconForSize(@"folder_services", targetPx);
+                if ([sub isEqualToString: @"Themes"])      return puntaLoadIconForSize(@"folder_themes", targetPx);
+                if ([sub isEqualToString: @"Wallpapers"])  return puntaLoadIconForSize(@"folder_wallpapers", targetPx);
+            }
+        }
         if ([norm isEqualToString: @"/Volumes"]) return puntaLoadIconForSize(@"volumes", targetPx);
         if ([norm isEqualToString: home]) return puntaLoadIconForSize(@"home", targetPx);
         if ([norm isEqualToString: [home stringByAppendingPathComponent: @"Desktop"]]) return puntaLoadIconForSize(@"desktop", targetPx);

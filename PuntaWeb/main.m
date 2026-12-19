@@ -37,14 +37,19 @@ static NSString *puntaWebDownloadDir(void)
     return d;
 }
 
-static NSString *puntaWebDataDir(void)
+static NSString *puntaWebPrefsDir(void)
 {
-    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent: @"Library/PuntaWeb"];
-    [[NSFileManager defaultManager] createDirectoryAtPath: dir
-                              withIntermediateDirectories: YES
-                                               attributes: nil
-                                                    error: NULL];
-    return dir;
+    return puntaUserLibraryDir(@"Preferences");
+}
+
+static NSString *puntaWebStorageDir(void)
+{
+    return puntaUserLibraryDir(@"Preferences/PuntaWebData");
+}
+
+static NSString *puntaWebCacheDir(void)
+{
+    return puntaUserLibraryDir(@"Caches/PuntaWeb");
 }
 
 /* Paylaşılan kalıcı & gizli ağ oturumları */
@@ -596,17 +601,8 @@ static WebKitNetworkSession *getSharedNetworkSession(void)
 {
     if (gSharedNetSession == NULL) {
         getSharedWebContext();
-        NSString *base = puntaWebDataDir();
-        NSString *dataDir  = [base stringByAppendingPathComponent: @"data"];
-        NSString *cacheDir = [base stringByAppendingPathComponent: @"cache"];
-        [[NSFileManager defaultManager] createDirectoryAtPath: dataDir
-                                  withIntermediateDirectories: YES
-                                                   attributes: nil
-                                                        error: NULL];
-        [[NSFileManager defaultManager] createDirectoryAtPath: cacheDir
-                                  withIntermediateDirectories: YES
-                                                   attributes: nil
-                                                        error: NULL];
+        NSString *dataDir  = puntaWebStorageDir();
+        NSString *cacheDir = puntaWebCacheDir();
 
         gSharedNetSession = webkit_network_session_new([dataDir UTF8String], [cacheDir UTF8String]);
         g_signal_connect(gSharedNetSession, "download-started", G_CALLBACK(on_download_started), NULL);
@@ -2377,12 +2373,12 @@ static NSColor *puntaWebAccentColor(void)
 
 - (NSString *) bookmarksFilePath
 {
-    return [puntaWebDataDir() stringByAppendingPathComponent: @"bookmarks.plist"];
+    return [puntaWebPrefsDir() stringByAppendingPathComponent: @"PuntaWebBookmarks.plist"];
 }
 
 - (NSString *) historyFilePath
 {
-    return [puntaWebDataDir() stringByAppendingPathComponent: @"history.plist"];
+    return [puntaWebPrefsDir() stringByAppendingPathComponent: @"PuntaWebHistory.plist"];
 }
 
 - (void) loadBookmarks

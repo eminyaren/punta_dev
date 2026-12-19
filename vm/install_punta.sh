@@ -5,10 +5,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SRC_ROOT="${Punta_SRC_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
-# Punta OS: Kullanıcı dizininde ~/GNUstep yerine doğrudan ~/Library ve ~/Library/Defaults kullan
+# Punta OS: Kullanıcı dizininde ~/GNUstep yerine doğrudan ~/Library ve ~/Library/Preferences kullan
 if [ -f /etc/GNUstep/GNUstep.conf ]; then
     sed -i \
-        -e 's|^GNUSTEP_USER_DEFAULTS_DIR=.*|GNUSTEP_USER_DEFAULTS_DIR=Library/Defaults|' \
+        -e 's|^GNUSTEP_USER_DEFAULTS_DIR=.*|GNUSTEP_USER_DEFAULTS_DIR=Library/Preferences|' \
         -e 's|^GNUSTEP_SYSTEM_USERS_DIR=.*|GNUSTEP_SYSTEM_USERS_DIR=/Users|' \
         -e 's|^GNUSTEP_NETWORK_USERS_DIR=.*|GNUSTEP_NETWORK_USERS_DIR=/Users|' \
         -e 's|^GNUSTEP_LOCAL_USERS_DIR=.*|GNUSTEP_LOCAL_USERS_DIR=/Users|' \
