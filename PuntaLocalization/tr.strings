@@ -958,4 +958,6 @@
   "Green" = "Yeşil";
   "Black" = "Siyah";
   "Notification" = "Bildirim";
+  "Empty" = "Boşalt";
+  "DockTrash" = "Çöp";
 }

@@ -958,4 +958,6 @@
   "Green" = "Green";
   "Black" = "Black";
   "Notification" = "Notification";
+  "Empty" = "Empty";
+  "DockTrash" = "Trash";
 }

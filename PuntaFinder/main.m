@@ -4315,7 +4315,22 @@ static PuntaFinderController *gPuntaLastActiveFinderCtrl = nil;
 
 - (BOOL) isInTrash
 {
-    return (currentPath && trashPath && [currentPath isEqualToString: trashPath]);
+    if (!currentPath || !trashPath) return NO;
+    return ([currentPath isEqualToString: trashPath] ||
+            [currentPath hasPrefix: [trashPath stringByAppendingString: @"/"]]);
+}
+
+- (NSString *) displayPathForPath: (NSString *)p
+{
+    if (!p) return @"";
+    if (trashPath) {
+        if ([p isEqualToString: trashPath]) return @"trash://";
+        NSString *tpSlash = [trashPath stringByAppendingString: @"/"];
+        if ([p hasPrefix: tpSlash]) {
+            return [@"trash://" stringByAppendingString: [p substringFromIndex: [tpSlash length]]];
+        }
+    }
+    return p;
 }
 
 - (void) onMountsChanged: (NSNotification *)note
@@ -4537,8 +4552,8 @@ static NSMutableArray *puntaBuildDirectoryEntries(NSString *dirPath, NSArray *na
     BOOL showHidden = [[NSUserDefaults standardUserDefaults] boolForKey: @"PuntaFinderShowHidden"];
 
     [self reloadSidebarPlaces];
-    [pathField setStringValue: currentPath];
-    [sidebar highlightPath: currentPath];
+    [pathField setStringValue: [self displayPathForPath: currentPath]];
+    [sidebar highlightPath: ([self isInTrash] && trashPath) ? trashPath : currentPath];
     [tableView setRootPath: currentPath];
 
     if ([self isInTrash]) {
@@ -4657,7 +4672,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 {
     if (!path || [path length] == 0) return;
     ASSIGN(currentPath, path);
-    if (pathField) [pathField setStringValue: path];
+    if (pathField) [pathField setStringValue: [self displayPathForPath: path]];
     if (win) {
         NSString *leaf = [path isEqualToString: @"/"] ? @"Root Disk" : [path lastPathComponent];
         [win setTitle: [NSString stringWithFormat: @"%@ — %@", leaf, PUNTAL(@"Lighthouse", @"Lighthouse")]];
@@ -4825,7 +4840,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
             NSString *p = [backStack objectAtIndex: (NSUInteger)k];
             if (![seen containsObject: p]) {
                 [seen addObject: p];
-                NSMenuItem *it = [m addItemWithTitle: p action: @selector(actionPickQuickPath:) keyEquivalent: @""];
+                NSMenuItem *it = [m addItemWithTitle: [self displayPathForPath: p] action: @selector(actionPickQuickPath:) keyEquivalent: @""];
                 [it setTarget: self]; [it setRepresentedObject: p];
             }
         }
@@ -4864,16 +4879,31 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 - (void) actionUp: (id)sender
 {
     if (!currentPath || [currentPath isEqualToString: @"/"]) return;
+    /* Trash is a virtual root (trash://): never climb up into ~/.local/share/Trash */
+    if (trashPath && [currentPath isEqualToString: trashPath]) return;
     [self navigateToPath: [currentPath stringByDeletingLastPathComponent] pushHistory: YES];
 }
 
 - (void) actionGoPath: (id)sender
 {
-    [self navigateToPath: [pathField stringValue] pushHistory: YES];
+    NSString *raw = [[pathField stringValue] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trashPath && ([raw isEqualToString: @"trash://"] || [raw isEqualToString: @"trash:"])) {
+        [self navigateToPath: trashPath pushHistory: YES];
+        return;
+    }
+    if (trashPath && [raw hasPrefix: @"trash://"]) {
+        NSString *sub = [raw substringFromIndex: 8];
+        while ([sub hasPrefix: @"/"]) sub = [sub substringFromIndex: 1];
+        NSString *resolved = ([sub length] > 0) ? [trashPath stringByAppendingPathComponent: sub] : trashPath;
+        [self navigateToPath: resolved pushHistory: YES];
+        return;
+    }
+    [self navigateToPath: raw pushHistory: YES];
 }
 
 - (void) actionNewFolder: (id)sender
 {
+    if ([self isInTrash]) return;
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *base = @"New Folder";
     NSString *dest = [currentPath stringByAppendingPathComponent: base];
@@ -6129,8 +6159,9 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     [cv addSubview: sidebar];
     [cv addSubview: sv];
 
-    emptyTrashBarBtn = [[NSButton alloc] initWithFrame: NSMakeRect(WIN_W - 118, WIN_H - TOOLBAR_H - 30, 104, 24)];
-    [emptyTrashBarBtn setTitle: PUNTAL(@"Empty Trash", @"Empty Trash")];
+    emptyTrashBarBtn = [[NSButton alloc] initWithFrame: NSMakeRect(WIN_W - 88, WIN_H - TOOLBAR_H - 30, 76, 24)];
+    [emptyTrashBarBtn setTitle: PUNTAL(@"Empty", @"Empty")];
+    [emptyTrashBarBtn setToolTip: PUNTAL(@"Empty Trash", @"Empty Trash")];
     [emptyTrashBarBtn setFont: [NSFont boldSystemFontOfSize: 11.0]];
     [emptyTrashBarBtn setTarget: self];
     [emptyTrashBarBtn setAction: @selector(actionEmptyTrashGlobal:)];

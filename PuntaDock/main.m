@@ -1156,7 +1156,7 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
     /* En sağa Klasik Mac Çöp Kutusu (Trash) simgesi ekle */
     DockItem *trashIt = [[[DockItem alloc] initWithAppName: @"PuntaTrash"
                                                   procName: @"PuntaTrash"
-                                               displayName: @"Trash"
+                                               displayName: PUNTAL(@"DockTrash", @"Trash")
                                                       icon: nil] autorelease];
     [trashIt setIsPinned: YES];
     [dockItems addObject: trashIt];
