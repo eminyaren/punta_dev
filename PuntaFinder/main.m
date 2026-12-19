@@ -100,6 +100,35 @@ static void puntaDrawWrappedLabel(NSString *text, NSRect box, NSDictionary *attr
 #define TOOLBAR_H     36.0
 #define STATUS_H      22.0
 
+static BOOL puntaIsBundlePackageName(NSString *name)
+{
+    if (!name || [name length] == 0) return NO;
+    NSString *low = [name lowercaseString];
+    return [low hasSuffix: @".app"] || [low hasSuffix: @".prefpane"] ||
+           [low hasSuffix: @".theme"] || [low hasSuffix: @".bundle"] ||
+           [low hasSuffix: @".rtfd"];
+}
+
+static BOOL puntaEntryIsApp(NSDictionary *it)
+{
+    if (!it) return NO;
+    if ([[it objectForKey: @"isApp"] boolValue]) return YES;
+    if (![[it objectForKey: @"isDir"] boolValue]) return NO;
+    NSString *nm = [it objectForKey: @"name"];
+    if (!nm) nm = [[it objectForKey: @"fullPath"] lastPathComponent];
+    return (nm && [[nm lowercaseString] hasSuffix: @".app"]);
+}
+
+static BOOL puntaEntryIsPackage(NSDictionary *it)
+{
+    if (!it) return NO;
+    if (puntaEntryIsApp(it) || [[it objectForKey: @"isPackage"] boolValue]) return YES;
+    if (![[it objectForKey: @"isDir"] boolValue]) return NO;
+    NSString *nm = [it objectForKey: @"name"];
+    if (!nm) nm = [[it objectForKey: @"fullPath"] lastPathComponent];
+    return puntaIsBundlePackageName(nm);
+}
+
 static NSString *formatBytes(unsigned long long bytes)
 {
     if (bytes < 1024ULL) return [NSString stringWithFormat: @"%llu B", bytes];
@@ -2356,9 +2385,9 @@ static void closePuntaMenusDirect(void)
             [[m addItemWithTitle: PUNTAL(@"Get Info", @"Get Info") action: @selector(onCtxGetInfo:) keyEquivalent: @""] setTarget: self];
         } else {
             [[m addItemWithTitle: PUNTAL(@"Open", @"Open") action: @selector(onCtxOpenSelected:) keyEquivalent: @""] setTarget: self];
-            if ([path hasSuffix: @".app"] || [path hasSuffix: @".rtfd"]) {
+            if (puntaIsBundlePackageName(path)) {
                 [[m addItemWithTitle: PUNTAL(@"Show Package Contents", @"Show Package Contents") action: @selector(onCtxShowPackage:) keyEquivalent: @""] setTarget: self];
-                if ([path hasSuffix: @".app"]) {
+                if ([[path lowercaseString] hasSuffix: @".app"]) {
                     [[m addItemWithTitle: PUNTAL(@"Run as Administrator...", @"Run as Administrator...") action: @selector(onCtxRunAsRoot:) keyEquivalent: @""] setTarget: self];
                 }
             } else if ([kind isEqualToString: @"file"]) {
@@ -2831,25 +2860,29 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
         NSString *fp = [dirPath stringByAppendingPathComponent: nm];
         BOOL isDir = NO;
         [fm fileExistsAtPath: fp isDirectory: &isDir];
-        BOOL isApp = isDir && [nm hasSuffix: @".app"];
+        BOOL isApp = isDir && [[nm lowercaseString] hasSuffix: @".app"];
+        BOOL isPkg = isDir && puntaIsBundlePackageName(nm);
         NSDictionary *attrs = [fm fileAttributesAtPath: fp traverseLink: NO];
         unsigned long long sz = [[attrs objectForKey: NSFileSize] unsignedLongLongValue];
         NSString *szStr = isDir ? @"--"
             : (sz >= 1048576ULL ? [NSString stringWithFormat: @"%.1f MB", (double)sz / 1048576.0]
             : (sz >= 1024ULL ? [NSString stringWithFormat: @"%.1f KB", (double)sz / 1024.0]
             : [NSString stringWithFormat: @"%llu B", sz]));
-        NSString *tpStr = isApp ? @"Application" : (isDir ? @"Folder" : ([[nm pathExtension] length] > 0 ? [[[nm pathExtension] uppercaseString] stringByAppendingString: @" File"] : @"Document"));
+        NSString *tpStr = isApp ? PUNTAL(@"Application", @"Application")
+            : (isDir ? PUNTAL(@"Folder", @"Folder")
+            : ([[nm pathExtension] length] > 0 ? [NSString stringWithFormat: @"%@ %@", [[nm pathExtension] uppercaseString], PUNTAL(@"File", @"File")] : PUNTAL(@"Document", @"Document")));
         NSDate *modDate = [attrs objectForKey: NSFileModificationDate];
         NSDictionary *row = [NSDictionary dictionaryWithObjectsAndKeys:
             nm, @"name",
             fp, @"fullPath",
             [NSNumber numberWithBool: isDir], @"isDir",
             [NSNumber numberWithBool: isApp], @"isApp",
+            [NSNumber numberWithBool: isPkg], @"isPackage",
             szStr, @"sizeStr",
             tpStr, @"typeStr",
             (modDate ? modDate : [NSDate date]), @"modDate",
             nil];
-        if (isDir && !isApp) [dirs addObject: row];
+        if (isDir && !isPkg) [dirs addObject: row];
         else [files addObject: row];
     }
     [dirs sortUsingFunction: compareAppDicts context: NULL];
@@ -2928,20 +2961,20 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
     }
     NSDictionary *it = [list objectAtIndex: (NSUInteger)row];
     BOOL isDir = [[it objectForKey: @"isDir"] boolValue];
-    BOOL isApp = [[it objectForKey: @"isApp"] boolValue];
+    BOOL isPkg = puntaEntryIsPackage(it);
     NSString *fp = [it objectForKey: @"fullPath"];
-    if (isDir && !isApp && fp) {
+    if (isDir && !isPkg && fp) {
         [colPaths addObject: fp];
         [colEntries addObject: puntaLoadColumnEntries(fp)];
         [colSelections addObject: [NSNumber numberWithInteger: -1]];
     }
-    NSString *activeDir = (isDir && !isApp && fp) ? fp : [colPaths objectAtIndex: (NSUInteger)col];
+    NSString *activeDir = (isDir && !isPkg && fp) ? fp : [colPaths objectAtIndex: (NSUInteger)col];
     if (activeDir && delegate && [delegate respondsToSelector: @selector(canvasDidChangeColumnPath:)]) {
         [delegate performSelector: @selector(canvasDidChangeColumnPath:) withObject: activeDir];
     }
     [self reloadData];
     /* Yeni açılan sütun veya önizleme sağda kalsın diye yatay kaydır */
-    CGFloat targetRight = (CGFloat)[colEntries count] * 210.0 + ((isDir && !isApp) ? 0.0 : 230.0);
+    CGFloat targetRight = (CGFloat)[colEntries count] * 210.0 + ((isDir && !isPkg) ? 0.0 : 230.0);
     [self scrollRectToVisible: NSMakeRect(MAX(0.0, targetRight - 220.0), 0.0, 220.0, 40.0)];
 }
 
@@ -3032,7 +3065,7 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
     } else if (viewMode == 3) {
         if ([colEntries count] == 0 && colRootPath) [self _resetColumnsFromRoot];
         NSDictionary *selIt = [self _selectedColumnEntry];
-        BOOL hasPreview = (selIt && (![[selIt objectForKey: @"isDir"] boolValue] || [[selIt objectForKey: @"isApp"] boolValue]));
+        BOOL hasPreview = (selIt && (![[selIt objectForKey: @"isDir"] boolValue] || puntaEntryIsPackage(selIt)));
         needW = (CGFloat)[colEntries count] * 210.0 + (hasPreview ? 230.0 : 0.0);
         if (needW < minW) needW = minW;
         NSUInteger maxRows = 0, ci;
@@ -3230,7 +3263,7 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
                 if ([[rawNm lowercaseString] hasSuffix: @".app"]) rawNm = puntaFriendlyAppName(rawNm);
                 NSString *nm = puntaTruncateMiddle(rawNm, colW - 48.0, rowAttrs);
                 [nm drawAtPoint: NSMakePoint(ox + 28.0, ry + 4.0) withAttributes: rowAttrs];
-                if ([[it objectForKey: @"isDir"] boolValue] && ![[it objectForKey: @"isApp"] boolValue]) {
+                if ([[it objectForKey: @"isDir"] boolValue] && !puntaEntryIsPackage(it)) {
                     NSBezierPath *tri = [NSBezierPath bezierPath];
                     CGFloat tx = ox + colW - 14.0, ty = ry + 11.5;
                     [tri moveToPoint: NSMakePoint(tx, ty - 4.0)];
@@ -3246,9 +3279,9 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
             NSRectFill(NSMakeRect(ox + colW - 1.0, 0.0, 1.0, b.size.height));
         }
 
-        /* Sağda Dosya Önizleme Sütunu (seçili öğe dosya veya .app ise) */
+        /* Sağda Dosya / Paket Önizleme Sütunu (seçili öğe dosya veya .app/.prefPane paketi ise) */
         NSDictionary *prevIt = [self _selectedColumnEntry];
-        if (prevIt && (![[prevIt objectForKey: @"isDir"] boolValue] || [[prevIt objectForKey: @"isApp"] boolValue])) {
+        if (prevIt && (![[prevIt objectForKey: @"isDir"] boolValue] || puntaEntryIsPackage(prevIt))) {
             CGFloat px = (CGFloat)numCols * colW;
             CGFloat pw = 230.0;
             [[NSColor colorWithCalibratedRed: 0.96 green: 0.96 blue: 0.98 alpha: 1.0] set];
@@ -3262,10 +3295,12 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
                 [NSFont boldSystemFontOfSize: 12.5], NSFontAttributeName,
                 [NSColor colorWithCalibratedRed: 0.12 green: 0.12 blue: 0.16 alpha: 1.0], NSForegroundColorAttributeName,
                 nil];
+            NSString *prevTitle = [prevIt objectForKey: @"name"] ?: @"";
+            if (puntaEntryIsApp(prevIt)) prevTitle = puntaFriendlyAppName(prevTitle);
             NSRect titleBox = NSMakeRect(px + 12.0, 128.0, pw - 24.0, 48.0);
             [NSGraphicsContext saveGraphicsState];
             [NSBezierPath clipRect: titleBox];
-            puntaDrawWrappedLabel([prevIt objectForKey: @"name"],
+            puntaDrawWrappedLabel(prevTitle,
                                 titleBox,
                                 boldAttrs, 15.0, YES);
             [NSGraphicsContext restoreGraphicsState];
@@ -3273,14 +3308,14 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
             [[NSColor colorWithCalibratedRed: 0.82 green: 0.83 blue: 0.87 alpha: 1.0] set];
             NSRectFill(NSMakeRect(px + 16.0, 184.0, pw - 32.0, 1.0));
 
-            NSString *tp = [prevIt objectForKey: @"typeStr"] ?: @"Document";
+            NSString *tp = [prevIt objectForKey: @"typeStr"] ?: PUNTAL(@"Document", @"Document");
             NSString *sz = [prevIt objectForKey: @"sizeStr"] ?: @"--";
-            [[NSString stringWithFormat: @"Kind: %@", tp] drawAtPoint: NSMakePoint(px + 16.0, 194.0) withAttributes: smallAttrs];
-            [[NSString stringWithFormat: @"Size: %@", sz] drawAtPoint: NSMakePoint(px + 16.0, 212.0) withAttributes: smallAttrs];
+            [[NSString stringWithFormat: @"%@ %@", PUNTAL(@"Kind:", @"Kind:"), tp] drawAtPoint: NSMakePoint(px + 16.0, 194.0) withAttributes: smallAttrs];
+            [[NSString stringWithFormat: @"%@ %@", PUNTAL(@"Size:", @"Size:"), sz] drawAtPoint: NSMakePoint(px + 16.0, 212.0) withAttributes: smallAttrs];
             NSDate *md = [prevIt objectForKey: @"modDate"];
             if (md) {
                 NSCalendarDate *cd = [md dateWithCalendarFormat: @"%Y-%m-%d %H:%M" timeZone: nil];
-                [[NSString stringWithFormat: @"Modified: %@", [cd description]]
+                [[NSString stringWithFormat: @"%@ %@", PUNTAL(@"Modified:", @"Modified:"), [cd description]]
                     drawAtPoint: NSMakePoint(px + 16.0, 230.0) withAttributes: smallAttrs];
             }
         }
@@ -3341,11 +3376,11 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
                     NSDictionary *it = [list objectAtIndex: (NSUInteger)row];
                     NSString *fp = [it objectForKey: @"fullPath"];
                     BOOL isDir = [[it objectForKey: @"isDir"] boolValue];
-                    BOOL isApp = [[it objectForKey: @"isApp"] boolValue];
-                    if (fp && (!isDir || isApp) && delegate && [delegate respondsToSelector: @selector(openFileByTypeAtPath:)]) {
+                    BOOL isApp = puntaEntryIsApp(it);
+                    if (fp && (!isDir || isApp)) {
                         if (isApp) {
                             puntaLaunchAppBundle(fp);
-                        } else {
+                        } else if (delegate && [delegate respondsToSelector: @selector(openFileByTypeAtPath:)]) {
                             [delegate performSelector: @selector(openFileByTypeAtPath:) withObject: fp];
                         }
                     }
@@ -3740,7 +3775,7 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
             NSDictionary *it = [self _selectedColumnEntry];
             NSString *fp = it ? [it objectForKey: @"fullPath"] : nil;
             BOOL isDir = it ? [[it objectForKey: @"isDir"] boolValue] : NO;
-            BOOL isApp = it ? [[it objectForKey: @"isApp"] boolValue] : NO;
+            BOOL isApp = puntaEntryIsApp(it);
             if (fp && (!isDir || isApp)) {
                 if (isApp) {
                     puntaLaunchAppBundle(fp);
@@ -3889,9 +3924,9 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
         NSString *fp = [ctxItem objectForKey: @"fullPath"];
         BOOL isDir = [[ctxItem objectForKey: @"isDir"] boolValue];
         [[m addItemWithTitle: PUNTAL(@"Open", @"Open") action: @selector(onCanvasCtxOpen:) keyEquivalent: @""] setTarget: self];
-        if ([fp hasSuffix: @".app"] || [fp hasSuffix: @".rtfd"]) {
+        if (puntaIsBundlePackageName(fp)) {
             [[m addItemWithTitle: PUNTAL(@"Show Package Contents", @"Show Package Contents") action: @selector(onCanvasCtxShowPackage:) keyEquivalent: @""] setTarget: self];
-            if ([fp hasSuffix: @".app"]) {
+            if ([[fp lowercaseString] hasSuffix: @".app"]) {
                 [[m addItemWithTitle: PUNTAL(@"Run as Administrator...", @"Run as Administrator...") action: @selector(onCanvasCtxRunAsRoot:) keyEquivalent: @""] setTarget: self];
             }
         } else if (!isDir) {
@@ -3943,11 +3978,12 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
         NSDictionary *it = [self _selectedColumnEntry];
         NSString *fp = it ? [it objectForKey: @"fullPath"] : nil;
         BOOL isDir = it ? [[it objectForKey: @"isDir"] boolValue] : NO;
-        BOOL isApp = it ? [[it objectForKey: @"isApp"] boolValue] : NO;
+        BOOL isApp = puntaEntryIsApp(it);
+        BOOL isPkg = puntaEntryIsPackage(it);
         if (!fp) return;
         if (isApp) {
-            [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp" arguments: [NSArray arrayWithObject: fp]];
-        } else if (isDir && delegate && [delegate respondsToSelector: @selector(navigateToPath:pushHistory:)]) {
+            puntaLaunchAppBundle(fp);
+        } else if (isDir && !isPkg && delegate && [delegate respondsToSelector: @selector(navigateToPath:pushHistory:)]) {
             [delegate navigateToPath: fp pushHistory: YES];
         } else if (delegate && [delegate respondsToSelector: @selector(openFileByTypeAtPath:)]) {
             [delegate performSelector: @selector(openFileByTypeAtPath:) withObject: fp];
@@ -4490,26 +4526,31 @@ static NSMutableArray *puntaBuildDirectoryEntries(NSString *dirPath, NSArray *na
             sz = (unsigned long long)st.st_size;
         }
 
-        BOOL isApp = [name hasSuffix: @".app"];
+        BOOL isApp = isDir && [[name lowercaseString] hasSuffix: @".app"];
+        BOOL isPkg = isDir && puntaIsBundlePackageName(name);
         NSString *dispName = isDir
             ? (isApp ? [NSString stringWithFormat: @"[APP]  %@", name]
                      : [NSString stringWithFormat: @"[DIR]  %@", name])
             : [NSString stringWithFormat: @"       %@", name];
 
-        NSString *typeStr = isApp ? @"Application"
-            : (isDir ? @"Folder"
+        NSString *typeStr = isApp ? PUNTAL(@"Application", @"Application")
+            : (isDir ? PUNTAL(@"Folder", @"Folder")
                      : ([[name pathExtension] length] > 0
-                        ? [[[name pathExtension] uppercaseString] stringByAppendingString: @" File"]
-                        : @"File"));
+                        ? [NSString stringWithFormat: @"%@ %@", [[name pathExtension] uppercaseString], PUNTAL(@"File", @"File")]
+                        : PUNTAL(@"File", @"File")));
 
+        NSDate *modDate = [NSDate dateWithTimeIntervalSince1970: (NSTimeInterval)st.st_mtime];
         NSDictionary *row = [NSDictionary dictionaryWithObjectsAndKeys:
             name, @"name",
             dispName, @"displayName",
             full, @"fullPath",
             [NSNumber numberWithBool: isDir], @"isDir",
+            [NSNumber numberWithBool: isApp], @"isApp",
+            [NSNumber numberWithBool: isPkg], @"isPackage",
             [NSNumber numberWithUnsignedLongLong: (isDir ? 0ULL : sz)], @"sizeBytes",
             (isDir ? @"--" : formatBytes(sz)), @"sizeStr",
             typeStr, @"typeStr",
+            modDate, @"modDate",
             nil];
 
         if (isDir) [dirs addObject: row];
