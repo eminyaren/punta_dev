@@ -494,15 +494,16 @@ static NSTimeInterval gLastPopupOpenTime = 0;
         }
     }
 
-    NSRect sr = puntaLiveScreenFrame();
-    CGFloat minY = NSMinY(sr) + 88.0;
-    CGFloat maxY = NSMaxY(sr) - 28.0;
-    CGFloat maxH = sr.size.height - 124.0;
-    if (maxH < 200.0) maxH = 200.0;
-    if (h > maxH) { h = maxH; w += 14.0; }
     NSPoint sp = (event && [event window])
         ? [[event window] convertBaseToScreen: [event locationInWindow]]
         : [NSEvent mouseLocation];
+    BOOL isPrimMon = YES;
+    NSRect sr = puntaMonitorFrameForPoint(sp, &isPrimMon);
+    CGFloat minY = NSMinY(sr) + (isPrimMon ? 88.0 : 8.0);
+    CGFloat maxY = NSMaxY(sr) - (isPrimMon ? 28.0 : 8.0);
+    CGFloat maxH = sr.size.height - (isPrimMon ? 124.0 : 24.0);
+    if (maxH < 200.0) maxH = 200.0;
+    if (h > maxH) { h = maxH; w += 14.0; }
     CGFloat mx = sp.x;
     CGFloat my = sp.y - h;
     if (mx + w > NSMaxX(sr) - 6.0) mx = NSMaxX(sr) - w - 6.0;
@@ -570,13 +571,14 @@ static NSTimeInterval gLastPopupOpenTime = 0;
         }
     }
 
-    NSRect sr = puntaLiveScreenFrame();
-    CGFloat minY = NSMinY(sr) + 88.0;
-    CGFloat maxY = NSMaxY(sr) - 28.0;
     NSRect btnBounds = [self bounds];
     CGFloat btnH = btnBounds.size.height;
     NSPoint winPt = [self convertPoint: NSMakePoint(0.0, [self isFlipped] ? btnH : 0.0) toView: nil];
     NSPoint sp = [[self window] convertBaseToScreen: winPt];
+    BOOL isPrimMon = YES;
+    NSRect sr = puntaMonitorFrameForPoint(sp, &isPrimMon);
+    CGFloat minY = NSMinY(sr) + (isPrimMon ? 88.0 : 8.0);
+    CGFloat maxY = NSMaxY(sr) - (isPrimMon ? 28.0 : 8.0);
     CGFloat mx = sp.x;
     CGFloat spaceBelow = (sp.y - 2.0) - minY;
     CGFloat spaceAbove = maxY - (sp.y + btnH + 2.0);

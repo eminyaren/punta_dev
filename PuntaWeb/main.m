@@ -591,8 +591,9 @@ static WebKitWebContext *getSharedWebContext(void)
             NULL));
         webkit_memory_pressure_settings_free(mps);
 
-        /* Bellek içi geri-ileri sayfa önbelleğini kapatarak eski WPEWebProcess birikmesini önle */
-        webkit_web_context_set_cache_model(gSharedWebContext, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
+        /* Disk HTTP önbelleğini etkin tut (YouTube/web yükleme hızı için); sekme kapanışında
+         * webkit_web_view_terminate_web_process zaten eski WPEWebProcess birikmesini önlüyor. */
+        webkit_web_context_set_cache_model(gSharedWebContext, WEBKIT_CACHE_MODEL_WEB_BROWSER);
     }
     return gSharedWebContext;
 }
@@ -854,7 +855,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
 - (void) flushPendingFrame
 {
     if (!frameCompletePending || isShutDown || isSleeping || !exportable || !tabActive) return;
-    NSTimeInterval minFrame = (puntaSystemRAMMB() <= 1024) ? 0.050 : 0.036;
+    NSTimeInterval minFrame = (puntaSystemRAMMB() <= 1024) ? 0.033 : 0.016;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     if ((now - lastFrameTime) >= minFrame) {
         frameCompletePending = NO;
@@ -922,8 +923,8 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(exportable, buffer);
     [self setNeedsDisplay: YES];
 
-    /* Pace software rendering via shared GLib timer (runs in all RunLoop modes, never stalls) */
-    NSTimeInterval minFrame = (puntaSystemRAMMB() <= 1024) ? 0.050 : 0.036;
+    /* Pace rendering via shared GLib timer (60 FPS on normal RAM, 30 FPS on <=1GB RAM) */
+    NSTimeInterval minFrame = (puntaSystemRAMMB() <= 1024) ? 0.033 : 0.016;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     if ((now - lastFrameTime) >= minFrame) {
         lastFrameTime = now;
@@ -937,9 +938,6 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
 - (void) drawRect: (NSRect)dirtyRect
 {
     NSRect b = [self bounds];
-    [[NSColor whiteColor] set];
-    NSRectFill(b);
-
     int cw = (int)b.size.width;
     int ch = (int)b.size.height;
     if (wpeBackend && cw > 50 && ch > 50 && (cw != bufW || ch != bufH)) {
@@ -947,8 +945,15 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     }
 
     if (frameRep != nil) {
+        if (bufW < cw || bufH < ch) {
+            [[NSColor whiteColor] set];
+            NSRectFill(b);
+        }
         NSRect dst = NSMakeRect(0.0, b.size.height - (CGFloat)bufH, (CGFloat)bufW, (CGFloat)bufH);
         [frameRep drawInRect: dst];
+    } else {
+        [[NSColor whiteColor] set];
+        NSRectFill(b);
     }
 }
 
@@ -2737,9 +2742,9 @@ static NSColor *puntaWebAccentColor(void)
 - (void) _pumpSharedGLib: (NSTimer *)t
 {
     NSTimeInterval start = [NSDate timeIntervalSinceReferenceDate];
-    int limit = 128;
+    int limit = 256;
     while (limit-- > 0 && g_main_context_iteration(NULL, FALSE)) {
-        if (([NSDate timeIntervalSinceReferenceDate] - start) > 0.006) break;
+        if (([NSDate timeIntervalSinceReferenceDate] - start) > 0.010) break;
     }
     PuntaWebView *awv = [self activeWebView];
     if (awv) [awv flushPendingFrame];
@@ -2772,7 +2777,7 @@ static NSColor *puntaWebAccentColor(void)
     suggestItems = [[NSMutableArray alloc] init];
     gDownloadDelegate = self;
 
-    glibPumpTimer = [NSTimer scheduledTimerWithTimeInterval: 0.016
+    glibPumpTimer = [NSTimer scheduledTimerWithTimeInterval: 0.008
                                                      target: self
                                                    selector: @selector(_pumpSharedGLib:)
                                                    userInfo: nil
@@ -4009,7 +4014,9 @@ static BOOL puntaHasHardwareGPU(void)
 int main(int argc, const char **argv)
 {
     setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 1);
-    setenv("WEBKIT_GST_USE_PLAYBIN3", "0", 1);
+    /* Debian 13 (GStreamer 1.24+ / WPE WebKit 2.46+) MSE/YouTube ileri sarma kararlılığı için
+     * playbin3 kullan (eski playbin2 ileri sarmada 'Something went wrong' hatası veriyor). */
+    setenv("WEBKIT_GST_USE_PLAYBIN3", "1", 1);
     /* DMABUF kapalıyken GStreamer VA-API/AV1 çözücüleri hibrit GPU'larda 30sn civarında
      * YouTube akışını kesebiliyor; kararlı H.264 çözücülerini önceliklendir */
     setenv("GST_PLUGIN_FEATURE_RANK",

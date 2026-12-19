@@ -111,6 +111,24 @@ void handle_screen_resize(int nw, int nh) {
             fclose(pfp);
             rename(p_tmp, p_dst);
         }
+        char m_dst[280], m_tmp[300];
+        punta_runtime_path(m_dst, sizeof(m_dst), "monitors");
+        snprintf(m_tmp, sizeof(m_tmp), "%s.tmp", m_dst);
+        FILE *mfp = fopen(m_tmp, "w");
+        if (mfp) {
+            if (num_monitors > 0) {
+                for (int mi = 0; mi < num_monitors; mi++) {
+                    fprintf(mfp, "%d %d %d %d %d\n",
+                            monitors[mi].x, monitors[mi].y,
+                            monitors[mi].w, monitors[mi].h,
+                            monitors[mi].is_primary ? 1 : 0);
+                }
+            } else {
+                fprintf(mfp, "%d %d %d %d 1\n", px, py, pw, ph);
+            }
+            fclose(mfp);
+            rename(m_tmp, m_dst);
+        }
     }
     if (desktop_win != None) {
         XMoveResizeWindow(dpy, desktop_win, 0, 0, nw, nh);

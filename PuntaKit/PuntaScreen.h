@@ -62,6 +62,49 @@ static inline NSRect puntaLiveScreenFrame(void)
     return puntaVirtualScreenFrame();
 }
 
+static inline NSRect puntaMonitorFrameForPoint(NSPoint pt, BOOL *isPrimaryOut)
+{
+    NSRect cached = [[NSScreen mainScreen] frame];
+    char path[256];
+    puntaScreenRuntimePath(path, sizeof(path), "monitors");
+    FILE *mfp = fopen(path, "r");
+    if (mfp) {
+        int mx = 0, my = 0, mw = 0, mh = 0, mp = 0;
+        NSRect best = NSZeroRect;
+        BOOL bestPrim = YES;
+        BOOL found = NO;
+        while (fscanf(mfp, "%d %d %d %d %d", &mx, &my, &mw, &mh, &mp) == 5) {
+            if (mw < 320 || mh < 240) continue;
+            CGFloat cocoaY = cached.size.height - (CGFloat)(my + mh);
+            NSRect r = NSMakeRect((CGFloat)mx, cocoaY, (CGFloat)mw, (CGFloat)mh);
+            if (!found || mp) {
+                best = r;
+                bestPrim = (mp != 0);
+            }
+            if (pt.x >= NSMinX(r) && pt.x < NSMaxX(r) &&
+                pt.y >= NSMinY(r) && pt.y < NSMaxY(r)) {
+                fclose(mfp);
+                if (isPrimaryOut) *isPrimaryOut = (mp != 0);
+                return r;
+            }
+            found = YES;
+        }
+        fclose(mfp);
+        if (found) {
+            if (isPrimaryOut) *isPrimaryOut = bestPrim;
+            return best;
+        }
+    }
+    NSRect prim = puntaLiveScreenFrame();
+    if (pt.x >= NSMinX(prim) && pt.x < NSMaxX(prim) &&
+        pt.y >= NSMinY(prim) && pt.y < NSMaxY(prim)) {
+        if (isPrimaryOut) *isPrimaryOut = YES;
+        return prim;
+    }
+    if (isPrimaryOut) *isPrimaryOut = NO;
+    return puntaVirtualScreenFrame();
+}
+
 static inline NSRect puntaLiveVisibleFrame(void)
 {
     NSRect sr = puntaLiveScreenFrame();
