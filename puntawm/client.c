@@ -699,7 +699,11 @@ void client_focus(Client *c) {
 
 void client_move(Client *c, int x, int y) {
     if (!c) return;
-    if (y < 24) y = 24; /* Üst menü çubuğunun altına kaçmasını engelle */
+    int mx = 0, my = 0, mw = 0, mh = 0;
+    bool is_prim = true;
+    get_monitor_for_point(x + c->w / 2, y + 12, &mx, &my, &mw, &mh, &is_prim);
+    int min_y = is_prim ? (my + 24) : my;
+    if (y < min_y) y = min_y; /* Yalnızca birincil ekranda üst menü çubuğunun altına kaçmasını engelle */
     c->x = x;
     c->y = y;
     XMoveWindow(dpy, c->frame, x, y);

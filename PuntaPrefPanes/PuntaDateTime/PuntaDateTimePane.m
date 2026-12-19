@@ -88,9 +88,21 @@ static int runPrivDT(NSString *subcmd)
 - (void) _refreshState
 {
     int rc = 0;
-    NSString *ntpOut = [capDT(@"timedatectl show -p NTP --value 2>/dev/null", &rc)
-                        stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    BOOL ntpOn = ([ntpOut isEqualToString: @"yes"] || [ntpOut isEqualToString: @"1"]);
+    NSString *showOut = capDT(@"timedatectl show -p NTP -p Timezone 2>/dev/null", &rc);
+    BOOL ntpOn = NO;
+    NSString *curTz = nil;
+    NSArray *lines = [showOut componentsSeparatedByString: @"\n"];
+    NSUInteger li;
+    for (li = 0; li < [lines count]; li++) {
+        NSString *ln = [[lines objectAtIndex: li] stringByTrimmingCharactersInSet:
+                        [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if ([ln hasPrefix: @"NTP="]) {
+            NSString *val = [ln substringFromIndex: 4];
+            ntpOn = ([val isEqualToString: @"yes"] || [val isEqualToString: @"1"]);
+        } else if ([ln hasPrefix: @"Timezone="]) {
+            curTz = [ln substringFromIndex: 9];
+        }
+    }
     [ntpCheck setState: (ntpOn ? NSOnState : NSOffState)];
 
     [dateField setEnabled: !ntpOn];
@@ -107,11 +119,9 @@ static int runPrivDT(NSString *subcmd)
         [timeField setStringValue: [NSString stringWithUTF8String: tbuf]];
     }
 
-    NSString *curTz = [capDT(@"timedatectl show -p Timezone --value 2>/dev/null", &rc)
-                       stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!curTz || [curTz length] == 0) {
-        curTz = [capDT(@"cat /etc/timezone 2>/dev/null", &rc)
-                 stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSString *tzFile = [NSString stringWithContentsOfFile: @"/etc/timezone" encoding: NSUTF8StringEncoding error: NULL];
+        curTz = tzFile ? [tzFile stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]] : nil;
     }
     if (curTz && [curTz length] > 0) {
         if (![tzPopup itemWithTitle: curTz]) {
@@ -181,20 +191,37 @@ static int runPrivDT(NSString *subcmd)
     tzPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(14, 14, 310, 26) pullsDown: NO] autorelease];
     [tzBox addSubview: tzPopup];
 
-    int rc = 0;
-    NSString *zones = capDT(@"timedatectl list-timezones 2>/dev/null", &rc);
-    NSArray *zLines = [zones componentsSeparatedByString: @"\n"];
-    NSUInteger i;
-    for (i = 0; i < [zLines count]; i++) {
-        NSString *z = [[zLines objectAtIndex: i] stringByTrimmingCharactersInSet:
-                       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if ([z length] > 0) [tzPopup addItemWithTitle: z];
+    /* Fast O(N) timezone load from /usr/share/zoneinfo/zone1970.tab (avoids O(N^2) addItemWithTitle:) */
+    NSMutableSet *zoneSet = [NSMutableSet setWithObject: @"UTC"];
+    NSString *tabTxt = [NSString stringWithContentsOfFile: @"/usr/share/zoneinfo/zone1970.tab"
+                                                 encoding: NSUTF8StringEncoding
+                                                    error: NULL];
+    if (tabTxt && [tabTxt length] > 0) {
+        NSArray *tLines = [tabTxt componentsSeparatedByString: @"\n"];
+        NSUInteger i;
+        for (i = 0; i < [tLines count]; i++) {
+            NSString *ln = [tLines objectAtIndex: i];
+            if ([ln length] == 0 || [ln hasPrefix: @"#"]) continue;
+            NSArray *cols = [ln componentsSeparatedByString: @"\t"];
+            if ([cols count] >= 3) {
+                NSString *z = [[cols objectAtIndex: 2] stringByTrimmingCharactersInSet:
+                               [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if ([z length] > 0) [zoneSet addObject: z];
+            }
+        }
     }
-    if ([tzPopup numberOfItems] == 0) {
-        [tzPopup addItemsWithTitles: [NSArray arrayWithObjects:
+    if ([zoneSet count] <= 1) {
+        [zoneSet addObjectsFromArray: [NSArray arrayWithObjects:
             @"UTC", @"Europe/Istanbul", @"Europe/London", @"Europe/Berlin",
             @"America/New_York", @"America/Los_Angeles", @"Asia/Tokyo", nil]];
     }
+    NSArray *sortedZones = [[zoneSet allObjects] sortedArrayUsingSelector: @selector(compare:)];
+    NSMenu *tzMenu = [[[NSMenu alloc] initWithTitle: @""] autorelease];
+    NSUInteger zi;
+    for (zi = 0; zi < [sortedZones count]; zi++) {
+        [tzMenu addItemWithTitle: [sortedZones objectAtIndex: zi] action: NULL keyEquivalent: @""];
+    }
+    [tzPopup setMenu: tzMenu];
 
     applyTzBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(338, 14, 126, 26)] autorelease];
     [applyTzBtn setTitle: PUNTAL(@"Apply Time Zone", @"Apply Time Zone")];

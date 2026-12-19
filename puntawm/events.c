@@ -170,7 +170,13 @@ void handle_screen_resize(int nw, int nh) {
         if (nx + fw > nw) nx = nw - fw;
         if (ny + fh > nh) ny = nh - fh;
         if (nx < 0) nx = 0;
-        if (ny < 24) ny = 24;
+        {
+            int mx = 0, my = 0, mw = 0, mh = 0;
+            bool is_prim = true;
+            get_monitor_for_point(nx + fw / 2, ny + 12, &mx, &my, &mw, &mh, &is_prim);
+            int min_y = is_prim ? (my + 24) : my;
+            if (ny < min_y) ny = min_y;
+        }
         if (nx != c->x || ny != c->y) client_move(c, nx, ny);
     }
     XFlush(dpy);
@@ -203,16 +209,17 @@ static void handle_interactive_move(Client *c, int start_x, int start_y) {
 
     XUngrabPointer(dpy, CurrentTime);
 
-    int sw = 0, sh = 0;
-    get_live_screen_size(&sw, &sh);
-    int bar_h = 26;
-    if (release_x <= 3) {
-        client_move(c, 0, bar_h);
-        client_resize(c, sw / 2 - 2 * BORDER_WIDTH, sh - bar_h - TITLEBAR_HEIGHT - BORDER_WIDTH);
-    } else if (release_x >= sw - 4) {
-        client_move(c, sw / 2, bar_h);
-        client_resize(c, sw / 2 - 2 * BORDER_WIDTH, sh - bar_h - TITLEBAR_HEIGHT - BORDER_WIDTH);
-    } else if (release_y <= bar_h + 2) {
+    int mx = 0, my = 0, mw = 0, mh = 0;
+    bool is_prim = true;
+    get_monitor_for_point(release_x, release_y, &mx, &my, &mw, &mh, &is_prim);
+    int bar_h = is_prim ? 24 : 0;
+    if (release_x <= mx + 3) {
+        client_move(c, mx, my + bar_h);
+        client_resize(c, mw / 2 - 2 * BORDER_WIDTH, mh - bar_h - TITLEBAR_HEIGHT - BORDER_WIDTH);
+    } else if (release_x >= mx + mw - 4) {
+        client_move(c, mx + mw / 2, my + bar_h);
+        client_resize(c, mw - mw / 2 - 2 * BORDER_WIDTH, mh - bar_h - TITLEBAR_HEIGHT - BORDER_WIDTH);
+    } else if (release_y <= my + bar_h + 2) {
         if (!c->is_maximized) client_toggle_maximize(c);
     }
 }

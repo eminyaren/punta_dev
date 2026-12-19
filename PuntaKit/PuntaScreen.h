@@ -105,6 +105,11 @@ static inline NSRect puntaMonitorFrameForPoint(NSPoint pt, BOOL *isPrimaryOut)
     return puntaVirtualScreenFrame();
 }
 
+static inline NSRect puntaActiveMonitorFrame(void)
+{
+    return puntaMonitorFrameForPoint([NSEvent mouseLocation], NULL);
+}
+
 static inline NSRect puntaLiveVisibleFrame(void)
 {
     NSRect sr = puntaLiveScreenFrame();

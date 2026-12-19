@@ -526,10 +526,10 @@ static NSColor *colorFromUInt(unsigned int c)
 
 - (void) buildWindow
 {
-    NSRect sr = [[NSScreen mainScreen] frame];
+    NSRect sr = puntaActiveMonitorFrame();
     CGFloat w = 720.0, h = 460.0;
     win = [[NSWindow alloc]
-        initWithContentRect: NSMakeRect((sr.size.width - w) / 2.0, (sr.size.height - h) / 2.0, w, h)
+        initWithContentRect: NSMakeRect(floor(NSMidX(sr) - w * 0.5), floor(NSMidY(sr) - h * 0.5), w, h)
                   styleMask: NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask
                     backing: NSBackingStoreBuffered
                       defer: NO];

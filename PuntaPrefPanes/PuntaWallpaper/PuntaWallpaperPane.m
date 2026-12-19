@@ -471,15 +471,55 @@ static NSString *defaultCustomPattern(void)
 - (void) setTarget: (id)t action: (SEL)a;
 @end
 
+static NSMutableDictionary *gWpThumbCache = nil;
+static NSString *gWpPrevCachedPath = nil;
+static NSImage  *gWpPrevCachedImg  = nil;
+
 @implementation PuntaWallpaperThumb
 - (void) dealloc { [_path release]; [_title release]; [_thumbImage release]; [super dealloc]; }
+
+- (void) _applyLoadedThumb: (NSDictionary *)info
+{
+    NSString *p = [info objectForKey: @"path"];
+    NSImage *im = [info objectForKey: @"img"];
+    if (!p || !im) return;
+    if (!gWpThumbCache) gWpThumbCache = [[NSMutableDictionary alloc] init];
+    [gWpThumbCache setObject: im forKey: p];
+    if (_path && [_path isEqualToString: p]) {
+        [_thumbImage autorelease];
+        _thumbImage = [im retain];
+        [self setNeedsDisplay: YES];
+    }
+}
+
+- (void) _bgLoadThumbForPath: (NSString *)p
+{
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSImage *im = [[[NSImage alloc] initWithContentsOfFile: p] autorelease];
+    if (im) {
+        [im setScalesWhenResized: YES];
+        [im setSize: NSMakeSize(56.0, 34.0)];
+        NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys: p, @"path", im, @"img", nil];
+        [self performSelectorOnMainThread: @selector(_applyLoadedThumb:) withObject: info waitUntilDone: NO];
+    }
+    [pool release];
+}
+
 - (void) setPath: (NSString *)p title: (NSString *)t isUser: (BOOL)u
 {
     [_path autorelease]; _path = [p copy];
     [_title autorelease]; _title = [t copy];
     _isUser = u;
     [_thumbImage autorelease];
-    _thumbImage = p ? [[NSImage alloc] initWithContentsOfFile: p] : nil;
+    _thumbImage = nil;
+    if (p) {
+        NSImage *cached = gWpThumbCache ? [gWpThumbCache objectForKey: p] : nil;
+        if (cached) {
+            _thumbImage = [cached retain];
+        } else {
+            [NSThread detachNewThreadSelector: @selector(_bgLoadThumbForPath:) toTarget: self withObject: p];
+        }
+    }
     [self setNeedsDisplay: YES];
 }
 - (NSString *) path { return _path; }
@@ -550,7 +590,13 @@ static NSString *defaultCustomPattern(void)
     NSRectFill(b);
 
     if ([mode isEqualToString: @"image"] && imgPath && [[NSFileManager defaultManager] fileExistsAtPath: imgPath]) {
-        NSImage *im = [[[NSImage alloc] initWithContentsOfFile: imgPath] autorelease];
+        if (!gWpPrevCachedPath || ![gWpPrevCachedPath isEqualToString: imgPath]) {
+            [gWpPrevCachedPath release];
+            [gWpPrevCachedImg release];
+            gWpPrevCachedPath = [imgPath copy];
+            gWpPrevCachedImg = [[NSImage alloc] initWithContentsOfFile: imgPath];
+        }
+        NSImage *im = gWpPrevCachedImg;
         NSString *fit = [ud stringForKey: @"PuntaWallpaperFit"];
         if (!fit || [fit length] == 0) fit = @"fill";
         if (im) {

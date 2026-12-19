@@ -20,7 +20,7 @@
 /* Create a centered standard Punta OS window respecting the live screen & menu bar */
 static inline NSWindow *puntaStandardWindow(NSString *title, CGFloat w, CGFloat h)
 {
-    NSRect sr = puntaLiveScreenFrame();
+    NSRect sr = puntaActiveMonitorFrame();
     if (w > sr.size.width - 24.0) w = sr.size.width - 24.0;
     if (h > sr.size.height - 64.0) h = sr.size.height - 64.0;
     CGFloat x = floor(NSMidX(sr) - w * 0.5);

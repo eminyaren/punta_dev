@@ -445,7 +445,7 @@ static void puntaShowGetInfoForPath(NSString *path)
     NSDate *modDate = [NSDate dateWithTimeIntervalSince1970: (NSTimeInterval)st.st_mtime];
     NSString *modStr = [df stringFromDate: modDate];
 
-    NSRect sr = puntaLiveScreenFrame();
+    NSRect sr = puntaActiveMonitorFrame();
     CGFloat w = 440.0, h = (isVolume ? 336.0 : 290.0) + 132.0;
     PuntaGetInfoWin *iw = [[PuntaGetInfoWin alloc]
         initWithContentRect: NSMakeRect(NSMidX(sr) - w / 2.0, NSMidY(sr) - h / 2.0, w, h)
@@ -4612,9 +4612,7 @@ static NSMutableArray *puntaBuildDirectoryEntries(NSString *dirPath, NSArray *na
 
 - (void) reloadCurrentDirectory
 {
-    if (!win) {
-        [self ensureFinderWindow];
-    }
+    if (!win) return;
     dirLoadGen += 1;
 
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -4719,7 +4717,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 
 - (void) onWatchedDirChanged: (NSString *)path
 {
-    if (currentPath && path && [currentPath isEqualToString: path]) {
+    if (win && [win isVisible] && currentPath && path && [currentPath isEqualToString: path]) {
         [self reloadCurrentDirectory];
     }
 }
@@ -4737,7 +4735,11 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     NSString *normMp  = [mp stringByStandardizingPath];
     if ([normCur isEqualToString: normMp] ||
         [normCur hasPrefix: [normMp stringByAppendingString: @"/"]]) {
-        [self navigateToPath: NSHomeDirectory() pushHistory: YES];
+        if (win) {
+            [self navigateToPath: NSHomeDirectory() pushHistory: YES];
+        } else {
+            ASSIGN(currentPath, NSHomeDirectory());
+        }
     }
 }
 
@@ -4771,6 +4773,9 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
         dirWatcher = [[PuntaDirWatcher watchPath: path target: self action: @selector(onWatchedDirChanged:)] retain];
     } else {
         [dirWatcher setPath: path];
+    }
+    if (!win) {
+        [self ensureFinderWindow];
     }
     [self reloadCurrentDirectory];
 }
@@ -5121,7 +5126,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 - (void) _runConnectToServerDialog
 {
     [NSApp activateIgnoringOtherApps: YES];
-    NSRect sr = puntaLiveScreenFrame();
+    NSRect sr = puntaActiveMonitorFrame();
     CGFloat w = 440.0, h = 152.0;
     NSWindow *dlg = [[[NSWindow alloc]
         initWithContentRect: NSMakeRect(sr.origin.x + floor((sr.size.width - w) * 0.5),
@@ -5662,6 +5667,9 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 
 - (void) actionSearch: (id)sender
 {
+    if (!win) {
+        [self ensureFinderWindow];
+    }
     [self reloadCurrentDirectory];
 }
 
@@ -6162,7 +6170,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
         return;
     }
 
-    NSRect sr = puntaLiveScreenFrame();
+    NSRect sr = puntaActiveMonitorFrame();
 
     win = [[NSWindow alloc]
         initWithContentRect: NSMakeRect(NSMidX(sr) - WIN_W / 2.0,
