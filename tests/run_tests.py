@@ -834,6 +834,31 @@ def test_regressions():
     else:
         fail("PuntaActivity still truncates processes, broadly hides ps, or misses PID selection safety")
 
+    # Guard against systemd ordering cycle: local-fs.target -> punta-zram -> swap.target -> tmp.mount -> local-fs.target
+    inst_sh = open(os.path.join(ROOT, "vm/install_punta.sh"), errors="replace").read()
+    zram_m = re.search(r"cat > /etc/systemd/system/punta-zram\.service <<'SEOF'(.*?)SEOF", inst_sh, re.S)
+    if (
+        zram_m
+        and "DefaultDependencies=no" in zram_m.group(1)
+        and "Before=swap.target" in zram_m.group(1)
+        and "After=local-fs.target" not in zram_m.group(1)
+    ):
+        ok("punta-zram.service has zero systemd ordering cycle with swap.target / tmp.mount / local-fs.target")
+    else:
+        fail("punta-zram.service still orders After=local-fs.target & Before=swap.target (systemd boot cycle)")
+
+    # Guard puntawm Makefile header dependency & PuntaTheme token binding
+    wm_mk = open(os.path.join(ROOT, "puntawm/Makefile"), errors="replace").read()
+    pt_m = open(os.path.join(ROOT, "PuntaTheme/PuntaTheme.m"), errors="replace").read()
+    if (
+        "render.o: ../PuntaKit/PuntaThemeConfig.h" in wm_mk
+        and "NSColor *bgPlatinum   = puntaColorWindowBg();" in pt_m
+        and "[puntaColorControlBg() setFill];" in pt_m
+    ):
+        ok("puntawm/Makefile tracks PuntaThemeConfig.h and PuntaTheme colors/drawButton read theme.conf tokens")
+    else:
+        fail("puntawm/Makefile missing PuntaThemeConfig.h dependency or PuntaTheme colors/drawButton still hardcoded")
+
     # Top-level Makefile apps loop check
     env_clean = {k: v for k, v in os.environ.items() if k != "app"}
     r_mk = subprocess.run(["make", "-C", ROOT, "apps", "MAKE=echo"], capture_output=True, text=True, env=env_clean)

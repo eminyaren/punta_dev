@@ -1862,15 +1862,15 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
         list = copy;
     }
 
-    NSColor *bgPlatinum   = [NSColor colorWithCalibratedRed: 0.92 green: 0.92 blue: 0.94 alpha: 1.0];
-    NSColor *ctrlColor    = [NSColor colorWithCalibratedRed: 0.89 green: 0.89 blue: 0.92 alpha: 1.0];
-    NSColor *ctrlBg       = [NSColor colorWithCalibratedRed: 0.98 green: 0.98 blue: 0.99 alpha: 1.0];
-    NSColor *textDark     = [NSColor colorWithCalibratedRed: 0.10 green: 0.10 blue: 0.12 alpha: 1.0];
+    NSColor *bgPlatinum   = puntaColorWindowBg();
+    NSColor *ctrlColor    = puntaColorToolbarBg();
+    NSColor *ctrlBg       = puntaColorControlBg();
+    NSColor *textDark     = puntaColorTextPrimary();
     NSColor *selBg        = puntaThemeAccentColor(1.0);
     NSColor *selFg        = puntaThemeContrastTextColor(selBg);
-    NSColor *shadowLight  = [NSColor colorWithCalibratedRed: 0.65 green: 0.65 blue: 0.70 alpha: 1.0];
-    NSColor *shadowDark   = [NSColor colorWithCalibratedRed: 0.30 green: 0.30 blue: 0.35 alpha: 1.0];
-    NSColor *hiLight      = [NSColor colorWithCalibratedRed: 0.99 green: 0.99 blue: 1.00 alpha: 1.0];
+    NSColor *shadowLight  = puntaColorBorder();
+    NSColor *shadowDark   = puntaColorTextSecondary();
+    NSColor *hiLight      = puntaColorSurfaceBg();
 
     [list setColor: bgPlatinum  forKey: @"windowBackgroundColor"];
     [list setColor: ctrlColor   forKey: @"controlColor"];
@@ -1907,9 +1907,9 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
 
     if ([[cell menuItem] isSeparatorItem]) {
         /* Yalnızca gerçek ayırıcı öğelerde ince, zarif bir çizgi çiz */
-        [[NSColor colorWithCalibratedRed: 0.95 green: 0.95 blue: 0.97 alpha: 1.0] set];
+        [puntaColorSurfaceBg() set];
         NSRectFill(cellFrame);
-        [[NSColor colorWithCalibratedRed: 0.80 green: 0.80 blue: 0.84 alpha: 1.0] set];
+        [puntaColorHairline() set];
         NSRectFill(NSMakeRect(cellFrame.origin.x + 6.0,
                               cellFrame.origin.y + (cellFrame.size.height / 2.0),
                               cellFrame.size.width - 12.0,
@@ -1918,12 +1918,10 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
     }
 
     if (state == GSThemeHighlightedState || state == GSThemeSelectedState) {
-        /* macOS Platinum Mavi Vurgu */
         [puntaThemeAccentColor(1.0) set];
         NSRectFill(cellFrame);
     } else {
-        /* Çizgisiz, tertemiz düz Platinum zemin */
-        [[NSColor colorWithCalibratedRed: 0.95 green: 0.95 blue: 0.97 alpha: 1.0] set];
+        [puntaColorSurfaceBg() set];
         NSRectFill(cellFrame);
     }
 }
@@ -1940,7 +1938,7 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
 
     NSRect r = NSInsetRect(frame, 1.0, 1.0);
     if (r.size.width < 4.0 || r.size.height < 4.0) r = frame;
-    CGFloat rad = 4.0;
+    CGFloat rad = PUNTA_RADIUS_CONTROL;
     if (rad > MIN(r.size.width, r.size.height) * 0.45) {
         rad = MIN(r.size.width, r.size.height) * 0.45;
     }
@@ -1952,31 +1950,31 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
                       [[(NSButtonCell *)cell keyEquivalent] isEqualToString: @"\r"]);
 
     if (!enabled) {
-        [[NSColor colorWithCalibratedRed: 0.92 green: 0.92 blue: 0.94 alpha: 1.0] setFill];
+        [puntaColorToolbarBg() setFill];
     } else if (pressed) {
         if (isDefault || state == GSThemeSelectedState) {
             [puntaThemeAccentColor(0.24) setFill];
         } else {
-            [[NSColor colorWithCalibratedRed: 0.85 green: 0.85 blue: 0.89 alpha: 1.0] setFill];
+            [puntaColorControlPressedBg() setFill];
         }
     } else if (isDefault) {
         [puntaThemeAccentColor(0.12) setFill];
     } else {
-        [[NSColor colorWithCalibratedRed: 0.973 green: 0.973 blue: 0.980 alpha: 1.0] setFill];
+        [puntaColorControlBg() setFill];
     }
     [p fill];
 
     if (!enabled) {
-        [[NSColor colorWithCalibratedRed: 0.82 green: 0.82 blue: 0.86 alpha: 1.0] setStroke];
+        [puntaColorHairline() setStroke];
         [p setLineWidth: 1.0];
     } else if (isDefault || state == GSThemeSelectedState) {
         [puntaThemeAccentColor(0.85) setStroke];
         [p setLineWidth: 1.25];
     } else if (pressed) {
-        [[NSColor colorWithCalibratedRed: 0.62 green: 0.62 blue: 0.68 alpha: 1.0] setStroke];
+        [puntaColorTextSecondary() setStroke];
         [p setLineWidth: 1.0];
     } else {
-        [[NSColor colorWithCalibratedRed: 0.776 green: 0.776 blue: 0.816 alpha: 1.0] setStroke];
+        [puntaColorBorder() setStroke];
         [p setLineWidth: 1.0];
     }
     [p stroke];
@@ -1988,9 +1986,9 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
 {
     if (aType == NSNoBorder) return;
     if (aType == NSGrooveBorder) {
-        [[NSColor colorWithCalibratedRed: 0.82 green: 0.82 blue: 0.86 alpha: 1.0] set];
+        [puntaColorHairline() set];
     } else {
-        [[NSColor colorWithCalibratedRed: 0.76 green: 0.76 blue: 0.80 alpha: 1.0] set];
+        [puntaColorBorder() set];
     }
     NSFrameRectWithWidth(frame, 1.0);
 }

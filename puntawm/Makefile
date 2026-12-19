@@ -15,6 +15,8 @@ $(TARGET): $(OBJS)
 %.o: %.c puntawm.h
 	$(CC) $(CFLAGS) $(PKG_CFLAGS) -c $< -o $@
 
+render.o: ../PuntaKit/PuntaThemeConfig.h
+
 clean:
 	rm -f $(OBJS) $(TARGET)
 

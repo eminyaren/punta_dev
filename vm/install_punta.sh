@@ -350,8 +350,8 @@ cat > /etc/systemd/system/punta-zram.service <<'SEOF'
 [Unit]
 Description=Punta OS Compressed ZRAM Swap
 DefaultDependencies=no
+After=systemd-modules-load.service
 Before=swap.target
-After=local-fs.target
 
 [Service]
 Type=oneshot
