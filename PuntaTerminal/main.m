@@ -494,13 +494,18 @@ static NSColor *colorFromUInt(unsigned int c)
 
 - (id) init
 {
+    return [self initWithWorkingDirectory: nil];
+}
+
+- (id) initWithWorkingDirectory: (NSString *)cwd
+{
     self = [super init];
     if (self) {
         sessions = [[NSMutableArray alloc] init];
         fontSize = 13.0;
         darkMode = YES;
         [self buildWindow];
-        [self newTab: nil];
+        [self newTabWithWorkingDirectory: cwd];
     }
     return self;
 }
@@ -653,7 +658,12 @@ static NSColor *colorFromUInt(unsigned int c)
 
 - (void) newTab: (id)sender
 {
-    PuntaTermSession *s = [[[PuntaTermSession alloc] initWithCols: 80 rows: 24] autorelease];
+    [self newTabWithWorkingDirectory: nil];
+}
+
+- (void) newTabWithWorkingDirectory: (NSString *)cwd
+{
+    PuntaTermSession *s = [[[PuntaTermSession alloc] initWithCols: 80 rows: 24 workingDirectory: cwd] autorelease];
     [s setDelegate: self];
     [sessions addObject: s];
     activeTab = (NSInteger)([sessions count] - 1);
@@ -769,7 +779,29 @@ static NSColor *colorFromUInt(unsigned int c)
 - (void) applicationDidFinishLaunching: (NSNotification *)n
 {
     [self setupMenu];
-    [self onNewWindow: nil];
+    const char *envCwd = getenv("PUNTA_TERM_CWD");
+    NSString *initCwd = (envCwd && envCwd[0]) ? [NSString stringWithUTF8String: envCwd] : nil;
+    unsetenv("PUNTA_TERM_CWD");
+    if (initCwd) {
+        PuntaTermWindowController *c = [[[PuntaTermWindowController alloc] initWithWorkingDirectory: initCwd] autorelease];
+        [winCtrls addObject: c];
+    } else {
+        [self onNewWindow: nil];
+    }
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver: self
+           selector: @selector(onOpenTerminalAtPath:)
+               name: @"PuntaOpenTerminalAtPath"
+             object: nil];
+}
+
+- (void) onOpenTerminalAtPath: (NSNotification *)note
+{
+    NSString *dir = [note object];
+    PuntaTermWindowController *c = [[[PuntaTermWindowController alloc] initWithWorkingDirectory: dir] autorelease];
+    [winCtrls addObject: c];
+    [NSApp activateIgnoringOtherApps: YES];
+    [[c window] makeKeyAndOrderFront: nil];
 }
 
 - (void) onNewWindow: (id)sender

@@ -800,4 +800,33 @@ static inline void puntaLaunchAppBundle(NSString *appPath)
                              arguments: [NSArray arrayWithObject: appPath]];
 }
 
+/* Open PuntaTerminal directly in the specified directory (reuses running instance via DNC
+ * or launches a fresh PuntaTerminal with PUNTA_TERM_CWD). */
+static inline void puntaOpenTerminalAtPath(NSString *dirPath)
+{
+    NSString *target = (dirPath && [dirPath length] > 0) ? [dirPath stringByStandardizingPath] : NSHomeDirectory();
+    BOOL isDir = NO;
+    if (![[NSFileManager defaultManager] fileExistsAtPath: target isDirectory: &isDir] || !isDir) {
+        NSString *parent = [target stringByDeletingLastPathComponent];
+        if (parent && [parent length] > 0 &&
+            [[NSFileManager defaultManager] fileExistsAtPath: parent isDirectory: &isDir] && isDir) {
+            target = parent;
+        } else {
+            target = NSHomeDirectory();
+        }
+    }
+    char chk[128];
+    snprintf(chk, sizeof(chk), "pgrep -u %d -x PuntaTerminal >/dev/null 2>&1", (int)getuid());
+    if (system(chk) == 0) {
+        [[NSDistributedNotificationCenter defaultCenter]
+            postNotificationName: @"PuntaOpenTerminalAtPath"
+                          object: target];
+        return;
+    }
+    NSString *cmd = [NSString stringWithFormat:
+        @"PUNTA_TERM_CWD=%@ /usr/bin/openapp /Applications/PuntaTerminal.app >/dev/null 2>&1 &",
+        puntaShellQuote(target)];
+    system([cmd UTF8String]);
+}
+
 #endif /* PuntaKIT_H */

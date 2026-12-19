@@ -57,6 +57,11 @@ static unsigned int ansi256Color(int idx)
 
 - (id) initWithCols: (int)c rows: (int)r
 {
+    return [self initWithCols: c rows: r workingDirectory: nil];
+}
+
+- (id) initWithCols: (int)c rows: (int)r workingDirectory: (NSString *)cwd
+{
     self = [super init];
     if (self) {
         cols = c > 10 ? c : 80;
@@ -79,15 +84,26 @@ static unsigned int ansi256Color(int idx)
         ws.ws_col = (unsigned short)cols;
         ws.ws_row = (unsigned short)rows;
 
+        const char *reqCwd = (cwd && [cwd length] > 0) ? [cwd UTF8String] : getenv("PUNTA_TERM_CWD");
+        char targetDir[1024] = {0};
+        if (reqCwd && reqCwd[0]) {
+            snprintf(targetDir, sizeof(targetDir), "%s", reqCwd);
+        }
+
         masterFd = -1;
         pid_t pid = forkpty(&masterFd, NULL, NULL, &ws);
         if (pid == 0) {
             setenv("TERM", "xterm-256color", 1);
             setenv("COLORTERM", "truecolor", 1);
+            unsetenv("PUNTA_TERM_CWD");
             struct passwd *pw = getpwuid(getuid());
             const char *shell = (pw && pw->pw_shell && pw->pw_shell[0]) ? pw->pw_shell : "/bin/bash";
             const char *home = (pw && pw->pw_dir && pw->pw_dir[0]) ? pw->pw_dir : getenv("HOME");
-            if (home) chdir(home);
+            if (targetDir[0] && chdir(targetDir) == 0) {
+                /* started in requested working directory */
+            } else if (home) {
+                chdir(home);
+            }
             execl(shell, shell, "-i", (char *)NULL);
             execl("/bin/bash", "/bin/bash", "-i", (char *)NULL);
             _exit(127);

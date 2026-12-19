@@ -25,6 +25,7 @@ static NSColor *puntaMenuAccentColor(void)
 #import "PuntaMenuProtocol.h"
 #import "../PuntaIcons/PuntaIconLoader.h"
 #import "../PuntaKit/PuntaKit.h"
+#import "../PuntaKit/PuntaToolbar.h"
 #include <unistd.h>
 #include <sys/wait.h>
 #include <signal.h>
@@ -769,103 +770,86 @@ static void puntaSetBacklightPct(int pct)
                                           (b.size.height - sz.height) / 2.0 + 0.5)
               withAttributes: attrs];
 
-        /* Ses / Menu Extra ikonu (Saatin hemen solunda) */
+        NSColor *trayInk = puntaColorTextPrimary();
+
+        /* Ses / Menu Extra ikonu (Saatin hemen solunda — unified Lucide) */
         CGFloat vx = clockRectX - 24.0;
         CGFloat vy = (b.size.height - 16.0) / 2.0;
-        NSImage *volSym = puntaLoadNamedIcon((isMuted ? @"volume-x" : @"volume-2"), YES);
-        if (volSym) {
-            [volSym drawInRect: NSMakeRect(vx, vy, 16.0, 16.0)
-                      fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
-        } else {
-            vy = (b.size.height - 12.0) / 2.0;
-            [[NSColor colorWithCalibratedRed: 0.22 green: 0.22 blue: 0.26 alpha: 1.0] set];
-            NSRectFill(NSMakeRect(vx, vy + 3.0, 4.0, 6.0));
-            NSBezierPath *cone = [NSBezierPath bezierPath];
-            [cone moveToPoint: NSMakePoint(vx + 4.0, vy + 3.0)];
-            [cone lineToPoint: NSMakePoint(vx + 9.0, vy)];
-            [cone lineToPoint: NSMakePoint(vx + 9.0, vy + 12.0)];
-            [cone lineToPoint: NSMakePoint(vx + 4.0, vy + 9.0)];
-            [cone closePath];
-            [cone fill];
-            NSBezierPath *wave = [NSBezierPath bezierPath];
-            [wave moveToPoint: NSMakePoint(vx + 11.5, vy + 3.0)];
-            [wave curveToPoint: NSMakePoint(vx + 11.5, vy + 9.0)
-                 controlPoint1: NSMakePoint(vx + 13.5, vy + 4.5)
-                 controlPoint2: NSMakePoint(vx + 13.5, vy + 7.5)];
-            [wave setLineWidth: 1.2];
-            [wave stroke];
-            if (isMuted) {
-                [[NSColor colorWithCalibratedRed: 0.85 green: 0.15 blue: 0.15 alpha: 1.0] set];
-                NSBezierPath *slash = [NSBezierPath bezierPath];
-                [slash moveToPoint: NSMakePoint(vx - 1.0, vy)];
-                [slash lineToPoint: NSMakePoint(vx + 14.0, vy + 12.0)];
-                [slash setLineWidth: 1.6];
-                [slash stroke];
+        NSColor *volInk = isMuted
+            ? [NSColor colorWithCalibratedRed: 0.78 green: 0.20 blue: 0.20 alpha: 1.0]
+            : trayInk;
+        if (!puntaDrawLucideGlyphCentered(isMuted ? @"volume-x" : @"volume-2",
+                                          NSMakeRect(vx, vy, 16.0, 16.0), 14.5, volInk)) {
+            NSImage *volSym = puntaLoadNamedIcon((isMuted ? @"volume-x" : @"volume-2"), YES);
+            if (volSym) {
+                [volSym drawInRect: NSMakeRect(vx, vy, 16.0, 16.0)
+                          fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
             }
         }
 
-        /* Ağ / Network Menu Extra ikonu (Ses ikonunun solunda) */
+        /* Ağ / Network Menu Extra ikonu (Ses ikonunun solunda — unified Lucide) */
         CGFloat nx = clockRectX - 48.0;
         CGFloat ny = (b.size.height - 16.0) / 2.0;
-        NSImage *wifiSym = puntaLoadNamedIcon(@"wifi", YES);
-        if (wifiSym) {
-            [wifiSym drawInRect: NSMakeRect(nx, ny, 16.0, 16.0)
-                       fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
-        } else {
-            ny = (b.size.height - 12.0) / 2.0;
-            [[NSColor colorWithCalibratedRed: 0.22 green: 0.22 blue: 0.26 alpha: 1.0] set];
-            NSRectFill(NSMakeRect(nx, ny + 1.0, 3.0, 4.0));
-            NSRectFill(NSMakeRect(nx + 4.0, ny + 1.0, 3.0, 7.0));
-            NSRectFill(NSMakeRect(nx + 8.0, ny + 1.0, 3.0, 10.0));
-            NSRectFill(NSMakeRect(nx + 12.0, ny + 1.0, 3.0, 12.0));
+        if (!puntaDrawLucideGlyphCentered(@"wifi", NSMakeRect(nx, ny, 16.0, 16.0), 14.5, trayInk)) {
+            NSImage *wifiSym = puntaLoadNamedIcon(@"wifi", YES);
+            if (wifiSym) {
+                [wifiSym drawInRect: NSMakeRect(nx, ny, 16.0, 16.0)
+                           fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
+            }
         }
 
-        /* Klavye Düzeni Rozeti (TR / US — Ağ ikonunun solunda) */
+        /* Klavye Düzeni Rozeti (TR / US — Flat-Platinum yuvarlatılmış rozet) */
         CGFloat kx = clockRectX - 78.0;
         NSString *kb = [[NSUserDefaults standardUserDefaults] stringForKey: @"PuntaKeyboardLayout"];
         NSString *kbLbl = (kb && [kb length] > 0) ? [[kb uppercaseString] substringToIndex: MIN(2, [kb length])] : @"TR";
         NSRect kbR = NSMakeRect(kx, 4.0, 24.0, BAR_HEIGHT - 8.0);
-        [[NSColor colorWithCalibratedRed: 0.78 green: 0.79 blue: 0.84 alpha: 1.0] set];
-        NSFrameRect(kbR);
+        NSBezierPath *kbPath = _puntaRoundRect(NSInsetRect(kbR, 0.5, 0.5), 3.5);
+        [puntaColorBorder() setStroke];
+        [kbPath setLineWidth: 1.0];
+        [kbPath stroke];
         NSDictionary *kbAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
-            [NSFont boldSystemFontOfSize: 10.0], NSFontAttributeName,
-            [NSColor colorWithCalibratedRed: 0.16 green: 0.16 blue: 0.22 alpha: 1.0], NSForegroundColorAttributeName, nil];
+            [NSFont boldSystemFontOfSize: 9.5], NSFontAttributeName,
+            trayInk, NSForegroundColorAttributeName, nil];
         NSSize ksz = [kbLbl sizeWithAttributes: kbAttrs];
-        [kbLbl drawAtPoint: NSMakePoint(kx + (24.0 - ksz.width) / 2.0, 4.0 + (kbR.size.height - ksz.height) / 2.0)
+        [kbLbl drawAtPoint: NSMakePoint(round(kx + (24.0 - ksz.width) / 2.0),
+                                        round(4.0 + (kbR.size.height - ksz.height) / 2.0))
             withAttributes: kbAttrs];
 
-        /* Güç / Pil Rozeti (Klavye rozetinin solunda — donanım pil yoksa Güç ikonu gösterilir) */
+        /* Güç / Pil Rozeti (Klavye rozetinin solunda — unified Lucide) */
         BOOL hasBat = NO, charging = NO;
         int batPct = puntaReadBatteryPct(&hasBat, &charging);
         if (hasBat) {
             CGFloat bx = clockRectX - 122.0;
-            CGFloat by = (b.size.height - 10.0) / 2.0;
-            [[NSColor colorWithCalibratedRed: 0.22 green: 0.22 blue: 0.26 alpha: 1.0] set];
-            NSFrameRect(NSMakeRect(bx, by, 18.0, 10.0));
-            NSRectFill(NSMakeRect(bx + 18.0, by + 3.0, 2.0, 4.0));
-            CGFloat fw = (14.0 * batPct) / 100.0;
-            if (charging) [[NSColor colorWithCalibratedRed: 0.18 green: 0.70 blue: 0.28 alpha: 1.0] set];
-            else if (batPct <= 20) [[NSColor colorWithCalibratedRed: 0.85 green: 0.20 blue: 0.18 alpha: 1.0] set];
-            else [[NSColor colorWithCalibratedRed: 0.22 green: 0.22 blue: 0.26 alpha: 1.0] set];
-            if (fw > 0) NSRectFill(NSMakeRect(bx + 2.0, by + 2.0, fw, 6.0));
+            NSString *batIcon = charging ? @"battery-charging"
+                              : (batPct >= 80 ? @"battery-full"
+                              : (batPct >= 40 ? @"battery-medium"
+                              : (batPct >= 15 ? @"battery-low" : @"battery")));
+            NSColor *batColor = charging ? [NSColor colorWithCalibratedRed: 0.16 green: 0.62 blue: 0.26 alpha: 1.0]
+                              : (batPct <= 20 ? [NSColor colorWithCalibratedRed: 0.80 green: 0.18 blue: 0.18 alpha: 1.0]
+                              : trayInk);
+            if (!puntaDrawLucideGlyphCentered(batIcon, NSMakeRect(bx, (b.size.height - 16.0) / 2.0, 18.0, 16.0), 15.0, batColor)) {
+                CGFloat by = (b.size.height - 10.0) / 2.0;
+                [trayInk set];
+                NSFrameRect(NSMakeRect(bx, by, 18.0, 10.0));
+                NSRectFill(NSMakeRect(bx + 18.0, by + 3.0, 2.0, 4.0));
+                CGFloat fw = (14.0 * batPct) / 100.0;
+                [batColor set];
+                if (fw > 0) NSRectFill(NSMakeRect(bx + 2.0, by + 2.0, fw, 6.0));
+            }
             NSString *bStr = [NSString stringWithFormat: @"%d%%", batPct];
-            [bStr drawAtPoint: NSMakePoint(bx + 22.0, 5.0) withAttributes: kbAttrs];
+            NSSize bsz = [bStr sizeWithAttributes: kbAttrs];
+            [bStr drawAtPoint: NSMakePoint(bx + 20.0, round((b.size.height - bsz.height) / 2.0))
+               withAttributes: kbAttrs];
         } else {
-            /* Güç / Pil İkonu (Denetim Masası pref_power ikonu; yoksa vektör AC fiş) */
-            NSImage *pwrSym = puntaLoadNamedIcon(@"pref_power", YES);
-            if (pwrSym) {
-                [pwrSym drawInRect: NSMakeRect(clockRectX - 104.0, (b.size.height - 16.0) / 2.0, 16.0, 16.0)
-                          fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
-            } else {
-                CGFloat px = clockRectX - 108.0;
-                CGFloat py = (b.size.height - 14.0) / 2.0;
-                [[NSColor colorWithCalibratedRed: 0.78 green: 0.79 blue: 0.84 alpha: 1.0] set];
-                NSFrameRect(NSMakeRect(px, py - 1.0, 22.0, 16.0));
-                [[NSColor colorWithCalibratedRed: 0.20 green: 0.20 blue: 0.26 alpha: 1.0] set];
-                NSRectFill(NSMakeRect(px + 7.0,  py + 9.0, 2.0, 4.0));
-                NSRectFill(NSMakeRect(px + 13.0, py + 9.0, 2.0, 4.0));
-                NSRectFill(NSMakeRect(px + 5.0,  py + 4.0, 12.0, 5.0));
-                NSRectFill(NSMakeRect(px + 10.0, py + 0.0, 2.0, 4.0));
+            /* AC Güç İkonu (Lucide plug — diğer tepsi ikonlarıyla aynı çizgi kalınlığı ve renkte) */
+            CGFloat px = clockRectX - 104.0;
+            CGFloat py = (b.size.height - 16.0) / 2.0;
+            if (!puntaDrawLucideGlyphCentered(@"plug", NSMakeRect(px, py, 16.0, 16.0), 14.5, trayInk)) {
+                NSImage *pwrSym = puntaLoadNamedIcon(@"pref_power", YES);
+                if (pwrSym) {
+                    [pwrSym drawInRect: NSMakeRect(px, py, 16.0, 16.0)
+                              fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1.0];
+                }
             }
         }
 

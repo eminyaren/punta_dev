@@ -52,6 +52,7 @@ typedef struct {
 }
 
 - (id) initWithCols: (int)c rows: (int)r;
+- (id) initWithCols: (int)c rows: (int)r workingDirectory: (NSString *)cwd;
 - (void) setDelegate: (id<PuntaTermSessionDelegate>)del;
 - (void) resizeCols: (int)c rows: (int)r;
 - (void) sendBytes: (const char *)bytes length: (NSUInteger)len;

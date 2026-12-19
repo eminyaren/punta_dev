@@ -78,8 +78,44 @@ static inline NSString *puntaLucideGlyph(NSString *name)
     else if ([name isEqualToString: @"screen"] || [name isEqualToString: @"full"])    ch = 0xe11d; /* monitor */
     else if ([name isEqualToString: @"region"] || [name isEqualToString: @"crop"])    ch = 0xe0ab; /* crop */
     else if ([name isEqualToString: @"timer"])                                ch = 0xe1e0; /* timer */
+    else if ([name isEqualToString: @"chevron-up"])                           ch = 0xe070; /* chevron-up */
+    else if ([name isEqualToString: @"chevron-down"])                         ch = 0xe06d; /* chevron-down */
+    else if ([name isEqualToString: @"layout-grid"] || [name isEqualToString: @"view-icons"]) ch = 0xe0ff; /* layout-grid */
+    else if ([name isEqualToString: @"list"] || [name isEqualToString: @"view-list"])         ch = 0xe106; /* list */
+    else if ([name isEqualToString: @"table-properties"] || [name isEqualToString: @"view-detailed"]) ch = 0xe4db; /* table-properties */
+    else if ([name isEqualToString: @"layout-list"])                          ch = 0xe1d9; /* layout-list */
+    else if ([name isEqualToString: @"columns-3"] || [name isEqualToString: @"view-columns"]) ch = 0xe099; /* columns-3 */
+    else if ([name isEqualToString: @"folder-plus"])                          ch = 0xe0d9; /* folder-plus */
+    else if ([name isEqualToString: @"volume-2"])                             ch = 0xe1ab; /* volume-2 */
+    else if ([name isEqualToString: @"volume-1"])                             ch = 0xe1aa; /* volume-1 */
+    else if ([name isEqualToString: @"volume-x"])                             ch = 0xe1ac; /* volume-x */
+    else if ([name isEqualToString: @"wifi"])                                 ch = 0xe1ae; /* wifi */
+    else if ([name isEqualToString: @"wifi-off"])                             ch = 0xe1af; /* wifi-off */
+    else if ([name isEqualToString: @"plug"])                                 ch = 0xe37f; /* plug */
+    else if ([name isEqualToString: @"power"])                                ch = 0xe140; /* power */
+    else if ([name isEqualToString: @"battery"])                              ch = 0xe053; /* battery */
+    else if ([name isEqualToString: @"battery-charging"])                     ch = 0xe054; /* battery-charging */
+    else if ([name isEqualToString: @"battery-full"])                         ch = 0xe055; /* battery-full */
+    else if ([name isEqualToString: @"battery-low"])                          ch = 0xe056; /* battery-low */
+    else if ([name isEqualToString: @"battery-medium"])                       ch = 0xe057; /* battery-medium */
     if (ch == 0) return nil;
     return [NSString stringWithCharacters: &ch length: 1];
+}
+
+static inline BOOL puntaDrawLucideGlyphCentered(NSString *name, NSRect rect, CGFloat pt, NSColor *color)
+{
+    NSString *glyph = puntaLucideGlyph(name);
+    NSFont *lf = glyph ? puntaLucideFont(pt) : nil;
+    if (!glyph || !lf) return NO;
+    NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        lf, NSFontAttributeName,
+        color ? color : puntaColorTextPrimary(), NSForegroundColorAttributeName,
+        nil];
+    NSSize gsz = [glyph sizeWithAttributes: attrs];
+    [glyph drawAtPoint: NSMakePoint(round(NSMidX(rect) - gsz.width / 2.0),
+                                    round(NSMidY(rect) - gsz.height / 2.0))
+        withAttributes: attrs];
+    return YES;
 }
 
 /* Crisp 1.75 px stroke monochrome vector icon renderer (fallback when Lucide font unavailable) */

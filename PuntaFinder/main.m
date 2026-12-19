@@ -3,6 +3,7 @@
 #import "../PuntaMenuServer/PuntaMenuProtocol.h"
 #import "../PuntaIcons/PuntaIconLoader.h"
 #import "../PuntaKit/PuntaKit.h"
+#import "../PuntaKit/PuntaToolbar.h"
 #include <stdio.h>
 #include <math.h>
 #include <unistd.h>
@@ -107,24 +108,7 @@ static NSString *formatBytes(unsigned long long bytes)
     return [NSString stringWithFormat: @"%.2f GB", (double)bytes / (1024.0 * 1024.0 * 1024.0)];
 }
 
-static NSColor *puntaAccentColor(CGFloat alpha)
-{
-    NSString *hex = [[NSUserDefaults standardUserDefaults] stringForKey: @"PuntaDesktopColor"];
-    if (!hex || ![hex hasPrefix: @"#"] || [hex length] != 7) {
-        return [NSColor colorWithCalibratedRed: 0.22 green: 0.44 blue: 0.74 alpha: alpha];
-    }
-    unsigned int ri = 0, gi = 0, bi = 0;
-    sscanf([hex UTF8String] + 1, "%02x%02x%02x", &ri, &gi, &bi);
-    CGFloat r = ri / 255.0, g = gi / 255.0, b = bi / 255.0;
-    CGFloat lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    if (lum > 0.62) {
-        CGFloat k = 0.58 / lum;
-        r *= k; g *= k; b *= k;
-    } else if (lum < 0.15) {
-        r += 0.12; g += 0.12; b += 0.15;
-    }
-    return [NSColor colorWithCalibratedRed: r green: g blue: b alpha: alpha];
-}
+/* puntaAccentColor(CGFloat alpha) is provided globally by PuntaThemeTokens.h via PuntaToolbar.h */
 
 /* ============================================================================
  * Yüzen Sürükleme Hayalet Penceresi (Cross-window / Desktop Drag Ghost)
@@ -2394,6 +2378,7 @@ static void closePuntaMenusDirect(void)
         }
     } else {
         [[m addItemWithTitle: PUNTAL(@"New Lighthouse Window", @"New Lighthouse Window") action: @selector(onCtxNewWin:) keyEquivalent: @""] setTarget: self];
+        [[m addItemWithTitle: PUNTAL(@"Open Terminal Here", @"Open Terminal Here") action: @selector(onCtxOpenTerminal:) keyEquivalent: @""] setTarget: self];
         [[m addItemWithTitle: PUNTAL(@"New Folder on Desktop", @"New Folder on Desktop") action: @selector(onCtxNewFolder:) keyEquivalent: @""] setTarget: self];
         [[m addItemWithTitle: PUNTAL(@"Paste", @"Paste") action: @selector(onCtxPaste:) keyEquivalent: @""] setTarget: self];
         [m addItem: [NSMenuItem separatorItem]];
@@ -2446,6 +2431,12 @@ static void closePuntaMenusDirect(void)
 - (void) onCtxPaste: (id)sender
 {
     if (delegate) [delegate desktopPasteToDesktop];
+}
+
+- (void) onCtxOpenTerminal: (id)sender
+{
+    NSString *deskDir = [NSHomeDirectory() stringByAppendingPathComponent: @"Desktop"];
+    puntaOpenTerminalAtPath(deskDir);
 }
 
 - (void) onCtxDuplicate: (id)sender
@@ -3905,6 +3896,8 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
             }
         } else if (!isDir) {
             [[m addItemWithTitle: PUNTAL(@"Open With...", @"Open With...") action: @selector(actionOpenWithSelection:) keyEquivalent: @""] setTarget: delegate];
+        } else if (!([delegate respondsToSelector: @selector(isInTrash)] && [delegate isInTrash])) {
+            [[m addItemWithTitle: PUNTAL(@"Open Terminal Here", @"Open Terminal Here") action: @selector(onCanvasCtxOpenTerminal:) keyEquivalent: @""] setTarget: self];
         }
         [[m addItemWithTitle: PUNTAL(@"Get Info", @"Get Info") action: @selector(actionGetInfo:) keyEquivalent: @""] setTarget: delegate];
         if ([delegate respondsToSelector: @selector(isInTrash)] && [delegate isInTrash]) {
@@ -3927,7 +3920,11 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
             [[m addItemWithTitle: PUNTAL(@"Delete Permanently...", @"Delete Permanently...") action: @selector(actionPermanentDelete:) keyEquivalent: @""] setTarget: delegate];
         }
     } else {
-        [[m addItemWithTitle: PUNTAL(@"New Folder", @"New Folder") action: @selector(actionNewFolder:) keyEquivalent: @""] setTarget: delegate];
+        BOOL inTrash = ([delegate respondsToSelector: @selector(isInTrash)] && [delegate isInTrash]);
+        if (!inTrash) {
+            [[m addItemWithTitle: PUNTAL(@"New Folder", @"New Folder") action: @selector(actionNewFolder:) keyEquivalent: @""] setTarget: delegate];
+            [[m addItemWithTitle: PUNTAL(@"Open Terminal Here", @"Open Terminal Here") action: @selector(actionOpenTerminalHere:) keyEquivalent: @""] setTarget: delegate];
+        }
         [[m addItemWithTitle: PUNTAL(@"Paste", @"Paste") action: @selector(actionPaste:) keyEquivalent: @""] setTarget: delegate];
         [[m addItemWithTitle: PUNTAL(@"Get Info", @"Get Info") action: @selector(actionGetCurrentFolderInfo:) keyEquivalent: @""] setTarget: delegate];
         [m addItem: [NSMenuItem separatorItem]];
@@ -3973,6 +3970,17 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
     if (fp && delegate && [delegate respondsToSelector: @selector(navigateToPath:pushHistory:)]) {
         [delegate navigateToPath: fp pushHistory: YES];
     }
+}
+
+- (void) onCanvasCtxOpenTerminal: (id)sender
+{
+    NSString *fp = nil;
+    if (viewMode == 3) {
+        fp = [[self _selectedColumnEntry] objectForKey: @"fullPath"];
+    } else if (selectedIndex >= 0 && selectedIndex < (NSInteger)[entries count]) {
+        fp = [[entries objectAtIndex: (NSUInteger)selectedIndex] objectForKey: @"fullPath"];
+    }
+    if (fp) puntaOpenTerminalAtPath(fp);
 }
 
 - (void) cancelInlineRename
@@ -4110,24 +4118,46 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
 {
     NSRect b = [self bounds];
     if (pressed) {
-        [[NSColor colorWithCalibratedRed: 0.72 green: 0.76 blue: 0.84 alpha: 1.0] set];
-        NSRectFill(NSInsetRect(b, 1.0, 1.0));
+        [puntaColorButtonPressed() set];
+        [_puntaRoundRect(NSInsetRect(b, 1.0, 1.0), 4.0) fill];
     } else if (hovered) {
-        [[NSColor colorWithCalibratedRed: 0.84 green: 0.86 blue: 0.90 alpha: 1.0] set];
-        NSRectFill(NSInsetRect(b, 1.0, 1.0));
+        [puntaColorButtonHover() set];
+        [_puntaRoundRect(NSInsetRect(b, 1.0, 1.0), 4.0) fill];
     }
 
-    NSColor *ink = [NSColor colorWithCalibratedRed: 0.20 green: 0.22 blue: 0.28 alpha: 1.0];
+    NSColor *ink = puntaColorTextPrimary();
     [ink set];
     CGFloat cx = b.size.width / 2.0, cy = b.size.height / 2.0;
 
     if (((kind >= 5 && kind <= 7) || kind == 10) && b.size.width > 30.0) {
         cx -= 6.0;
-        NSBezierPath *dp = [NSBezierPath bezierPath];
-        [dp moveToPoint: NSMakePoint(b.size.width - 11.0, cy + 1.5)];
-        [dp lineToPoint: NSMakePoint(b.size.width - 7.5, cy - 2.5)];
-        [dp lineToPoint: NSMakePoint(b.size.width - 4.0, cy + 1.5)];
-        [dp setLineWidth: 1.4]; [dp stroke];
+        NSRect chevR = NSMakeRect(b.size.width - 13.0, cy - 6.0, 11.0, 12.0);
+        if (!puntaDrawLucideGlyphCentered(@"chevron-down", chevR, 11.0, ink)) {
+            NSBezierPath *dp = [NSBezierPath bezierPath];
+            [dp moveToPoint: NSMakePoint(b.size.width - 11.0, cy + 1.5)];
+            [dp lineToPoint: NSMakePoint(b.size.width - 7.5, cy - 2.5)];
+            [dp lineToPoint: NSMakePoint(b.size.width - 4.0, cy + 1.5)];
+            [dp setLineWidth: 1.4]; [dp stroke];
+        }
+    }
+
+    NSString *lucideName = nil;
+    if (kind == 0) lucideName = @"back";
+    else if (kind == 1) lucideName = @"forward";
+    else if (kind == 2) lucideName = @"chevron-up";
+    else if (kind == 3) lucideName = @"chevron-down";
+    else if (kind == 4) lucideName = @"search";
+    else if (kind == 5) lucideName = @"layout-grid";
+    else if (kind == 6) lucideName = @"list";
+    else if (kind == 7) lucideName = @"table-properties";
+    else if (kind == 8) lucideName = @"folder-plus";
+    else if (kind == 9) lucideName = @"trash";
+    else if (kind == 10) lucideName = @"columns-3";
+    if (lucideName) {
+        CGFloat iconPt = (kind == 3) ? 13.0 : 15.0;
+        if (puntaDrawLucideGlyphCentered(lucideName, NSMakeRect(cx - 8.0, cy - 8.0, 16.0, 16.0), iconPt, ink)) {
+            return;
+        }
     }
 
     NSString *symName = nil;
@@ -4992,6 +5022,13 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 - (void) actionGetCurrentFolderInfo: (id)sender
 {
     if (currentPath) puntaShowGetInfoForPath(currentPath);
+}
+
+- (void) actionOpenTerminalHere: (id)sender
+{
+    if (currentPath && ![self isInTrash]) {
+        puntaOpenTerminalAtPath(currentPath);
+    }
 }
 
 - (void) actionGetInfo: (id)sender
