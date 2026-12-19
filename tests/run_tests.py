@@ -352,13 +352,29 @@ def test_security_api_presence():
     tb_path = os.path.join(ROOT, "PuntaKit/PuntaToolbar.h")
     if os.path.exists(tb_path):
         ttxt = open(tb_path).read()
-        for sym in ("puntaAccentColor", "puntaVectorIcon", "puntaMakeToolbar", "puntaToolbarIconButton", "puntaMakeStatusBar"):
+        for sym in ("puntaLucideFont", "puntaVectorIcon", "puntaMakeToolbar", "puntaToolbarIconButton", "puntaMakeStatusBar"):
             if sym in ttxt:
                 ok(f"PuntaToolbar.h exports {sym}")
             else:
                 fail(f"PuntaToolbar.h missing {sym}")
     else:
         fail("Missing PuntaKit/PuntaToolbar.h")
+    tok_path = os.path.join(ROOT, "PuntaKit/PuntaThemeTokens.h")
+    if os.path.exists(tok_path):
+        ktxt = open(tok_path).read()
+        for sym in ("puntaAccentColor", "puntaColorToolbarBg", "puntaColorSurfaceBg", "puntaColorBorder", "puntaColorTextPrimary"):
+            if sym in ktxt:
+                ok(f"PuntaThemeTokens.h exports {sym}")
+            else:
+                fail(f"PuntaThemeTokens.h missing {sym}")
+    else:
+        fail("Missing PuntaKit/PuntaThemeTokens.h")
+    cfg_path = os.path.join(ROOT, "PuntaKit/PuntaThemeConfig.h")
+    tconf_path = os.path.join(ROOT, "PuntaTheme/theme.conf")
+    if os.path.exists(cfg_path) and "punta_theme_config" in open(cfg_path).read() and os.path.exists(tconf_path):
+        ok("Runtime theme.conf + pure-C PuntaThemeConfig.h loader present (zero-recompile theming)")
+    else:
+        fail("Missing PuntaTheme/theme.conf or PuntaKit/PuntaThemeConfig.h")
 
 
 def _discover_objc_targets():

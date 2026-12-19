@@ -1,4 +1,5 @@
 #include "puntawm.h"
+#include "../PuntaKit/PuntaThemeConfig.h"
 
 static void truncate_title_utf8(cairo_t *cr, const char *src, double max_w,
                                 char *out, size_t out_sz) {
@@ -80,6 +81,17 @@ static void truncate_title_utf8(cairo_t *cr, const char *src, double max_w,
     out[pre_bytes + 3 + suf_bytes] = '\0';
 }
 
+static void draw_rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r) {
+    if (r > w * 0.5) r = w * 0.5;
+    if (r > h * 0.5) r = h * 0.5;
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x + w - r, y + r,     r, -1.5707963, 0.0);
+    cairo_arc(cr, x + w - r, y + h - r, r,  0.0,       1.5707963);
+    cairo_arc(cr, x + r,     y + h - r, r,  1.5707963, 3.1415926);
+    cairo_arc(cr, x + r,     y + r,     r,  3.1415926, 4.7123889);
+    cairo_close_path(cr);
+}
+
 void render_frame(Client *c) {
     if (!c || !c->frame) return;
 
@@ -90,14 +102,16 @@ void render_frame(Client *c) {
                                 DefaultVisual(dpy, screen), fw, fh);
     cairo_t *cr = cairo_create(surface);
 
-    /* 1. Başlık çubuğu: gradient arka plan */
+    const PuntaThemeConfig *tc = punta_theme_config();
+
+    /* 1. Başlık çubuğu (/Library/Punta/theme.conf) */
     cairo_pattern_t *grad = cairo_pattern_create_linear(0, 0, 0, TITLEBAR_HEIGHT);
     if (c->is_active) {
-        cairo_pattern_add_color_stop_rgb(grad, 0.0, 0.98, 0.98, 0.99);
-        cairo_pattern_add_color_stop_rgb(grad, 1.0, 0.84, 0.84, 0.88);
+        cairo_pattern_add_color_stop_rgb(grad, 0.0, tc->wm_title_active_top.r, tc->wm_title_active_top.g, tc->wm_title_active_top.b);
+        cairo_pattern_add_color_stop_rgb(grad, 1.0, tc->wm_title_active_bottom.r, tc->wm_title_active_bottom.g, tc->wm_title_active_bottom.b);
     } else {
-        cairo_pattern_add_color_stop_rgb(grad, 0.0, 0.93, 0.93, 0.94);
-        cairo_pattern_add_color_stop_rgb(grad, 1.0, 0.86, 0.86, 0.88);
+        cairo_pattern_add_color_stop_rgb(grad, 0.0, tc->wm_title_inactive_top.r, tc->wm_title_inactive_top.g, tc->wm_title_inactive_top.b);
+        cairo_pattern_add_color_stop_rgb(grad, 1.0, tc->wm_title_inactive_bottom.r, tc->wm_title_inactive_bottom.g, tc->wm_title_inactive_bottom.b);
     }
     cairo_set_source(cr, grad);
     cairo_rectangle(cr, 0, 0, fw, TITLEBAR_HEIGHT);
@@ -106,27 +120,23 @@ void render_frame(Client *c) {
 
     /* Pencere gövdesi arka planı */
     if (!c->is_shaded) {
-        cairo_set_source_rgb(cr, 0.95, 0.95, 0.96);
+        cairo_set_source_rgb(cr, tc->window_bg.r, tc->window_bg.g, tc->window_bg.b);
         cairo_rectangle(cr, 0, TITLEBAR_HEIGHT, fw, fh - TITLEBAR_HEIGHT);
         cairo_fill(cr);
     }
 
-    /* Dış çerçeve */
-    cairo_set_source_rgb(cr, COLOR_BORDER_R, COLOR_BORDER_G, COLOR_BORDER_B);
+    /* Yumuşak dış çerçeve */
+    PuntaRGB bCol = c->is_active ? tc->wm_border_active : tc->wm_border_inactive;
+    cairo_set_source_rgb(cr, bCol.r, bCol.g, bCol.b);
     cairo_set_line_width(cr, 1.0);
     cairo_rectangle(cr, 0.5, 0.5, fw - 1.0, fh - 1.0);
     cairo_stroke(cr);
 
-    /* İç üst parlak çizgi */
-    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.8);
-    cairo_move_to(cr, 1.0, 1.5);
-    cairo_line_to(cr, fw - 1.0, 1.5);
-    cairo_stroke(cr);
-
-    /* Başlık çubuğu alt ayırıcı */
-    cairo_set_source_rgb(cr, 0.55, 0.55, 0.60);
-    cairo_move_to(cr, 0.0, TITLEBAR_HEIGHT - 0.5);
-    cairo_line_to(cr, fw, TITLEBAR_HEIGHT - 0.5);
+    /* Başlık çubuğu alt ince ayırıcı */
+    PuntaRGB tbBot = c->is_active ? tc->wm_title_bottom_active : tc->wm_title_bottom_inactive;
+    cairo_set_source_rgb(cr, tbBot.r, tbBot.g, tbBot.b);
+    cairo_move_to(cr, 1.0, TITLEBAR_HEIGHT - 0.5);
+    cairo_line_to(cr, fw - 1.0, TITLEBAR_HEIGHT - 0.5);
     cairo_stroke(cr);
 
     /* 2. Başlık metni (UTF-8 güvenli ortadan kısaltma ile) */
@@ -159,14 +169,12 @@ void render_frame(Client *c) {
     double box_left  = text_x - 10.0;
     double box_right = text_x + extents.width + 10.0;
 
-    /* 3. Vektörel Pinstripe çizgileri */
-    if (c->is_active) {
+    /* 3. İnce, hafif Flat-Platinum çizgileri (theme.conf ile kapatılabilir) */
+    if (c->is_active && tc->wm_pinstripes_enabled) {
         cairo_set_line_width(cr, 1.0);
-        for (int i = 0; i < 5; i++) {
-            double py = 5.5 + i * 3.5;
-
-            /* Koyu ve açık çift çizgi efekti */
-            cairo_set_source_rgba(cr, 0.55, 0.55, 0.62, 0.9);
+        cairo_set_source_rgba(cr, tc->wm_pinstripe.r, tc->wm_pinstripe.g, tc->wm_pinstripe.b, tc->wm_pinstripe_alpha);
+        for (int i = 0; i < 4; i++) {
+            double py = 7.5 + i * 3.0;
             if (box_left > ps_start) {
                 cairo_move_to(cr, ps_start, py);
                 cairo_line_to(cr, box_left, py);
@@ -177,88 +185,76 @@ void render_frame(Client *c) {
                 cairo_line_to(cr, ps_end, py);
                 cairo_stroke(cr);
             }
-
-            /* Parlak vurgu çizgisi (hemen altında) */
-            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.6);
-            if (box_left > ps_start) {
-                cairo_move_to(cr, ps_start, py + 1.0);
-                cairo_line_to(cr, box_left, py + 1.0);
-                cairo_stroke(cr);
-            }
-            if (ps_end > box_right) {
-                cairo_move_to(cr, box_right, py + 1.0);
-                cairo_line_to(cr, ps_end, py + 1.0);
-                cairo_stroke(cr);
-            }
         }
-    } else {
-        /* Pasif: klasik System 7 / Platinum düz soluk başlık çubuğu (çizgisiz) */
     }
 
-    /* 4. Başlık metni: gölge + metin (buton alanına taşmayı önleyen kırpma ile) */
+    /* 4. Başlık metni (buton alanına taşmayı önleyen kırpma ile) */
     if (ps_end > ps_start + 4.0) {
         cairo_save(cr);
         cairo_rectangle(cr, ps_start, 0.0, ps_end - ps_start, TITLEBAR_HEIGHT);
         cairo_clip(cr);
-        if (c->is_active) {
-            /* Hafif gölge */
-            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.7);
-            cairo_move_to(cr, text_x + 0.5, text_y + 0.5);
-            cairo_show_text(cr, title);
-            cairo_set_source_rgb(cr, 0.08, 0.08, 0.10);
-        } else {
-            cairo_set_source_rgb(cr, 0.50, 0.50, 0.54);
-        }
+        PuntaRGB tCol = c->is_active ? tc->wm_title_text_active : tc->wm_title_text_inactive;
+        cairo_set_source_rgb(cr, tCol.r, tCol.g, tCol.b);
         cairo_move_to(cr, text_x, text_y);
         cairo_show_text(cr, title);
         cairo_restore(cr);
     }
 
-    /* 5. Butonlar */
-    cairo_set_line_width(cr, 1.2);
-
+    /* 5. Modern yumuşak kenarlıklı düz pencere düğmeleri */
     double by = ((TITLEBAR_HEIGHT - BUTTON_SIZE) / 2.0) + 0.5;
-    double alpha = c->is_active ? 1.0 : 0.35;
+    PuntaRGB bFill   = c->is_active ? tc->wm_btn_fill_active   : tc->wm_btn_fill_inactive;
+    PuntaRGB bStroke = c->is_active ? tc->wm_btn_border_active : tc->wm_btn_border_inactive;
+    PuntaRGB bInk    = c->is_active ? tc->wm_btn_ink_active    : tc->wm_btn_ink_inactive;
+    double   bRad    = tc->wm_btn_radius;
 
     /* Kapatma (Sol) */
     double bx = BUTTON_MARGIN + 0.5;
-    cairo_set_source_rgba(cr, 0.15, 0.15, 0.18, alpha);
-    cairo_rectangle(cr, bx, by, BUTTON_SIZE, BUTTON_SIZE);
-    cairo_stroke(cr);
-    /* İç parlak kenar */
-    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, alpha * 0.5);
-    cairo_rectangle(cr, bx + 1.5, by + 1.5, BUTTON_SIZE - 3.0, BUTTON_SIZE - 3.0);
+    draw_rounded_rect(cr, bx, by, BUTTON_SIZE, BUTTON_SIZE, bRad);
+    cairo_set_source_rgb(cr, bFill.r, bFill.g, bFill.b);
+    cairo_fill_preserve(cr);
+    cairo_set_source_rgb(cr, bStroke.r, bStroke.g, bStroke.b);
+    cairo_set_line_width(cr, 1.0);
     cairo_stroke(cr);
 
     /* Minimize (Sağdan 3.) */
     double mx = fw - (BUTTON_MARGIN + 3 * BUTTON_SIZE + 12.0) + 0.5;
-    cairo_set_source_rgba(cr, 0.15, 0.15, 0.18, alpha);
-    cairo_rectangle(cr, mx, by, BUTTON_SIZE, BUTTON_SIZE);
+    draw_rounded_rect(cr, mx, by, BUTTON_SIZE, BUTTON_SIZE, bRad);
+    cairo_set_source_rgb(cr, bFill.r, bFill.g, bFill.b);
+    cairo_fill_preserve(cr);
+    cairo_set_source_rgb(cr, bStroke.r, bStroke.g, bStroke.b);
+    cairo_set_line_width(cr, 1.0);
     cairo_stroke(cr);
-    cairo_set_line_width(cr, 1.8);
-    cairo_move_to(cr, mx + 3.0, by + BUTTON_SIZE - 4.0);
-    cairo_line_to(cr, mx + BUTTON_SIZE - 3.0, by + BUTTON_SIZE - 4.0);
+    cairo_set_source_rgb(cr, bInk.r, bInk.g, bInk.b);
+    cairo_set_line_width(cr, 1.4);
+    cairo_move_to(cr, mx + 3.5, by + BUTTON_SIZE - 4.0);
+    cairo_line_to(cr, mx + BUTTON_SIZE - 3.5, by + BUTTON_SIZE - 4.0);
     cairo_stroke(cr);
-    cairo_set_line_width(cr, 1.2);
 
     /* Zoom (Sağdan 2.) */
     double zx = fw - (BUTTON_MARGIN + 2 * BUTTON_SIZE + 6.0) + 0.5;
-    cairo_set_source_rgba(cr, 0.15, 0.15, 0.18, alpha);
-    cairo_rectangle(cr, zx, by, BUTTON_SIZE, BUTTON_SIZE);
+    draw_rounded_rect(cr, zx, by, BUTTON_SIZE, BUTTON_SIZE, bRad);
+    cairo_set_source_rgb(cr, bFill.r, bFill.g, bFill.b);
+    cairo_fill_preserve(cr);
+    cairo_set_source_rgb(cr, bStroke.r, bStroke.g, bStroke.b);
+    cairo_set_line_width(cr, 1.0);
     cairo_stroke(cr);
+    cairo_set_source_rgb(cr, bInk.r, bInk.g, bInk.b);
     cairo_rectangle(cr, zx + 3.5, by + 3.5, BUTTON_SIZE - 7.0, BUTTON_SIZE - 7.0);
     cairo_stroke(cr);
 
     /* WindowShade (En Sağ) */
     double sx = fw - (BUTTON_MARGIN + BUTTON_SIZE) + 0.5;
-    cairo_set_source_rgba(cr, 0.15, 0.15, 0.18, alpha);
-    cairo_rectangle(cr, sx, by, BUTTON_SIZE, BUTTON_SIZE);
-    cairo_stroke(cr);
+    draw_rounded_rect(cr, sx, by, BUTTON_SIZE, BUTTON_SIZE, bRad);
+    cairo_set_source_rgb(cr, bFill.r, bFill.g, bFill.b);
+    cairo_fill_preserve(cr);
+    cairo_set_source_rgb(cr, bStroke.r, bStroke.g, bStroke.b);
     cairo_set_line_width(cr, 1.0);
-    cairo_move_to(cr, sx + 2.5, by + 4.5);
-    cairo_line_to(cr, sx + BUTTON_SIZE - 2.5, by + 4.5);
-    cairo_move_to(cr, sx + 2.5, by + BUTTON_SIZE - 4.5);
-    cairo_line_to(cr, sx + BUTTON_SIZE - 2.5, by + BUTTON_SIZE - 4.5);
+    cairo_stroke(cr);
+    cairo_set_source_rgb(cr, bInk.r, bInk.g, bInk.b);
+    cairo_move_to(cr, sx + 3.0, by + 4.5);
+    cairo_line_to(cr, sx + BUTTON_SIZE - 3.0, by + 4.5);
+    cairo_move_to(cr, sx + 3.0, by + BUTTON_SIZE - 4.5);
+    cairo_line_to(cr, sx + BUTTON_SIZE - 3.0, by + BUTTON_SIZE - 4.5);
     cairo_stroke(cr);
 
     /* 6. Grow Box (Sağ Alt Köşe) */

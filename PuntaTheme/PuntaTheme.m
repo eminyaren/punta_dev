@@ -1,6 +1,7 @@
 #import "PuntaTheme.h"
 #import "../PuntaKit/PuntaScreen.h"
 #import "../PuntaKit/PuntaLocalize.h"
+#import "../PuntaKit/PuntaThemeTokens.h"
 #import <objc/runtime.h>
 #include <unistd.h>
 
@@ -746,6 +747,165 @@ static NSBezierPath *puntaRoundedRectPath(NSRect r, CGFloat rad)
 
 @end
 
+@interface NSCell (PuntaFlatControls)
+- (void) punta_cellDrawWithFrame: (NSRect)cellFrame inView: (NSView *)controlView;
+@end
+
+@implementation NSCell (PuntaFlatControls)
+- (void) punta_cellDrawWithFrame: (NSRect)cellFrame inView: (NSView *)controlView
+{
+    if (![self isKindOfClass: [NSButtonCell class]]) {
+        [self punta_cellDrawWithFrame: cellFrame inView: controlView];
+        return;
+    }
+
+    /* 1. Flat modern NSPopUpButtonCell (single title + crisp chevron-down, no 90s hooked arrow) */
+    if ([self isKindOfClass: [NSPopUpButtonCell class]]) {
+        NSPopUpButtonCell *pc = (NSPopUpButtonCell *)self;
+        NSRect r = NSInsetRect(cellFrame, 1.0, 1.0);
+        if (r.size.width < 6.0 || r.size.height < 6.0) r = cellFrame;
+        NSBezierPath *bg = puntaRoundedRectPath(r, PUNTA_RADIUS_CONTROL);
+        BOOL enabled = [pc isEnabled];
+        BOOL pressed = [pc isHighlighted];
+
+        NSColor *fill = !enabled ? puntaColorToolbarBg()
+                      : pressed  ? puntaColorControlPressedBg()
+                                 : puntaColorControlBg();
+        [fill setFill];
+        [bg fill];
+        [(enabled ? puntaColorBorder() : puntaColorHairline()) setStroke];
+        [bg setLineWidth: 1.0];
+        [bg stroke];
+
+        NSMenuItem *sel = [pc selectedItem];
+        NSString *title = sel ? [sel title] : [pc stringValue];
+        NSColor *fg = enabled ? puntaColorTextPrimary() : puntaColorTextDisabled();
+        if (title && [title length] > 0) {
+            NSFont *f = [pc font] ? [pc font] : [NSFont systemFontOfSize: 12.0];
+            NSMutableParagraphStyle *ps = [[[NSMutableParagraphStyle alloc] init] autorelease];
+            [ps setLineBreakMode: NSLineBreakByTruncatingTail];
+            NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
+                f, NSFontAttributeName,
+                fg, NSForegroundColorAttributeName,
+                ps, NSParagraphStyleAttributeName, nil];
+            NSSize sz = [title sizeWithAttributes: attrs];
+            CGFloat tx = cellFrame.origin.x + 8.0;
+            CGFloat ty = cellFrame.origin.y + floor((cellFrame.size.height - sz.height) * 0.5);
+            CGFloat maxW = MAX(10.0, cellFrame.size.width - 28.0);
+            [title drawInRect: NSMakeRect(tx, ty, maxW, sz.height + 2.0) withAttributes: attrs];
+        }
+
+        BOOL flipped = [controlView isFlipped];
+        CGFloat cx = NSMaxX(cellFrame) - 12.0;
+        CGFloat cy = NSMidY(cellFrame);
+        CGFloat dy = flipped ? 2.5 : -2.5;
+        NSBezierPath *chev = [NSBezierPath bezierPath];
+        [chev setLineWidth: 1.5];
+        [chev setLineCapStyle: NSRoundLineCapStyle];
+        [chev setLineJoinStyle: NSRoundLineJoinStyle];
+        [chev moveToPoint: NSMakePoint(cx - 3.5, cy - dy)];
+        [chev lineToPoint: NSMakePoint(cx,       cy + dy)];
+        [chev lineToPoint: NSMakePoint(cx + 3.5, cy - dy)];
+        [(enabled ? puntaColorTextSecondary() : puntaColorTextDisabled()) setStroke];
+        [chev stroke];
+        return;
+    }
+
+    /* 2. Flat modern NSSwitchButton (checkbox) and NSRadioButton */
+    NSButtonCell *bc = (NSButtonCell *)self;
+    BOOL isSwitch = NO;
+    BOOL isRadio = NO;
+    if (![bc isBordered]) {
+        NSString *in1 = [[bc image] name];
+        NSString *in2 = [[bc alternateImage] name];
+        if ((in1 && [in1 rangeOfString: @"Switch"].location != NSNotFound) ||
+            (in2 && [in2 rangeOfString: @"Switch"].location != NSNotFound)) {
+            isSwitch = YES;
+        } else if ((in1 && [in1 rangeOfString: @"Radio"].location != NSNotFound) ||
+                   (in2 && [in2 rangeOfString: @"Radio"].location != NSNotFound)) {
+            isRadio = YES;
+        }
+    }
+    if (!isSwitch && !isRadio) {
+        [self punta_cellDrawWithFrame: cellFrame inView: controlView];
+        return;
+    }
+
+    BOOL enabled = [bc isEnabled];
+    BOOL on = ([bc state] == NSOnState);
+    BOOL flipped = [controlView isFlipped];
+    CGFloat boxSz = 14.0;
+    CGFloat bx = cellFrame.origin.x + 2.0;
+    CGFloat by = cellFrame.origin.y + floor((cellFrame.size.height - boxSz) * 0.5);
+    NSRect boxR = NSMakeRect(bx, by, boxSz, boxSz);
+    NSColor *accent = puntaThemeAccentColor(1.0);
+
+    if (isSwitch) {
+        NSBezierPath *bp = puntaRoundedRectPath(boxR, 3.0);
+        if (on && enabled) {
+            [accent setFill];
+            [bp fill];
+            [[accent shadowWithLevel: 0.15] setStroke];
+        } else {
+            [(enabled ? puntaColorControlBg() : puntaColorToolbarBg()) setFill];
+            [bp fill];
+            [(enabled ? puntaColorBorder() : puntaColorHairline()) setStroke];
+        }
+        [bp setLineWidth: 1.0];
+        [bp stroke];
+
+        if (on) {
+            NSColor *chk = enabled ? puntaContrastTextColor(accent) : puntaColorTextDisabled();
+            [chk setStroke];
+            NSBezierPath *ck = [NSBezierPath bezierPath];
+            [ck setLineWidth: 1.8];
+            [ck setLineCapStyle: NSRoundLineCapStyle];
+            [ck setLineJoinStyle: NSRoundLineJoinStyle];
+            if (flipped) {
+                [ck moveToPoint: NSMakePoint(bx + 3.2, by + 7.2)];
+                [ck lineToPoint: NSMakePoint(bx + 6.0, by + 10.2)];
+                [ck lineToPoint: NSMakePoint(bx + 10.8, by + 4.2)];
+            } else {
+                [ck moveToPoint: NSMakePoint(bx + 3.2, by + 6.8)];
+                [ck lineToPoint: NSMakePoint(bx + 6.0, by + 3.8)];
+                [ck lineToPoint: NSMakePoint(bx + 10.8, by + 9.8)];
+            }
+            [ck stroke];
+        }
+    } else {
+        NSBezierPath *bp = [NSBezierPath bezierPathWithOvalInRect: boxR];
+        if (on && enabled) {
+            [accent setFill];
+            [bp fill];
+            [[accent shadowWithLevel: 0.15] setStroke];
+        } else {
+            [(enabled ? puntaColorControlBg() : puntaColorToolbarBg()) setFill];
+            [bp fill];
+            [(enabled ? puntaColorBorder() : puntaColorHairline()) setStroke];
+        }
+        [bp setLineWidth: 1.0];
+        [bp stroke];
+        if (on) {
+            NSColor *dot = enabled ? puntaContrastTextColor(accent) : puntaColorTextDisabled();
+            [dot setFill];
+            [[NSBezierPath bezierPathWithOvalInRect: NSInsetRect(boxR, 4.0, 4.0)] fill];
+        }
+    }
+
+    NSString *title = [bc title];
+    if (title && [title length] > 0) {
+        NSFont *f = [bc font] ? [bc font] : [NSFont systemFontOfSize: 12.0];
+        NSColor *fg = enabled ? puntaColorTextPrimary() : puntaColorTextDisabled();
+        NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
+            f, NSFontAttributeName, fg, NSForegroundColorAttributeName, nil];
+        NSSize sz = [title sizeWithAttributes: attrs];
+        CGFloat tx = bx + boxSz + 6.0;
+        CGFloat ty = cellFrame.origin.y + floor((cellFrame.size.height - sz.height) * 0.5);
+        [title drawAtPoint: NSMakePoint(tx, ty) withAttributes: attrs];
+    }
+}
+@end
+
 @interface NSSliderCell (PuntaSliderTheme)
 - (void) punta_drawBarInside: (NSRect)rect flipped: (BOOL)flipped;
 - (void) punta_drawKnob: (NSRect)knobRect;
@@ -778,10 +938,10 @@ static NSBezierPath *puntaRoundedRectPath(NSRect r, CGFloat rad)
         if (fillW > 2.0) {
             NSRect fillR = NSMakeRect(trackX, trackY, fillW, trackH);
             NSBezierPath *fp = [NSBezierPath bezierPathWithRoundedRect: fillR xRadius: 3.0 yRadius: 3.0];
-            [[NSColor colorWithCalibratedRed: 0.24 green: 0.48 blue: 0.80 alpha: 1.0] setFill];
+            [puntaThemeAccentColor(1.0) setFill];
             [fp fill];
         }
-        [[NSColor colorWithCalibratedWhite: 0.45 alpha: 1.0] setStroke];
+        [puntaColorBorder() setStroke];
         [tp setLineWidth: 1.0];
         [tp stroke];
     } else {
@@ -800,10 +960,10 @@ static NSBezierPath *puntaRoundedRectPath(NSRect r, CGFloat rad)
             CGFloat fy = flipped ? (trackY + trackH - fillH) : trackY;
             NSRect fillR = NSMakeRect(trackX, fy, trackW, fillH);
             NSBezierPath *fp = [NSBezierPath bezierPathWithRoundedRect: fillR xRadius: 3.0 yRadius: 3.0];
-            [[NSColor colorWithCalibratedRed: 0.24 green: 0.48 blue: 0.80 alpha: 1.0] setFill];
+            [puntaThemeAccentColor(1.0) setFill];
             [fp fill];
         }
-        [[NSColor colorWithCalibratedWhite: 0.45 alpha: 1.0] setStroke];
+        [puntaColorBorder() setStroke];
         [tp setLineWidth: 1.0];
         [tp stroke];
     }
@@ -1014,6 +1174,11 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
         Method newSKnob  = class_getInstanceMethod([NSSliderCell class], @selector(punta_drawKnob:));
         if (origSKnob && newSKnob) {
             method_exchangeImplementations(origSKnob, newSKnob);
+        }
+        Method origCellDraw = class_getInstanceMethod([NSCell class], @selector(drawWithFrame:inView:));
+        Method newCellDraw  = class_getInstanceMethod([NSCell class], @selector(punta_cellDrawWithFrame:inView:));
+        if (origCellDraw && newCellDraw) {
+            method_exchangeImplementations(origCellDraw, newCellDraw);
         }
         Method origOrd = class_getInstanceMethod([NSWindow class], @selector(orderWindow:relativeTo:));
         Method newOrd  = class_getInstanceMethod([NSWindow class], @selector(punta_orderWindow:relativeTo:));
@@ -1838,31 +2003,21 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
     if (state == GSThemeHighlightedState || state == GSThemeSelectedState) {
         [puntaThemeAccentColor(0.14) setFill];
     } else {
-        [[NSColor colorWithCalibratedRed: 0.941 green: 0.941 blue: 0.957 alpha: 1.0] setFill];
+        [puntaColorTableHeaderBg() setFill];
     }
     NSRectFill(cellFrame);
 
-    /* Subtle flat bottom and right hairlines */
+    /* Subtle flat bottom and right hairlines (NSTableHeaderCell draws its own text once) */
     BOOL flipped = [controlView isFlipped];
     CGFloat botY = flipped ? (NSMaxY(cellFrame) - 1.0) : cellFrame.origin.y;
-    [[NSColor colorWithCalibratedRed: 0.845 green: 0.845 blue: 0.878 alpha: 1.0] setFill];
+    [puntaColorHairline() setFill];
     NSRectFill(NSMakeRect(cellFrame.origin.x, botY, cellFrame.size.width, 1.0));
     NSRectFill(NSMakeRect(NSMaxX(cellFrame) - 1.0, cellFrame.origin.y + 3.0, 1.0, MAX(0.0, cellFrame.size.height - 6.0)));
 
-    NSString *title = [cell stringValue];
-    if (title && [title length] > 0) {
-        NSColor *fg = (state == GSThemeHighlightedState || state == GSThemeSelectedState)
-            ? puntaThemeAccentColor(1.0)
-            : [NSColor colorWithCalibratedRed: 0.30 green: 0.30 blue: 0.36 alpha: 1.0];
-        NSFont *font = [NSFont boldSystemFontOfSize: 11.0];
-        NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
-            font, NSFontAttributeName,
-            fg, NSForegroundColorAttributeName, nil];
-        NSSize sz = [title sizeWithAttributes: attrs];
-        CGFloat x = cellFrame.origin.x + 6.0;
-        CGFloat y = cellFrame.origin.y + floor((cellFrame.size.height - sz.height) * 0.5);
-        [title drawAtPoint: NSMakePoint(x, y) withAttributes: attrs];
-    }
+    /* Ensure the header cell's single title draws in crisp dark secondary ink (never invisible white) */
+    [cell setTextColor: (state == GSThemeHighlightedState || state == GSThemeSelectedState)
+        ? puntaThemeAccentColor(1.0) : puntaColorTextSecondary()];
+    [cell setFont: [NSFont boldSystemFontOfSize: 11.0]];
 }
 
 - (void) drawTabViewBezelRect: (NSRect)aRect
@@ -1870,10 +2025,10 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
                        inView: (NSView *)view
 {
     NSRect r = NSInsetRect(aRect, 0.5, 0.5);
-    NSBezierPath *box = puntaRoundedRectPath(r, 4.0);
-    [[NSColor colorWithCalibratedRed: 0.965 green: 0.965 blue: 0.975 alpha: 1.0] setFill];
+    NSBezierPath *box = puntaRoundedRectPath(r, PUNTA_RADIUS_CARD);
+    [puntaColorSurfaceBg() setFill];
     [box fill];
-    [[NSColor colorWithCalibratedRed: 0.78 green: 0.78 blue: 0.82 alpha: 1.0] setStroke];
+    [puntaColorBorder() setStroke];
     [box setLineWidth: 1.0];
     [box stroke];
 }
@@ -1896,8 +2051,8 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
     NSRect bounds = [tv bounds];
     NSRect bgRect = [self tabViewBackgroundRectForBounds: bounds tabViewType: type];
 
-    /* Cleanly repaint background behind the tab strip to erase default slanted tab chrome */
-    [[NSColor windowBackgroundColor] setFill];
+    /* Erase default slanted tab chrome */
+    [puntaColorWindowBg() setFill];
     NSRectFill(bounds);
 
     /* Flat modern content card */
@@ -1906,45 +2061,61 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
     NSColor *accent = puntaThemeAccentColor(1.0);
     BOOL flipped = [tv isFlipped];
     NSUInteger i, count = [items count];
+    CGFloat prevMaxX = bgRect.origin.x + 2.0;
+
     for (i = 0; i < count; i++) {
         NSTabViewItem *it = [items objectAtIndex: i];
         NSRect tr = [it _tabRect];
         if (tr.size.width <= 2.0 || tr.size.height <= 2.0) continue;
 
+        /* Expand into GNUstep's reserved side-cap space so short labels like "Ağ" have generous padding */
+        NSString *lbl = [it label] ? [it label] : @"";
         BOOL isSel = (it == item);
-        NSRect tabR = NSInsetRect(tr, 1.0, 0.0);
+        NSFont *f = isSel ? [NSFont boldSystemFontOfSize: 11.5] : [NSFont systemFontOfSize: 11.5];
+        NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
+            f, NSFontAttributeName,
+            (isSel ? puntaColorTextPrimary() : puntaColorTextSecondary()), NSForegroundColorAttributeName, nil];
+        NSSize sz = [lbl sizeWithAttributes: attrs];
+
+        CGFloat wantW = MAX(tr.size.width + 14.0, sz.width + 22.0);
+        CGFloat x0 = floor(NSMidX(tr) - wantW * 0.5);
+        if (x0 < prevMaxX + 3.0) x0 = prevMaxX + 3.0;
+        CGFloat tabH = MAX(tr.size.height, 22.0);
+        CGFloat tabY = flipped ? (NSMinY(bgRect) - tabH + 1.0) : (NSMaxY(bgRect) - 1.0);
+        /* Clamp strictly inside bounds so the top 2px accent bar is NEVER clipped */
+        if (flipped && tabY < NSMinY(bounds)) {
+            tabH -= (NSMinY(bounds) - tabY);
+            tabY = NSMinY(bounds);
+        } else if (!flipped && tabY + tabH > NSMaxY(bounds)) {
+            tabH = NSMaxY(bounds) - tabY;
+        }
+        NSRect tabR = NSMakeRect(x0, tabY, wantW, tabH);
+        prevMaxX = NSMaxX(tabR);
+
         if (isSel) {
-            [[NSColor colorWithCalibratedRed: 0.965 green: 0.965 blue: 0.975 alpha: 1.0] setFill];
+            [puntaColorSurfaceBg() setFill];
             NSRectFill(tabR);
-            /* Crisp 1px top/side hairline + 2px live accent bar on active tab */
-            [[NSColor colorWithCalibratedRed: 0.78 green: 0.78 blue: 0.82 alpha: 1.0] setFill];
+            [puntaColorBorder() setFill];
             NSRectFill(NSMakeRect(NSMinX(tabR), NSMinY(tabR), 1.0, tabR.size.height));
             NSRectFill(NSMakeRect(NSMaxX(tabR) - 1.0, NSMinY(tabR), 1.0, tabR.size.height));
             [accent setFill];
             CGFloat barY = flipped ? NSMinY(tabR) : (NSMaxY(tabR) - 2.0);
             NSRectFill(NSMakeRect(NSMinX(tabR), barY, tabR.size.width, 2.0));
-            /* Seamlessly cover content box top line under active tab */
-            [[NSColor colorWithCalibratedRed: 0.965 green: 0.965 blue: 0.975 alpha: 1.0] setFill];
-            CGFloat seamY = flipped ? (NSMaxY(tabR) - 1.0) : (NSMinY(tabR) - 1.0);
+            /* Seamlessly merge active tab into content card */
+            [puntaColorSurfaceBg() setFill];
+            CGFloat seamY = flipped ? (NSMaxY(tabR) - 1.5) : (NSMinY(tabR) - 1.5);
             NSRectFill(NSMakeRect(NSMinX(tabR) + 1.0, seamY, MAX(0.0, tabR.size.width - 2.0), 3.0));
         } else {
-            [[NSColor colorWithCalibratedRed: 0.90 green: 0.90 blue: 0.925 alpha: 1.0] setFill];
-            NSRectFill(NSInsetRect(tabR, 0.0, 1.0));
-            [[NSColor colorWithCalibratedRed: 0.82 green: 0.82 blue: 0.86 alpha: 1.0] set];
-            NSFrameRectWithWidth(NSInsetRect(tabR, 0.0, 1.0), 1.0);
+            NSRect inR = NSMakeRect(tabR.origin.x, flipped ? (tabR.origin.y + 2.0) : tabR.origin.y, tabR.size.width, MAX(12.0, tabR.size.height - 2.0));
+            [puntaColorTabInactiveBg() setFill];
+            NSRectFill(inR);
+            [puntaColorHairline() set];
+            NSFrameRectWithWidth(inR, 1.0);
         }
 
-        NSString *lbl = [it label];
-        if (lbl && [lbl length] > 0) {
-            NSFont *f = isSel ? [NSFont boldSystemFontOfSize: 11.5] : [NSFont systemFontOfSize: 11.5];
-            NSColor *fg = isSel
-                ? [NSColor colorWithCalibratedRed: 0.14 green: 0.14 blue: 0.18 alpha: 1.0]
-                : [NSColor colorWithCalibratedRed: 0.36 green: 0.36 blue: 0.42 alpha: 1.0];
-            NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
-                f, NSFontAttributeName, fg, NSForegroundColorAttributeName, nil];
-            NSSize sz = [lbl sizeWithAttributes: attrs];
+        if ([lbl length] > 0) {
             CGFloat lx = NSMinX(tabR) + floor((tabR.size.width - sz.width) * 0.5);
-            CGFloat ly = NSMinY(tabR) + floor((tabR.size.height - sz.height) * 0.5);
+            CGFloat ly = NSMinY(tabR) + floor((tabR.size.height - sz.height) * 0.5) + (isSel ? 1.0 : 0.0);
             [lbl drawAtPoint: NSMakePoint(lx, ly) withAttributes: attrs];
         }
     }

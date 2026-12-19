@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "../PuntaKit/PuntaKit.h"
+#import "../PuntaKit/PuntaToolbar.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -1715,12 +1716,12 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
 {
     NSRect b = [self bounds];
 
-    /* Sekme barı arka planı */
-    [[NSColor colorWithCalibratedRed: 0.85 green: 0.85 blue: 0.89 alpha: 1.0] set];
+    /* Sekme barı arka planı (Flat-Platinum) */
+    [puntaColorTabBarBg() setFill];
     NSRectFill(b);
 
-    /* Alt sınır */
-    [[NSColor colorWithCalibratedRed: 0.52 green: 0.52 blue: 0.58 alpha: 1.0] set];
+    /* Alt ince ayırıcı */
+    [puntaColorHairline() setFill];
     NSRectFill(NSMakeRect(0.0, 0.0, b.size.width, 1.0));
 
     CGFloat tw = [self _tabWidth];
@@ -1728,13 +1729,11 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
 
     NSDictionary *activeAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
         [NSFont boldSystemFontOfSize: 11.0], NSFontAttributeName,
-        [NSColor colorWithCalibratedRed: 0.10 green: 0.10 blue: 0.14 alpha: 1.0],
-            NSForegroundColorAttributeName,
+        puntaColorTextPrimary(), NSForegroundColorAttributeName,
         nil];
     NSDictionary *idleAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
         [NSFont systemFontOfSize: 11.0], NSFontAttributeName,
-        [NSColor colorWithCalibratedRed: 0.35 green: 0.35 blue: 0.40 alpha: 1.0],
-            NSForegroundColorAttributeName,
+        puntaColorTextSecondary(), NSForegroundColorAttributeName,
         nil];
 
     for (i = 0; i < count; i++) {
@@ -1743,23 +1742,23 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
         NSRect tr = NSMakeRect(x, 1.0, tw, b.size.height - 3.0);
 
         if (i == activeIndex) {
-            [[NSColor colorWithCalibratedRed: 0.98 green: 0.98 blue: 1.00 alpha: 1.0] set];
+            [puntaColorSurfaceBg() setFill];
             NSRectFill(NSMakeRect(tr.origin.x, 0.0, tr.size.width, tr.size.height + 1.0));
-            [[NSColor colorWithCalibratedRed: 0.45 green: 0.45 blue: 0.52 alpha: 1.0] set];
-            NSFrameRect(tr);
-            /* Alt çizgiyi sil ki aktif sekme sayfayla birleşsin */
-            [[NSColor colorWithCalibratedRed: 0.98 green: 0.98 blue: 1.00 alpha: 1.0] set];
-            NSRectFill(NSMakeRect(tr.origin.x + 1.0, 0.0, tr.size.width - 2.0, 2.0));
+            [puntaColorBorder() setFill];
+            NSRectFill(NSMakeRect(tr.origin.x, 0.0, 1.0, tr.size.height + 1.0));
+            NSRectFill(NSMakeRect(NSMaxX(tr) - 1.0, 0.0, 1.0, tr.size.height + 1.0));
+            [puntaAccentColor(1.0) setFill];
+            NSRectFill(NSMakeRect(tr.origin.x, NSMaxY(tr) - 1.0, tr.size.width, 2.0));
         } else {
-            [[NSColor colorWithCalibratedRed: 0.89 green: 0.89 blue: 0.93 alpha: 1.0] set];
+            [puntaColorTabInactiveBg() setFill];
             NSRectFill(tr);
-            [[NSColor colorWithCalibratedRed: 0.62 green: 0.62 blue: 0.68 alpha: 1.0] set];
-            NSFrameRect(tr);
+            [puntaColorHairline() set];
+            NSFrameRectWithWidth(tr, 1.0);
         }
 
         /* Sekme başlığı */
         NSString *t = [wv currentTitle];
-        if (!t || [t length] == 0) t = @"Yeni Sekme";
+        if (!t || [t length] == 0) t = PUNTAL(@"New Tab", @"New Tab");
         NSString *prefix = @"";
         if ([wv isPrivate]) prefix = @"[P] ";
         if ([wv isMuted])   prefix = [prefix stringByAppendingString: @"[M] "];
@@ -1770,22 +1769,22 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
         NSDictionary *attrs = (i == activeIndex) ? activeAttrs : idleAttrs;
         [fullT drawAtPoint: NSMakePoint(x + 8.0, 6.0) withAttributes: attrs];
 
-        /* Kapatma 'x' simgesi */
-        [@"x" drawAtPoint: NSMakePoint(x + tw - 14.0, 6.0) withAttributes: idleAttrs];
+        /* Kapatma '×' simgesi */
+        [@"×" drawAtPoint: NSMakePoint(x + tw - 14.0, 6.0) withAttributes: idleAttrs];
     }
 
     /* Yeni Sekme '+' Butonu */
     CGFloat plusX = 4.0 + (count * (tw + 2.0)) + 2.0;
     NSRect plusRect = NSMakeRect(plusX, 3.0, 22.0, b.size.height - 6.0);
-    [[NSColor colorWithCalibratedRed: 0.93 green: 0.93 blue: 0.96 alpha: 1.0] set];
+    [puntaColorTabInactiveBg() setFill];
     NSRectFill(plusRect);
-    [[NSColor colorWithCalibratedRed: 0.55 green: 0.55 blue: 0.60 alpha: 1.0] set];
-    NSFrameRect(plusRect);
+    [puntaColorHairline() set];
+    NSFrameRectWithWidth(plusRect, 1.0);
     [@"+" drawAtPoint: NSMakePoint(plusX + 7.0, 5.0) withAttributes: activeAttrs];
 
-    /* İnce Mavi Sayfa Yükleme İlerleme Çubuğu */
+    /* İnce Canlı Vurgu Renkli Sayfa Yükleme İlerleme Çubuğu */
     if (progress > 0.01 && progress < 0.99) {
-        [[NSColor colorWithCalibratedRed: 0.22 green: 0.46 blue: 0.82 alpha: 1.0] set];
+        [puntaAccentColor(1.0) setFill];
         NSRectFill(NSMakeRect(0.0, 0.0, b.size.width * (CGFloat)progress, 2.5));
     }
 }
@@ -1894,21 +1893,41 @@ static NSColor *puntaWebAccentColor(void)
 - (void) drawRect: (NSRect)dirty
 {
     NSRect b = [self bounds];
-    NSRect pill = NSInsetRect(b, 1.0, 1.0);
+    NSRect pill = NSInsetRect(b, 0.5, 0.5);
     if (pressed) {
-        [[NSColor colorWithCalibratedWhite: 0.80 alpha: 1.0] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect: pill xRadius: 5.0 yRadius: 5.0] fill];
-    } else {
-        [[NSColor colorWithCalibratedWhite: 0.96 alpha: 1.0] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect: pill xRadius: 5.0 yRadius: 5.0] fill];
-        [[NSColor colorWithCalibratedWhite: 0.78 alpha: 1.0] setStroke];
-        NSBezierPath *bd = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(pill, 0.5, 0.5) xRadius: 5.0 yRadius: 5.0];
-        [bd setLineWidth: 1.0];
-        [bd stroke];
+        NSBezierPath *bg = _puntaRoundRect(pill, PUNTA_RADIUS_CONTROL);
+        [puntaColorControlPressedBg() setFill];
+        [bg fill];
+        [puntaColorBorder() setStroke];
+        [bg setLineWidth: 1.0];
+        [bg stroke];
     }
 
     CGFloat cx = NSMidX(b), cy = NSMidY(b);
-    NSColor *fg = [NSColor colorWithCalibratedWhite: 0.18 alpha: 1.0];
+    NSColor *fg = puntaColorTextPrimary();
+    NSString *lucideName = nil;
+    if (kind == PuntaWebBtnBack)         lucideName = @"back";
+    else if (kind == PuntaWebBtnForward) lucideName = @"forward";
+    else if (kind == PuntaWebBtnReload)  lucideName = @"reload";
+    else if (kind == PuntaWebBtnStop)    lucideName = @"stop";
+    else if (kind == PuntaWebBtnHome)    lucideName = @"home";
+    else if (kind == PuntaWebBtnStarEmpty) lucideName = @"star";
+    else if (kind == PuntaWebBtnDownloads && dlActiveCount <= 0) lucideName = @"downloads";
+
+    if (lucideName) {
+        NSFont *lf = puntaLucideFont(15.0);
+        NSString *g = lf ? puntaLucideGlyph(lucideName) : nil;
+        if (g) {
+            NSDictionary *ga = [NSDictionary dictionaryWithObjectsAndKeys:
+                lf, NSFontAttributeName, fg, NSForegroundColorAttributeName, nil];
+            NSSize gsz = [g sizeWithAttributes: ga];
+            [g drawAtPoint: NSMakePoint(floor((b.size.width - gsz.width) * 0.5),
+                                        floor((b.size.height - gsz.height) * 0.5))
+            withAttributes: ga];
+            return;
+        }
+    }
+
     [fg setStroke];
     [fg setFill];
 

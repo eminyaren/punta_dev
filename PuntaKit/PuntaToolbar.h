@@ -2,6 +2,7 @@
 #define PUNTA_TOOLBAR_H
 
 #import <AppKit/AppKit.h>
+#import "PuntaThemeTokens.h"
 #import "PuntaTextFit.h"
 #include <stdio.h>
 #include <math.h>
@@ -9,50 +10,8 @@
 /* ============================================================================
  * Punta OS Flat-Platinum Unified Toolbar, Vector Icons & Status Bar API
  *
- * Provides the single system-wide visual language across all Punta* apps,
- * PuntaSettings, 14 Control Panel panes, and SDK templates:
- *   - Live user-configurable accent color (reads PuntaDesktopColor)
- *   - Crisp 1.75 px monochrome vector icons
- *   - Unified 36 px flat toolbar (PuntaToolbarView)
- *   - Flat borderless/hover iconic buttons, primary accent buttons, subtle pills
- *   - Standard 24 px bottom status bar (PuntaStatusBarView) with hover tooltips
+ * Built on PuntaThemeTokens.h so future system themes apply automatically.
  * ============================================================================ */
-
-#define PUNTA_TOOLBAR_HEIGHT   36.0
-#define PUNTA_STATUSBAR_HEIGHT 24.0
-#define PUNTA_BTN_HEIGHT       26.0
-
-/* Live user-selected accent color (matches PuntaTheme's PuntaDesktopColor clamping) */
-static inline NSColor *puntaAccentColor(CGFloat alpha)
-{
-    NSString *hex = [[NSUserDefaults standardUserDefaults] stringForKey: @"PuntaDesktopColor"];
-    if (!hex || ![hex hasPrefix: @"#"] || [hex length] != 7) {
-        return [NSColor colorWithCalibratedRed: 0.18 green: 0.36 blue: 0.36 alpha: alpha];
-    }
-    unsigned int ri = 0, gi = 0, bi = 0;
-    sscanf([hex UTF8String] + 1, "%02x%02x%02x", &ri, &gi, &bi);
-    CGFloat r = ri / 255.0, g = gi / 255.0, b = bi / 255.0;
-    CGFloat lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    if (lum > 0.62) {
-        CGFloat k = 0.58 / lum;
-        r *= k; g *= k; b *= k;
-    } else if (lum < 0.15) {
-        r += 0.12; g += 0.12; b += 0.15;
-    }
-    return [NSColor colorWithCalibratedRed: r green: g blue: b alpha: alpha];
-}
-
-/* Automatic high-contrast foreground color (white or dark ink) for a given background */
-static inline NSColor *puntaContrastTextColor(NSColor *bg)
-{
-    NSColor *rgb = [bg colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
-    if (!rgb) return [NSColor whiteColor];
-    CGFloat lum = 0.299 * [rgb redComponent] + 0.587 * [rgb greenComponent] + 0.114 * [rgb blueComponent];
-    if (lum < 0.55) {
-        return [NSColor whiteColor];
-    }
-    return [NSColor colorWithCalibratedRed: 0.10 green: 0.10 blue: 0.14 alpha: 1.0];
-}
 
 static inline NSBezierPath *_puntaRoundRect(NSRect r, CGFloat rad)
 {
@@ -445,31 +404,27 @@ typedef enum {
         [bg stroke];
         fg = enabled ? accent : [NSColor colorWithCalibratedWhite: 0.55 alpha: 1.0];
     } else if (_btnStyle == PuntaToolbarBtnSubtle) {
-        NSColor *fill = !enabled ? [NSColor colorWithCalibratedWhite: 0.92 alpha: 1.0]
-                      : pressed  ? [NSColor colorWithCalibratedRed: 0.84 green: 0.84 blue: 0.88 alpha: 1.0]
-                      : _hovered ? [NSColor colorWithCalibratedRed: 0.90 green: 0.90 blue: 0.93 alpha: 1.0]
-                                 : [NSColor colorWithCalibratedRed: 0.97 green: 0.97 blue: 0.98 alpha: 1.0];
+        NSColor *fill = !enabled ? puntaColorToolbarBg()
+                      : pressed  ? puntaColorControlPressedBg()
+                      : _hovered ? puntaColorControlHoverBg()
+                                 : puntaColorControlBg();
         [fill setFill];
         [bg fill];
-        [[NSColor colorWithCalibratedRed: 0.78 green: 0.78 blue: 0.82 alpha: 1.0] setStroke];
+        [puntaColorBorder() setStroke];
         [bg setLineWidth: 1.0];
         [bg stroke];
-        fg = enabled ? [NSColor colorWithCalibratedRed: 0.17 green: 0.17 blue: 0.20 alpha: 1.0]
-                     : [NSColor colorWithCalibratedWhite: 0.58 alpha: 1.0];
+        fg = enabled ? puntaColorTextPrimary() : puntaColorTextDisabled();
     } else {
         /* Flat iconic button: transparent at rest, crisp flat fill on hover/press */
         if (enabled && (pressed || _hovered)) {
-            NSColor *fill = pressed
-                ? [NSColor colorWithCalibratedRed: 0.82 green: 0.82 blue: 0.86 alpha: 1.0]
-                : [NSColor colorWithCalibratedRed: 0.87 green: 0.87 blue: 0.90 alpha: 1.0];
+            NSColor *fill = pressed ? puntaColorControlPressedBg() : puntaColorControlHoverBg();
             [fill setFill];
             [bg fill];
-            [[NSColor colorWithCalibratedRed: 0.78 green: 0.78 blue: 0.82 alpha: 1.0] setStroke];
+            [puntaColorBorder() setStroke];
             [bg setLineWidth: 1.0];
             [bg stroke];
         }
-        fg = enabled ? [NSColor colorWithCalibratedRed: 0.17 green: 0.17 blue: 0.20 alpha: 1.0]
-                     : [NSColor colorWithCalibratedWhite: 0.62 alpha: 1.0];
+        fg = enabled ? puntaColorTextPrimary() : puntaColorTextDisabled();
     }
 
     NSString *title = [self title];
@@ -555,9 +510,9 @@ typedef enum {
 - (void) drawRect: (NSRect)dirtyRect
 {
     NSRect b = [self bounds];
-    [[NSColor colorWithCalibratedRed: 0.925 green: 0.925 blue: 0.941 alpha: 1.0] setFill];
+    [puntaColorToolbarBg() setFill];
     NSRectFill(b);
-    [[NSColor colorWithCalibratedRed: 0.808 green: 0.808 blue: 0.839 alpha: 1.0] setFill];
+    [puntaColorHairline() setFill];
     NSRectFill(NSMakeRect(0, 0, b.size.width, 1.0));
 }
 
@@ -567,7 +522,7 @@ typedef enum {
 
 - (void) drawRect: (NSRect)dirtyRect
 {
-    [[NSColor colorWithCalibratedRed: 0.788 green: 0.788 blue: 0.824 alpha: 1.0] setFill];
+    [puntaColorSeparator() setFill];
     NSRectFill([self bounds]);
 }
 
@@ -616,9 +571,9 @@ typedef enum {
 - (void) drawRect: (NSRect)dirtyRect
 {
     NSRect b = [self bounds];
-    [[NSColor colorWithCalibratedRed: 0.925 green: 0.925 blue: 0.941 alpha: 1.0] setFill];
+    [puntaColorToolbarBg() setFill];
     NSRectFill(b);
-    [[NSColor colorWithCalibratedRed: 0.824 green: 0.824 blue: 0.855 alpha: 1.0] setFill];
+    [puntaColorHairline() setFill];
     NSRectFill(NSMakeRect(0, b.size.height - 1.0, b.size.width, 1.0));
 }
 

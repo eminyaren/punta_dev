@@ -242,30 +242,39 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
 {
     NSRect b = [self bounds];
     if (addBtn) {
-        [[NSColor colorWithCalibratedRed: 0.85 green: 0.86 blue: 0.90 alpha: 1.0] set];
+        [puntaColorTabInactiveBg() setFill];
+        NSRectFill(b);
+        [puntaColorHairline() set];
+        NSFrameRectWithWidth(b, 1.0);
     } else if (active) {
-        [[NSColor whiteColor] set];
+        [puntaColorSurfaceBg() setFill];
+        NSRectFill(b);
+        [puntaColorBorder() setFill];
+        NSRectFill(NSMakeRect(0, 0, 1.0, b.size.height));
+        NSRectFill(NSMakeRect(b.size.width - 1.0, 0, 1.0, b.size.height));
+        [puntaAccentColor(1.0) setFill];
+        NSRectFill(NSMakeRect(0, b.size.height - 2.0, b.size.width, 2.0));
     } else {
-        [[NSColor colorWithCalibratedRed: 0.82 green: 0.83 blue: 0.87 alpha: 1.0] set];
+        [puntaColorTabInactiveBg() setFill];
+        NSRectFill(b);
+        [puntaColorHairline() set];
+        NSFrameRectWithWidth(b, 1.0);
     }
-    NSRectFill(b);
-    [[NSColor colorWithCalibratedRed: 0.62 green: 0.64 blue: 0.70 alpha: 1.0] set];
-    NSFrameRect(b);
 
     NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
-        (active ? [NSFont boldSystemFontOfSize: 10.5] : [NSFont systemFontOfSize: 10.5]), NSFontAttributeName,
-        [NSColor colorWithCalibratedRed: 0.14 green: 0.14 blue: 0.18 alpha: 1.0], NSForegroundColorAttributeName, nil];
+        (active ? [NSFont boldSystemFontOfSize: 11.0] : [NSFont systemFontOfSize: 11.0]), NSFontAttributeName,
+        (active ? puntaColorTextPrimary() : puntaColorTextSecondary()), NSForegroundColorAttributeName, nil];
     NSString *txt = label ? label : @"";
     if (!addBtn && [txt length] > 16) txt = [[txt substringToIndex: 13] stringByAppendingString: @"..."];
     NSSize sz = [txt sizeWithAttributes: attrs];
-    CGFloat tx = addBtn ? (b.size.width - sz.width) / 2.0 : 8.0;
-    [txt drawAtPoint: NSMakePoint(tx, (b.size.height - sz.height) / 2.0) withAttributes: attrs];
+    CGFloat tx = addBtn ? floor((b.size.width - sz.width) / 2.0) : 8.0;
+    [txt drawAtPoint: NSMakePoint(tx, floor((b.size.height - sz.height) / 2.0)) withAttributes: attrs];
 
     if (!addBtn && closeAction) {
         NSDictionary *xAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
-            [NSFont systemFontOfSize: 10.0], NSFontAttributeName,
-            [NSColor colorWithCalibratedRed: 0.42 green: 0.42 blue: 0.48 alpha: 1.0], NSForegroundColorAttributeName, nil];
-        [@"x" drawAtPoint: NSMakePoint(b.size.width - 13.0, (b.size.height - 12.0) / 2.0) withAttributes: xAttrs];
+            [NSFont systemFontOfSize: 10.5], NSFontAttributeName,
+            puntaColorTextSecondary(), NSForegroundColorAttributeName, nil];
+        [@"×" drawAtPoint: NSMakePoint(b.size.width - 14.0, floor((b.size.height - 12.0) / 2.0)) withAttributes: xAttrs];
     }
 }
 @end

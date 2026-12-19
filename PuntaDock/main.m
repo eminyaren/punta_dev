@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "../PuntaKit/PuntaKit.h"
+#import "../PuntaKit/PuntaThemeTokens.h"
 #import "../PuntaIcons/PuntaIconLoader.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -374,29 +375,20 @@ static void puntaActivateXWindow(unsigned long wid)
 {
     NSRect b = [self bounds];
 
-    /* 1. Platinum Dock Arka Planı (Üstten alta yumuşak gradyan) */
-    NSColor *topColor = [NSColor colorWithCalibratedRed: 0.96 green: 0.96 blue: 0.98 alpha: 1.0];
-    NSColor *botColor = [NSColor colorWithCalibratedRed: 0.83 green: 0.83 blue: 0.87 alpha: 1.0];
-    NSGradient *grad = [[[NSGradient alloc] initWithStartingColor: botColor
-                                                      endingColor: topColor] autorelease];
-    [grad drawInRect: b angle: 90.0];
+    /* 1. Flat-Platinum Dock Arka Planı (Düz, hafif şeffaf modern yüzey) */
+    [puntaColorToolbarBg() setFill];
+    NSRectFill(b);
 
-    /* 2. Klasik 3D Platinum Çerçeve */
-    [[NSColor colorWithCalibratedRed: 0.30 green: 0.30 blue: 0.35 alpha: 1.0] set];
-    NSFrameRect(b);
-
-    [[NSColor colorWithCalibratedRed: 1.0 green: 1.0 blue: 1.0 alpha: 0.85] set];
+    /* 2. Yumuşak 1px Flat-Platinum Çerçeve */
+    [puntaColorBorder() set];
+    NSFrameRectWithWidth(b, 1.0);
+    [[NSColor colorWithCalibratedWhite: 1.0 alpha: 0.7] setFill];
     NSRectFill(NSMakeRect(1.0, b.size.height - 2.0, b.size.width - 2.0, 1.0));
-    NSRectFill(NSMakeRect(1.0, 1.0, 1.0, b.size.height - 2.0));
-
-    [[NSColor colorWithCalibratedRed: 0.65 green: 0.65 blue: 0.70 alpha: 1.0] set];
-    NSRectFill(NSMakeRect(1.0, 1.0, b.size.width - 2.0, 1.0));
 
     /* 3. Uygulama İkonları, Etiketleri ve Çalışıyor Noktaları */
     NSDictionary *labelAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
         [NSFont systemFontOfSize: 9.5], NSFontAttributeName,
-        [NSColor colorWithCalibratedRed: 0.12 green: 0.12 blue: 0.15 alpha: 1.0],
-            NSForegroundColorAttributeName,
+        puntaColorTextPrimary(), NSForegroundColorAttributeName,
         nil];
 
     NSUInteger i, count = [items count];
@@ -408,15 +400,19 @@ static void puntaActivateXWindow(unsigned long wid)
         NSRect itemRect = NSMakeRect(x, 3.0, itemWidth, b.size.height - 6.0);
 
         if ((NSInteger)i == pressedIndex) {
-            [[NSColor colorWithCalibratedRed: 0.24 green: 0.44 blue: 0.72 alpha: 0.28] set];
-            NSRectFillUsingOperation(NSInsetRect(itemRect, 2.0, 1.0), NSCompositeSourceOver);
-            [[NSColor colorWithCalibratedRed: 0.24 green: 0.44 blue: 0.72 alpha: 0.65] set];
-            NSFrameRect(NSInsetRect(itemRect, 2.0, 1.0));
+            NSBezierPath *hp = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(itemRect, 2.0, 1.0) xRadius: 5.0 yRadius: 5.0];
+            [puntaAccentColor(0.22) setFill];
+            [hp fill];
+            [puntaAccentColor(0.55) setStroke];
+            [hp setLineWidth: 1.0];
+            [hp stroke];
         } else if ((NSInteger)i == hoverIndex) {
-            [[NSColor colorWithCalibratedWhite: 1.0 alpha: 0.35] set];
-            NSRectFillUsingOperation(NSInsetRect(itemRect, 2.0, 1.0), NSCompositeSourceOver);
-            [[NSColor colorWithCalibratedRed: 0.45 green: 0.52 blue: 0.65 alpha: 0.45] set];
-            NSFrameRect(NSInsetRect(itemRect, 2.0, 1.0));
+            NSBezierPath *hp = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(itemRect, 2.0, 1.0) xRadius: 5.0 yRadius: 5.0];
+            [puntaColorControlHoverBg() setFill];
+            [hp fill];
+            [puntaColorBorder() setStroke];
+            [hp setLineWidth: 1.0];
+            [hp stroke];
         }
 
         NSRect iconRect = NSMakeRect(x + (itemWidth - iconSize) / 2.0,

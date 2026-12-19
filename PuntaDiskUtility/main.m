@@ -245,7 +245,7 @@ static NSString *duMkfsCommand(NSString *fs, NSString *dev, NSString *label)
 {
     NSIndexSet *sel = [self selectedRowIndexes];
     if (!sel || [sel count] == 0) return;
-    [[NSColor colorWithCalibratedRed: 0.22 green: 0.45 blue: 0.78 alpha: 1.0] setFill];
+    [puntaAccentColor(1.0) setFill];
     NSUInteger row = [sel firstIndex];
     while (row != NSNotFound) {
         NSRect rr = [self rectOfRow: (NSInteger)row];

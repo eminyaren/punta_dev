@@ -166,6 +166,11 @@ if [ -d "$SRC_ROOT/PuntaFonts" ]; then
     [ -f "$SRC_ROOT/PuntaFonts/punta-fonts.conf" ] && cp -f "$SRC_ROOT/PuntaFonts/punta-fonts.conf" /etc/fonts/local.conf 2>/dev/null || true
     fc-cache -f /Library/Fonts 2>/dev/null || true
 fi
+if [ -f "$SRC_ROOT/PuntaTheme/theme.conf" ]; then
+    mkdir -p /Library/Punta
+    cp -f "$SRC_ROOT/PuntaTheme/theme.conf" /Library/Punta/theme.conf
+    chmod 644 /Library/Punta/theme.conf
+fi
 if [ -d "$SRC_ROOT/PuntaIcons/png" ]; then
     cp -f "$SRC_ROOT/PuntaIcons/png"/*.png /Library/Icons/ 2>/dev/null || true
 fi

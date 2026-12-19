@@ -568,10 +568,12 @@ static const CGFloat kSettingsToolbarH   = 46.0;
     toolbarBar = puntaMakeToolbar(NSMakeRect(0, 516.0, kSettingsFixedWidth, kSettingsToolbarH));
     [cv addSubview: toolbarBar];
 
-    showAllBtn = [puntaToolbarSubtleButton(NSMakeRect(10, (kSettingsToolbarH - 26.0) * 0.5, 118, 26),
-                                           PUNTAL(@"< Show All", @"< Show All"),
-                                           PUNTAL(@"Show All", @"Show All"),
-                                           self, @selector(showAll:)) retain];
+    PuntaToolbarButton *backBtn = puntaToolbarSubtleButton(NSMakeRect(10, (kSettingsToolbarH - 26.0) * 0.5, 118, 26),
+                                                           PUNTAL(@"Show All", @"Show All"),
+                                                           PUNTAL(@"Show All", @"Show All"),
+                                                           self, @selector(showAll:));
+    [backBtn setIconName: @"back"];
+    showAllBtn = [backBtn retain];
     [showAllBtn setEnabled: NO];
     [toolbarBar addSubview: showAllBtn];
 
