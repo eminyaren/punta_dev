@@ -38,12 +38,14 @@
 - (void) onCancel: (id)sender
 {
     accepted = NO;
+    [win orderOut: nil];
     [NSApp stop: nil];
 }
 
 - (void) onAuth: (id)sender
 {
     accepted = YES;
+    [win orderOut: nil];
     [NSApp stop: nil];
 }
 

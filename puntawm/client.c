@@ -1,7 +1,45 @@
 #include "puntawm.h"
 #include <sys/stat.h>
+#include <signal.h>
 
 static void update_fullscreen_state_file(void);
+static unsigned long global_focus_seq = 0;
+
+static void get_client_app_class(Window w, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return;
+    out[0] = '\0';
+    XClassHint ch;
+    memset(&ch, 0, sizeof(ch));
+    if (XGetClassHint(dpy, w, &ch)) {
+        const char *src = NULL;
+        if (ch.res_class && ch.res_class[0] && strcmp(ch.res_class, "GNUstep") != 0) {
+            src = ch.res_class;
+        } else if (ch.res_name && ch.res_name[0]) {
+            src = ch.res_name;
+        } else if (ch.res_class && ch.res_class[0]) {
+            src = ch.res_class;
+        }
+        if (src) snprintf(out, out_sz, "%s", src);
+        if (ch.res_name) XFree(ch.res_name);
+        if (ch.res_class) XFree(ch.res_class);
+    }
+}
+
+static pid_t get_client_pid(Window w) {
+    Atom net_pid = XInternAtom(dpy, "_NET_WM_PID", False);
+    if (net_pid == None) return 0;
+    Atom at = None;
+    int af = 0;
+    unsigned long ni = 0, ba = 0;
+    unsigned char *prop = NULL;
+    pid_t pid = 0;
+    if (XGetWindowProperty(dpy, w, net_pid, 0, 1, False, XA_CARDINAL,
+                           &at, &af, &ni, &ba, &prop) == Success && prop) {
+        if (ni > 0) pid = (pid_t)(*(unsigned long *)prop);
+        XFree(prop);
+    }
+    return pid;
+}
 
 Client *clients = NULL;
 Client *focused_client = NULL;
@@ -213,9 +251,11 @@ void client_manage(Window w) {
     }
 
     /* 2. _NET_WM_WINDOW_TYPE kontrolü — masaüstü/dock pencereleri çerçeveleme */
+    bool detected_dialog = false;
     Atom net_wm_window_type     = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
     Atom type_desktop           = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DESKTOP", False);
     Atom type_dock              = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DOCK", False);
+    Atom type_dialog            = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DIALOG", False);
     Atom type_splash            = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_SPLASH", False);
     Atom type_notification      = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_NOTIFICATION", False);
     Atom type_menu              = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_MENU", False);
@@ -234,6 +274,9 @@ void client_manage(Window w) {
                            &bytes_after, &prop) == Success && prop) {
         Atom win_type = *(Atom *)prop;
         XFree(prop);
+        if (win_type == type_dialog) {
+            detected_dialog = true;
+        }
         if (win_type == type_desktop) {
             desktop_win = w;
             XMoveResizeWindow(dpy, w, 0, 0, sw, sh);
@@ -267,6 +310,9 @@ void client_manage(Window w) {
                 unsigned long style = gs[1]; /* window_style */
                 long gs_level = (nitems >= 3) ? (long)gs[2] : 0;
                 XFree(prop);
+                if (gs_level >= 3) {
+                    detected_dialog = true; /* NSFloatingWindowLevel / modal panel */
+                }
                 /* NSDesktopWindowLevel (-1000) -> tüm çoklu ekranı kapla ve en alta gönder */
                 if (gs_level <= -1000) {
                     desktop_win = w;
@@ -356,6 +402,9 @@ void client_manage(Window w) {
     c->is_shaded = false;
     c->is_maximized = false;
     c->is_active = false;
+    c->is_dialog = detected_dialog;
+    c->pid = get_client_pid(c->win);
+    get_client_app_class(c->win, c->wm_class, sizeof(c->wm_class));
 
     update_client_name(c);
 
@@ -502,15 +551,13 @@ void client_unmanage(Client *c, bool window_alive) {
 
     bool was_focused = (focused_client == c);
     char closed_cls[128] = {0};
-    if (window_alive) {
-        XClassHint ch;
-        if (XGetClassHint(dpy, c->win, &ch)) {
-            const char *src = ch.res_class ? ch.res_class : ch.res_name;
-            if (src) snprintf(closed_cls, sizeof(closed_cls), "%s", src);
-            if (ch.res_name) XFree(ch.res_name);
-            if (ch.res_class) XFree(ch.res_class);
-        }
+    snprintf(closed_cls, sizeof(closed_cls), "%s", c->wm_class);
+    if (closed_cls[0] == '\0' && window_alive) {
+        get_client_app_class(c->win, closed_cls, sizeof(closed_cls));
     }
+    Window closed_transient = c->transient_for;
+    pid_t closed_pid = c->pid;
+    bool closed_is_dialog = c->is_dialog;
 
     /* Listeden çıkar */
     if (clients == c) {
@@ -547,27 +594,51 @@ void client_unmanage(Client *c, bool window_alive) {
     free(c);
 
     if (was_focused) {
-        Client *same_app = NULL;
-        if (closed_cls[0] != '\0') {
-            for (Client *curr = clients; curr != NULL; curr = curr->next) {
-                if (curr->is_minimized) continue;
-                XClassHint ch;
-                if (XGetClassHint(dpy, curr->win, &ch)) {
-                    const char *src = ch.res_class ? ch.res_class : ch.res_name;
-                    if (src && strcmp(src, closed_cls) == 0) {
-                        same_app = curr;
-                    }
-                    if (ch.res_name) XFree(ch.res_name);
-                    if (ch.res_class) XFree(ch.res_class);
-                }
-                if (same_app) break;
+        Client *next_focus = NULL;
+
+        /* 1. Transient (modal/diyalog) pencere kapandıysa ebeveynine odaklan */
+        if (closed_transient != None) {
+            Client *parent = client_from_window(closed_transient);
+            if (parent && !parent->is_minimized && parent->desktop == current_desktop) {
+                next_focus = parent;
             }
         }
-        if (same_app) {
-            client_focus(same_app);
+
+        /* 2. Aynı uygulamanın başka bir görünür penceresi varsa en son odaklanana geç */
+        if (!next_focus && closed_cls[0] != '\0') {
+            for (Client *curr = clients; curr != NULL; curr = curr->next) {
+                if (curr->is_minimized || curr->desktop != current_desktop) continue;
+                if (curr->wm_class[0] != '\0' && strcmp(curr->wm_class, closed_cls) == 0) {
+                    if (!next_focus || curr->focus_seq >= next_focus->focus_seq) {
+                        next_focus = curr;
+                    }
+                }
+            }
+        }
+
+        /* 3. Kimlik doğrulama / geçici diyalog veya süreci sonlanan bir uygulama kapandıysa
+         *    odağı önceki en son aktif pencereye geri ver */
+        if (!next_focus) {
+            bool is_ephemeral = closed_is_dialog || closed_transient != None ||
+                                strcmp(closed_cls, "punta-askpass") == 0 ||
+                                strcmp(closed_cls, "PuntaAuth") == 0;
+            bool proc_exited = (!window_alive) ||
+                               (closed_pid > 0 && kill(closed_pid, 0) != 0);
+            if (is_ephemeral || proc_exited) {
+                for (Client *curr = clients; curr != NULL; curr = curr->next) {
+                    if (curr->is_minimized || curr->desktop != current_desktop) continue;
+                    if (!next_focus || curr->focus_seq >= next_focus->focus_seq) {
+                        next_focus = curr;
+                    }
+                }
+            }
+        }
+
+        if (next_focus) {
+            client_focus(next_focus);
         } else {
-            /* macOS davranışı: son pencere kapanınca odak otomatik başka uygulamaya geçmez;
-             * uygulamanın menüsü kullanıcı başka pencereye/masaüstüne tıklayana kadar üst barda kalır */
+            /* macOS davranışı: çalışan uygulamanın son penceresi kapanınca odak
+             * kullanıcı başka pencereye/masaüstüne tıklayana kadar üst barda kalır */
             XSetInputFocus(dpy, root, RevertToParent, CurrentTime);
         }
     }
@@ -581,6 +652,7 @@ void client_focus(Client *c) {
         if (c->resize_win != None && !c->is_shaded) XMapRaised(dpy, c->resize_win);
     }
     if (c) set_wm_state(c->win, NormalState);
+    if (c) c->focus_seq = ++global_focus_seq;
     Client *old = focused_client;
     focused_client = c;
 

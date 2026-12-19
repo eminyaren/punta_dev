@@ -62,6 +62,10 @@ struct Client {
     int fs_x, fs_y, fs_w, fs_h;
     int desktop;
     Window transient_for;
+    pid_t pid;
+    char wm_class[128];
+    bool is_dialog;
+    unsigned long focus_seq;
     Client *next;
 };
 

@@ -27,6 +27,7 @@ static NSColor *puntaMenuAccentColor(void)
 #import "../PuntaKit/PuntaKit.h"
 #include <unistd.h>
 #include <sys/wait.h>
+#include <signal.h>
 #include <time.h>
 #include <shadow.h>
 #include <crypt.h>
@@ -3828,7 +3829,21 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
         XFree(prop);
     }
 
-    if (activeWin == None) return;
+    if (activeWin == None) {
+        if (lastWin != None && lastWinPid > 0 && kill(lastWinPid, 0) != 0) {
+            NSString *deadProc = [lastWinProc retain];
+            lastWin = None;
+            lastWinPid = 0;
+            ASSIGN(lastWinProc, nil);
+            lastMismatchWin = None;
+            ASSIGN(lastMismatchApp, nil);
+            if (activeAppName && deadProc && [activeAppName isEqualToString: deadProc]) {
+                [self _clearActiveMenu];
+            }
+            [deadProc release];
+        }
+        return;
+    }
 
     if (activeWin == lastWin) {
         /* If another app (e.g. Fener closing a window) overwrote the menu bar while
