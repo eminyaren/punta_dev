@@ -437,6 +437,7 @@ def test_objc_syntax():
         "-fconstant-string-class=NSConstantString",
         "-DGNUSTEP", "-DGNUSTEP_BASE_LIBRARY=1", "-DGNU_RUNTIME=1", "-DGNU_GUI_LIBRARY=1",
         "-fobjc-exceptions", "-Wall", "-Wno-import",
+        "-Werror=implicit-function-declaration", "-Werror=int-to-pointer-cast",
     ]
     env = {**os.environ, "LC_ALL": "C"}
 

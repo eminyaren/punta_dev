@@ -4118,10 +4118,10 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
 {
     NSRect b = [self bounds];
     if (pressed) {
-        [puntaColorButtonPressed() set];
+        [puntaColorControlPressedBg() set];
         [_puntaRoundRect(NSInsetRect(b, 1.0, 1.0), 4.0) fill];
     } else if (hovered) {
-        [puntaColorButtonHover() set];
+        [puntaColorControlHoverBg() set];
         [_puntaRoundRect(NSInsetRect(b, 1.0, 1.0), 4.0) fill];
     }
 
