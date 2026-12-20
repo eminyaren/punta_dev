@@ -197,6 +197,7 @@ static void handle_interactive_move(Client *c, int start_x, int start_y) {
     while (1) {
         XMaskEvent(dpy, ButtonReleaseMask | PointerMotionMask, &ev);
         if (ev.type == MotionNotify) {
+            while (XCheckMaskEvent(dpy, PointerMotionMask, &ev)) {}
             int dx = ev.xmotion.x_root - start_x;
             int dy = ev.xmotion.y_root - start_y;
             client_move(c, orig_x + dx, orig_y + dy);
@@ -321,13 +322,30 @@ static void handle_interactive_resize(Client *c, int start_x, int start_y) {
     int orig_h = c->h;
     XEvent ev;
 
+    Time last_resize_time = 0;
+    int pending_w = orig_w;
+    int pending_h = orig_h;
+    bool has_pending_resize = false;
+
     while (1) {
         XMaskEvent(dpy, ButtonReleaseMask | PointerMotionMask, &ev);
         if (ev.type == MotionNotify) {
+            while (XCheckMaskEvent(dpy, PointerMotionMask, &ev)) {}
             int dx = ev.xmotion.x_root - start_x;
             int dy = ev.xmotion.y_root - start_y;
-            client_resize(c, orig_w + dx, orig_h + dy);
+            pending_w = orig_w + dx;
+            pending_h = orig_h + dy;
+            if (last_resize_time == 0 || (ev.xmotion.time - last_resize_time) >= 28) {
+                last_resize_time = ev.xmotion.time;
+                has_pending_resize = false;
+                client_resize(c, pending_w, pending_h);
+            } else {
+                has_pending_resize = true;
+            }
         } else if (ev.type == ButtonRelease) {
+            if (has_pending_resize) {
+                client_resize(c, pending_w, pending_h);
+            }
             break;
         }
     }

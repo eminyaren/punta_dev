@@ -495,7 +495,16 @@ static BOOL puntaWebRenderEGLImage(struct wpe_fdo_egl_exported_image *img)
     GLenum texTarget = gWebUseExternalOES ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D;
 
     while (glGetError() != GL_NO_ERROR) {}
-    glViewport(0, 0, gWebEGLW, gWebEGLH);
+    uint32_t iw = wpe_fdo_egl_exported_image_get_width(img);
+    uint32_t ih = wpe_fdo_egl_exported_image_get_height(img);
+    int drawW = (iw > 0) ? (int)iw : gWebEGLW;
+    int drawH = (ih > 0) ? (int)ih : gWebEGLH;
+    if (drawW != gWebEGLW || drawH != gWebEGLH) {
+        glViewport(0, 0, gWebEGLW, gWebEGLH);
+        glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    glViewport(0, gWebEGLH - drawH, drawW, drawH);
     glUseProgram(gWebEGLProg);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(texTarget, gWebEGLTex);
@@ -705,6 +714,7 @@ static void punta_wpe_bridge_destroy(gpointer data)
 - (void) notifyTitleChanged;
 - (void) notifyProgressChanged;
 - (void) notifyFullscreenChanged: (BOOL)fs;
+- (void) exitDOMFullscreen;
 - (void) requestNewTabWithURI: (const char *)uri;
 - (void) updateCursorKind: (int)kind linkURI: (const char *)uri imageURI: (const char *)imgUri mediaURI: (const char *)medUri;
 - (BOOL) isShutDown;
@@ -1151,12 +1161,21 @@ static WebKitUserContentManager *getSharedUserContentManager(void)
     return gSharedUserContentMgr;
 }
 
+static bool on_wpe_fullscreen(void *data, bool enable)
+{
+    PuntaWpeBridge *br = (PuntaWpeBridge *)data;
+    if (!br || !br->view) return false;
+    PuntaWebView *view = br->view;
+    [view notifyFullscreenChanged: enable ? YES : NO];
+    return true;
+}
+
 static gboolean on_enter_fullscreen(WebKitWebView *wv, gpointer data)
 {
     (void)wv;
     PuntaWebView *view = (PuntaWebView *)data;
     if (view) [view notifyFullscreenChanged: YES];
-    return FALSE;
+    return TRUE;
 }
 
 static gboolean on_leave_fullscreen(WebKitWebView *wv, gpointer data)
@@ -1164,7 +1183,7 @@ static gboolean on_leave_fullscreen(WebKitWebView *wv, gpointer data)
     (void)wv;
     PuntaWebView *view = (PuntaWebView *)data;
     if (view) [view notifyFullscreenChanged: NO];
-    return FALSE;
+    return TRUE;
 }
 
 static void on_web_process_terminated(WebKitWebView *wv, WebKitWebProcessTerminationReason reason, gpointer data)
@@ -1291,6 +1310,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
 
     /* Transfer ownership of wpeBridge/exportable to WebKitWebViewBackend so WPE destroys it
      * safely only after all pending IPC / SHM buffer callbacks finish. */
+    wpe_view_backend_set_fullscreen_handler(wpeBackend, on_wpe_fullscreen, wpeBridge);
     WebKitWebViewBackend *wkBackend = webkit_web_view_backend_new(wpeBackend, punta_wpe_bridge_destroy, wpeBridge);
     WebKitNetworkSession *sess = isPrivate ? getEphemeralNetworkSession() : getSharedNetworkSession();
     WebKitWebContext *ctx = getSharedWebContext();
@@ -1537,7 +1557,7 @@ static NSTimeInterval puntaWebMinFrameInterval(void)
         wpe_view_backend_dispatch_set_size(wpeBackend, (uint32_t)lastDispatchedW, (uint32_t)lastDispatchedH);
     }
     if (!frameCompletePending || !exportable) return;
-    NSTimeInterval minFrame = puntaWebMinFrameInterval();
+    NSTimeInterval minFrame = gWebUseEGL ? (1.0 / 60.0) : puntaWebMinFrameInterval();
     if ((now - lastFrameTime) >= minFrame) {
         frameCompletePending = NO;
         lastFrameTime = now;
@@ -1586,9 +1606,15 @@ static NSTimeInterval puntaWebMinFrameInterval(void)
     if (prev && prev != curEGLImg) {
         wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable, prev);
     }
-    frameCompletePending = NO;
-    lastFrameTime = [NSDate timeIntervalSinceReferenceDate];
-    wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable);
+    NSTimeInterval minFrame = 1.0 / 60.0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if ((now - lastFrameTime) >= minFrame) {
+        lastFrameTime = now;
+        frameCompletePending = NO;
+        wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable);
+    } else {
+        frameCompletePending = YES;
+    }
 }
 
 - (void) redrawCurrentEGLImage
@@ -2021,8 +2047,24 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
 
 - (void) notifyFullscreenChanged: (BOOL)fs
 {
+    if (fs && !tabActive) return;
     if (delegate && [delegate respondsToSelector: @selector(webView:didChangeFullscreen:)]) {
         [delegate webView: self didChangeFullscreen: fs];
+    }
+    if (wpeBackend && !isShutDown) {
+        if (fs) {
+            wpe_view_backend_dispatch_did_enter_fullscreen(wpeBackend);
+        } else {
+            wpe_view_backend_dispatch_did_exit_fullscreen(wpeBackend);
+        }
+    }
+}
+
+- (void) exitDOMFullscreen
+{
+    if (wpeBackend && !isShutDown) {
+        wpe_view_backend_dispatch_request_exit_fullscreen(wpeBackend);
+        wpe_view_backend_dispatch_did_exit_fullscreen(wpeBackend);
     }
 }
 
@@ -3589,8 +3631,12 @@ static NSColor *puntaWebAccentColor(void)
 - (void) _exitHTML5Fullscreen
 {
     if (!isHTML5Fullscreen) return;
+    PuntaWebView *prevFsTab = fullscreenTab;
     isHTML5Fullscreen = NO;
     fullscreenTab = nil;
+    if (prevFsTab) {
+        [prevFsTab exitDOMFullscreen];
+    }
     if (!win) return;
     NSArray *subs = [[win contentView] subviews];
     NSUInteger si;
@@ -5019,9 +5065,8 @@ int main(int argc, const char **argv)
     const char *swEnv = getenv("PUNTA_WEB_SOFTWARE");
     BOOL forceSW = (swEnv != NULL && strcmp(swEnv, "1") == 0);
     BOOL hasHW = puntaHasHardwareGPU() && !forceSW;
-    /* Debian 13 (GStreamer 1.24+ / WPE WebKit 2.46+) MSE/YouTube ileri sarma kararlılığı için
-     * playbin3 kullan (eski playbin2 ileri sarmada 'Something went wrong' hatası veriyor). */
-    setenv("WEBKIT_GST_USE_PLAYBIN3", "1", 0);
+    /* WebKit 2.48+ varsayılan GStreamer MSE hattını koru (zorla PLAYBIN3 açmak
+     * GStreamer 1.26.2 + vavp9dec kombinasyonunda tamponlanmamış ileri sarmada hata verebiliyor). */
     setenv("MALLOC_ARENA_MAX", "2", 1);
     if (puntaSystemRAMMB() <= 768) {
         /* 512-768 MB RAM: ağır DFG/FTL JIT derleyicilerini kapat (sekme başı 40-80 MB kazanç) */
