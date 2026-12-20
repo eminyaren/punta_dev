@@ -940,6 +940,84 @@ def test_regressions():
     else:
         fail("One or more Audit #25/#26 regression guards failed")
 
+    # PuntaWeb EGL 1:1 resize, 60 FPS pacing, WPE DOM fullscreen & tab lifecycle guards
+    if (
+        "wpe_view_backend_set_fullscreen_handler" in web_m
+        and "wpe_view_backend_dispatch_did_enter_fullscreen" in web_m
+        and "wpe_view_backend_dispatch_did_exit_fullscreen" in web_m
+        and "fullscreenTab" in web_m
+        and "_exitHTML5Fullscreen" in web_m
+        and "wpe_fdo_egl_exported_image_get_width" in web_m
+        and "wpe_fdo_egl_exported_image_get_height" in web_m
+        and "CWBackPixmap" in web_m
+        and "NorthWestGravity" in web_m
+        and "NSTimeInterval minFrame = 1.0 / 60.0;" in web_m
+    ):
+        ok("PuntaWeb wires WPE fullscreen handler + tab lifecycle, 1:1 EGL resize, no-flash X11 gravity & 60 FPS EGL pacing")
+    else:
+        fail("PuntaWeb missing WPE fullscreen handler, 1:1 EGL resize, no-flash gravity, or 60 FPS EGL pacing")
+
+    # puntawm interactive move/resize MotionNotify coalescing & throttling guard
+    if wm_ev.count("XCheckMaskEvent(dpy, PointerMotionMask") >= 2 and "has_pending_resize" in wm_ev:
+        ok("puntawm coalesces MotionNotify events and throttles interactive resize with final release flush")
+    else:
+        fail("puntawm missing MotionNotify coalescing or resize throttling")
+
+    # MenuServer fullscreen auto-lock, exact battery Charging match & indicator redraw guard
+    ms_m = open(os.path.join(ROOT, "PuntaMenuServer/main.m"), errors="replace").read()
+    ms_tick = ms_m.split("- (void) tick: (NSTimer *)t", 1)[-1].split("\n- (void) ", 1)[0]
+    if (
+        "if (fsNow) return;" not in ms_tick
+        and 'caseInsensitiveCompare: @"Charging"' in ms_m
+        and 'rangeOfString: @"Charging"' not in ms_m
+        and "lastBatSig" in ms_m
+        and "lastKbLbl" in ms_m
+    ):
+        ok("PuntaMenuServer runs auto-lock during fullscreen, matches Charging exactly & redraws on battery/keyboard change")
+    else:
+        fail("PuntaMenuServer breaks fullscreen auto-lock, uses substring Charging match, or misses battery/keyboard redraw")
+
+    # Dock zero-pgrep process scan, pclose status guard & single-source trash state
+    dock_m = open(os.path.join(ROOT, "PuntaDock/main.m"), errors="replace").read()
+    dock_upd = dock_m.split("- (void) updateRunningState", 1)[-1].split("\n- (BOOL) ", 1)[0]
+    if (
+        "pgrep -x" not in dock_upd
+        and "pstatus == 0 && [seenProcs count] > 0" in dock_upd
+        and "[dockView isTrashFull]" in dock_upd
+    ):
+        ok("PuntaDock avoids per-icon pgrep, verifies ps exit status & uses single-source isTrashFull state")
+    else:
+        fail("PuntaDock regressed to pgrep polling, unchecked ps failure, or duplicated trash state")
+
+    # punta-session absolute & relative backup symlink conflict guard
+    with tempfile.TemporaryDirectory() as td_sym:
+        mig_block = "# Eski ~/GNUstep" + sess_txt.split("# Eski ~/GNUstep", 1)[1].split('mkdir -p "$LOG_DIR"', 1)[0]
+        sym_ok = True
+        for mode in ("abs", "rel"):
+            sub = os.path.join(td_sym, mode)
+            os.makedirs(os.path.join(sub, "Library/PuntaWeb/data"), exist_ok=True)
+            os.makedirs(os.path.join(sub, "Library/PuntaWeb/cache"), exist_ok=True)
+            os.makedirs(os.path.join(sub, "Library/Preferences/PuntaWebData"), exist_ok=True)
+            open(os.path.join(sub, "Library/PuntaWeb/cache/file"), "w").write("original")
+            open(os.path.join(sub, "Library/Preferences/PuntaWebData/link"), "w").write("existing")
+            target = os.path.join(sub, "Library/PuntaWeb/cache/file") if mode == "abs" else "../cache/file"
+            os.symlink(target, os.path.join(sub, "Library/PuntaWeb/data/link"))
+            r_sym = subprocess.run(["bash", "-c", mig_block], env={**os.environ, "HOME": sub}, capture_output=True, text=True)
+            baks = glob.glob(os.path.join(sub, "Library/PuntaWeb.punta-backup-*"))
+            if (
+                r_sym.returncode != 0
+                or not baks
+                or open(os.path.join(sub, "Library/Preferences/PuntaWebData/link")).read() != "existing"
+                or open(os.path.join(sub, "Library/Caches/PuntaWeb/file")).read() != "original"
+                or not os.path.exists(os.path.join(baks[0], "data/link"))
+                or open(os.path.join(baks[0], "data/link")).read() != "original"
+            ):
+                sym_ok = False
+        if sym_ok:
+            ok("punta-session preserves readable absolute and relative backup symlinks on name conflicts")
+        else:
+            fail("punta-session broke absolute or relative backup symlink on name conflict")
+
     # Top-level Makefile apps loop check
     env_clean = {k: v for k, v in os.environ.items() if k != "app"}
     r_mk = subprocess.run(["make", "-C", ROOT, "apps", "MAKE=echo"], capture_output=True, text=True, env=env_clean)
