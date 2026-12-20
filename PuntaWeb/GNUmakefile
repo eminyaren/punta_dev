@@ -15,6 +15,6 @@ WPE_LIBS   = $(shell pkg-config --libs wpe-webkit-2.0) \
              $(shell pkg-config --libs wayland-server 2>/dev/null)
 
 ADDITIONAL_OBJCFLAGS += -O3 $(WPE_CFLAGS)
-ADDITIONAL_GUI_LIBS  += $(WPE_LIBS) -lEGL -lGLESv2 -lX11 -lXext -lm
+ADDITIONAL_GUI_LIBS  += $(WPE_LIBS) -lm
 
 include $(GNUSTEP_MAKEFILES)/application.make

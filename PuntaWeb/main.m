@@ -1,5 +1,4 @@
 #import <AppKit/AppKit.h>
-#import <GNUstepGUI/GSDisplayServer.h>
 #import "../PuntaKit/PuntaKit.h"
 #import "../PuntaKit/PuntaToolbar.h"
 
@@ -7,288 +6,10 @@
 #include <string.h>
 #include <stdint.h>
 #include <math.h>
-#include <X11/Xlib.h>
-#include <X11/Xatom.h>
-#include <X11/extensions/shape.h>
-#include <EGL/egl.h>
-#include <EGL/eglext.h>
-#include <GLES2/gl2.h>
-#include <GLES2/gl2ext.h>
 #include <wpe/webkit.h>
 #include <wpe/fdo.h>
-#include <wpe/fdo-egl.h>
 #include <wpe/unstable/fdo-shm.h>
 #include <wayland-server-core.h>
-
-/* ============================================================================
- * X11 / EGL / GLES2 GPU Sunum Katmanı (Donanımsal GPU varsa etkin, VM'de SHM yedekli)
- * ============================================================================ */
-static BOOL       gWebUseEGL          = NO;
-static Display   *gWebXDpy            = NULL;
-static EGLDisplay gWebEGLDpy          = EGL_NO_DISPLAY;
-static EGLConfig  gWebEGLCfg          = NULL;
-static EGLContext gWebEGLCtx          = EGL_NO_CONTEXT;
-static Window     gWebEGLWin          = None;
-static Window     gWebEGLParent       = None;
-static EGLSurface gWebEGLSurf         = EGL_NO_SURFACE;
-static GLuint     gWebEGLProg         = 0;
-static GLuint     gWebEGLTex          = 0;
-static GLint      gWebEGLAttrPos      = -1;
-static GLint      gWebEGLAttrUV       = -1;
-static GLint      gWebEGLUnifTex      = -1;
-static int        gWebEGLX            = -1;
-static int        gWebEGLY            = -1;
-static int        gWebEGLW            = 0;
-static int        gWebEGLH            = 0;
-static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC gGLImageTargetTex2D = NULL;
-
-static int gWebX11ErrFlag = 0;
-static int puntaWebX11ErrHandler(Display *d, XErrorEvent *ev)
-{
-    (void)d; (void)ev;
-    gWebX11ErrFlag = 1;
-    return 0;
-}
-
-static BOOL puntaWebIsValidX11Window(Display *dpy, Window w)
-{
-    if (!dpy || w == None) return NO;
-    XWindowAttributes attr;
-    gWebX11ErrFlag = 0;
-    XErrorHandler prev = XSetErrorHandler(puntaWebX11ErrHandler);
-    Status ok = XGetWindowAttributes(dpy, w, &attr);
-    XSync(dpy, False);
-    XSetErrorHandler(prev);
-    return (ok != 0 && gWebX11ErrFlag == 0);
-}
-
-static Window puntaWebFindWindowByPid(Display *dpy, Window node, Atom pidAtom, unsigned long targetPid)
-{
-    Window rootRet = None, parentRet = None, *children = NULL;
-    unsigned int nchildren = 0, i;
-    if (!XQueryTree(dpy, node, &rootRet, &parentRet, &children, &nchildren)) return None;
-    Window found = None;
-    for (i = 0; i < nchildren && found == None; i++) {
-        Atom actualType = None;
-        int actualFmt = 0;
-        unsigned long nitems = 0, bytesAfter = 0;
-        unsigned char *prop = NULL;
-        if (XGetWindowProperty(dpy, children[i], pidAtom, 0, 1, False, XA_CARDINAL,
-                               &actualType, &actualFmt, &nitems, &bytesAfter, &prop) == Success && prop) {
-            unsigned long wpid = *(unsigned long *)prop;
-            XFree(prop);
-            if (wpid == targetPid) {
-                XWindowAttributes a;
-                if (XGetWindowAttributes(dpy, children[i], &a) && a.width >= 300 && a.height >= 200) {
-                    found = children[i];
-                    break;
-                }
-            }
-        }
-        found = puntaWebFindWindowByPid(dpy, children[i], pidAtom, targetPid);
-    }
-    if (children) XFree(children);
-    return found;
-}
-
-static Window puntaWebResolveX11Window(Display *dpy, NSWindow *nsWin)
-{
-    if (!dpy || !nsWin) return None;
-    NSInteger wn = [nsWin windowNumber];
-    if (wn > 0 && puntaWebIsValidX11Window(dpy, (Window)wn)) return (Window)wn;
-    void *dev = [GSCurrentServer() windowDevice: (int)wn];
-    if (dev) {
-        Window cand = (Window)(uintptr_t)dev;
-        if (puntaWebIsValidX11Window(dpy, cand)) return cand;
-    }
-    Atom pidAtom = XInternAtom(dpy, "_NET_WM_PID", True);
-    if (pidAtom != None) {
-        return puntaWebFindWindowByPid(dpy, DefaultRootWindow(dpy), pidAtom, (unsigned long)getpid());
-    }
-    return None;
-}
-
-static GLuint puntaWebCompileShader(GLenum type, const char *src)
-{
-    GLuint s = glCreateShader(type);
-    if (!s) return 0;
-    glShaderSource(s, 1, &src, NULL);
-    glCompileShader(s);
-    GLint ok = 0;
-    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        glDeleteShader(s);
-        return 0;
-    }
-    return s;
-}
-
-static BOOL puntaWebInitGLResources(void)
-{
-    if (gWebEGLProg != 0 && gWebEGLTex != 0) return YES;
-    static const char *kVS =
-        "attribute vec2 aPos;\n"
-        "attribute vec2 aUV;\n"
-        "varying vec2 vUV;\n"
-        "void main() { vUV = aUV; gl_Position = vec4(aPos, 0.0, 1.0); }\n";
-    static const char *kFS =
-        "precision mediump float;\n"
-        "varying vec2 vUV;\n"
-        "uniform sampler2D uTex;\n"
-        "void main() { gl_FragColor = vec4(texture2D(uTex, vUV).rgb, 1.0); }\n";
-    GLuint vs = puntaWebCompileShader(GL_VERTEX_SHADER, kVS);
-    GLuint fs = puntaWebCompileShader(GL_FRAGMENT_SHADER, kFS);
-    if (!vs || !fs) {
-        if (vs) glDeleteShader(vs);
-        if (fs) glDeleteShader(fs);
-        return NO;
-    }
-    gWebEGLProg = glCreateProgram();
-    glAttachShader(gWebEGLProg, vs);
-    glAttachShader(gWebEGLProg, fs);
-    glLinkProgram(gWebEGLProg);
-    glDeleteShader(vs);
-    glDeleteShader(fs);
-    GLint ok = 0;
-    glGetProgramiv(gWebEGLProg, GL_LINK_STATUS, &ok);
-    if (!ok) {
-        glDeleteProgram(gWebEGLProg);
-        gWebEGLProg = 0;
-        return NO;
-    }
-    gWebEGLAttrPos = glGetAttribLocation(gWebEGLProg, "aPos");
-    gWebEGLAttrUV  = glGetAttribLocation(gWebEGLProg, "aUV");
-    gWebEGLUnifTex = glGetUniformLocation(gWebEGLProg, "uTex");
-    glGenTextures(1, &gWebEGLTex);
-    glBindTexture(GL_TEXTURE_2D, gWebEGLTex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    return YES;
-}
-
-static BOOL puntaWebInitEGL(void)
-{
-    gWebXDpy = XOpenDisplay(NULL);
-    if (!gWebXDpy) return NO;
-    gWebEGLDpy = eglGetDisplay((EGLNativeDisplayType)gWebXDpy);
-    if (gWebEGLDpy == EGL_NO_DISPLAY) goto fail;
-    EGLint maj = 0, min = 0;
-    if (!eglInitialize(gWebEGLDpy, &maj, &min)) goto fail;
-    if (!eglBindAPI(EGL_OPENGL_ES_API)) goto fail;
-
-    static const EGLint cfgAttrs[] = {
-        EGL_SURFACE_TYPE,    EGL_WINDOW_BIT,
-        EGL_RED_SIZE,        8,
-        EGL_GREEN_SIZE,      8,
-        EGL_BLUE_SIZE,       8,
-        EGL_ALPHA_SIZE,      8,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_NONE
-    };
-    EGLint numCfg = 0;
-    if (!eglChooseConfig(gWebEGLDpy, cfgAttrs, &gWebEGLCfg, 1, &numCfg) || numCfg < 1) goto fail;
-
-    static const EGLint ctxAttrs[] = {
-        EGL_CONTEXT_CLIENT_VERSION, 2,
-        EGL_NONE
-    };
-    gWebEGLCtx = eglCreateContext(gWebEGLDpy, gWebEGLCfg, EGL_NO_CONTEXT, ctxAttrs);
-    if (gWebEGLCtx == EGL_NO_CONTEXT) goto fail;
-
-    gGLImageTargetTex2D = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
-    if (!gGLImageTargetTex2D) goto fail;
-
-    if (!wpe_fdo_initialize_for_egl_display(gWebEGLDpy)) goto fail;
-    gWebUseEGL = YES;
-    return YES;
-
-fail:
-    if (gWebEGLDpy != EGL_NO_DISPLAY) {
-        if (gWebEGLCtx != EGL_NO_CONTEXT) eglDestroyContext(gWebEGLDpy, gWebEGLCtx);
-        eglTerminate(gWebEGLDpy);
-    }
-    gWebEGLDpy = EGL_NO_DISPLAY;
-    gWebEGLCtx = EGL_NO_CONTEXT;
-    if (gWebXDpy) { XCloseDisplay(gWebXDpy); gWebXDpy = NULL; }
-    gWebUseEGL = NO;
-    return NO;
-}
-
-static void puntaWebDestroyEGLSurface(void)
-{
-    if (gWebEGLDpy != EGL_NO_DISPLAY && gWebEGLSurf != EGL_NO_SURFACE) {
-        eglMakeCurrent(gWebEGLDpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        eglDestroySurface(gWebEGLDpy, gWebEGLSurf);
-        gWebEGLSurf = EGL_NO_SURFACE;
-    }
-    if (gWebXDpy && gWebEGLWin != None) {
-        XDestroyWindow(gWebXDpy, gWebEGLWin);
-        XFlush(gWebXDpy);
-        gWebEGLWin = None;
-    }
-    gWebEGLParent = None;
-    gWebEGLW = 0;
-    gWebEGLH = 0;
-}
-
-static void puntaWebSyncEGLSurface(NSWindow *nsWin, int x, int y, int w, int h)
-{
-    if (!gWebUseEGL || !gWebXDpy || !nsWin || w < 32 || h < 32) return;
-    Window parent = puntaWebResolveX11Window(gWebXDpy, nsWin);
-    if (parent == None) return;
-
-    if (gWebEGLWin == None || gWebEGLParent != parent || !puntaWebIsValidX11Window(gWebXDpy, gWebEGLWin)) {
-        puntaWebDestroyEGLSurface();
-        gWebEGLWin = XCreateSimpleWindow(gWebXDpy, parent, x, y, (unsigned int)w, (unsigned int)h, 0, 0, 0xFFFFFF);
-        if (gWebEGLWin == None) return;
-        /* Boş girdi maskesi: tüm fare/klavye/sağ-tık olayları doğrudan GNUstep PuntaWebView'a geçer */
-        XShapeCombineRectangles(gWebXDpy, gWebEGLWin, ShapeInput, 0, 0, NULL, 0, ShapeSet, Unsorted);
-        XMapWindow(gWebXDpy, gWebEGLWin);
-        XFlush(gWebXDpy);
-        gWebEGLParent = parent;
-        gWebEGLSurf = eglCreateWindowSurface(gWebEGLDpy, gWebEGLCfg, (EGLNativeWindowType)gWebEGLWin, NULL);
-        if (gWebEGLSurf == EGL_NO_SURFACE) {
-            puntaWebDestroyEGLSurface();
-            return;
-        }
-        if (eglMakeCurrent(gWebEGLDpy, gWebEGLSurf, gWebEGLSurf, gWebEGLCtx)) {
-            eglSwapInterval(gWebEGLDpy, 0);
-            puntaWebInitGLResources();
-        }
-        gWebEGLX = x; gWebEGLY = y; gWebEGLW = w; gWebEGLH = h;
-    } else if (x != gWebEGLX || y != gWebEGLY || w != gWebEGLW || h != gWebEGLH) {
-        XMoveResizeWindow(gWebXDpy, gWebEGLWin, x, y, (unsigned int)w, (unsigned int)h);
-        XFlush(gWebXDpy);
-        gWebEGLX = x; gWebEGLY = y; gWebEGLW = w; gWebEGLH = h;
-    }
-}
-
-static void puntaWebRenderEGLImage(struct wpe_fdo_egl_exported_image *img)
-{
-    if (!gWebUseEGL || !img || gWebEGLSurf == EGL_NO_SURFACE || gWebEGLProg == 0 || !gGLImageTargetTex2D) return;
-    EGLImageKHR eglImg = wpe_fdo_egl_exported_image_get_egl_image(img);
-    if (!eglImg) return;
-    if (!eglMakeCurrent(gWebEGLDpy, gWebEGLSurf, gWebEGLSurf, gWebEGLCtx)) return;
-
-    static const GLfloat kVerts[8] = { -1.0f, -1.0f,  1.0f, -1.0f, -1.0f,  1.0f,  1.0f,  1.0f };
-    static const GLfloat kUVs[8]   = {  0.0f,  1.0f,  1.0f,  1.0f,  0.0f,  0.0f,  1.0f,  0.0f };
-
-    glViewport(0, 0, gWebEGLW, gWebEGLH);
-    glUseProgram(gWebEGLProg);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, gWebEGLTex);
-    gGLImageTargetTex2D(GL_TEXTURE_2D, eglImg);
-    glUniform1i(gWebEGLUnifTex, 0);
-    glEnableVertexAttribArray((GLuint)gWebEGLAttrPos);
-    glVertexAttribPointer((GLuint)gWebEGLAttrPos, 2, GL_FLOAT, GL_FALSE, 0, kVerts);
-    glEnableVertexAttribArray((GLuint)gWebEGLAttrUV);
-    glVertexAttribPointer((GLuint)gWebEGLAttrUV, 2, GL_FLOAT, GL_FALSE, 0, kUVs);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    eglSwapBuffers(gWebEGLDpy, gWebEGLSurf);
-}
 
 #define TOOLBAR_HEIGHT  36.0
 #define BMBAR_HEIGHT    24.0
@@ -378,7 +99,6 @@ static void punta_wpe_bridge_destroy(gpointer data)
     WebKitWebView *webView;
     NSBitmapImageRep *frameRep;
     unsigned char *pixelBuf;
-    struct wpe_fdo_egl_exported_image *curEGLImg;
     int bufW;
     int bufH;
     BOOL tabActive;
@@ -450,8 +170,6 @@ static void punta_wpe_bridge_destroy(gpointer data)
 - (NSString *) currentURI;
 - (double) loadProgress;
 - (void) updateFrameFromShm: (struct wpe_fdo_shm_exported_buffer *)buffer;
-- (void) updateFrameFromEGLImage: (struct wpe_fdo_egl_exported_image *)img;
-- (void) redrawCurrentEGLImage;
 - (void) notifyURIChanged;
 - (void) notifyTitleChanged;
 - (void) notifyProgressChanged;
@@ -466,28 +184,11 @@ static void on_export_shm_buffer(void *data, struct wpe_fdo_shm_exported_buffer 
     if (!br) return;
     if (!br->view) {
         if (br->exportable && buffer) {
-            if (gWebUseEGL) {
-                wpe_view_backend_exportable_fdo_egl_dispatch_release_shm_exported_buffer(br->exportable, buffer);
-            } else {
-                wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(br->exportable, buffer);
-            }
+            wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(br->exportable, buffer);
         }
         return;
     }
     [br->view updateFrameFromShm: buffer];
-}
-
-static void on_export_fdo_egl_image(void *data, struct wpe_fdo_egl_exported_image *image)
-{
-    PuntaWpeBridge *br = (PuntaWpeBridge *)data;
-    if (!br) return;
-    if (!br->view) {
-        if (br->exportable && image) {
-            wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(br->exportable, image);
-        }
-        return;
-    }
-    [br->view updateFrameFromEGLImage: image];
 }
 
 static void on_uri_changed(GObject *obj, GParamSpec *pspec, gpointer user_data)
@@ -828,37 +529,22 @@ static WebKitUserContentManager *getSharedUserContentManager(void)
         webkit_user_content_manager_add_script(gSharedUserContentMgr, script);
         webkit_user_script_unref(script);
 
-        /* YouTube performans ve seek kararlılığı:
-         * - GPU (EGL/VA-API) modunda yalnızca AV1'i kapat (VP9 ve H.264 donanım hızlandırmalı çalışır).
-         * - Yazılım (SHM) modunda ağır AV1/VP9 yerine H.264 seçtir.
-         * - CPU tüketen Ambient Mode efektini gizle. */
-        const char *kYtCompatScript = gWebUseEGL
-            ? "(function(){"
-              "if(!/(^|\\.)youtube\\.com$/i.test(location.hostname)) return;"
-              "if(window.MediaSource && MediaSource.isTypeSupported){"
-              "  var orig=MediaSource.isTypeSupported.bind(MediaSource);"
-              "  MediaSource.isTypeSupported=function(t){"
-              "    if(t && /av01/i.test(t)) return false;"
-              "    return orig(t);"
-              "  };"
-              "}"
-              "var st=document.createElement('style');"
-              "st.textContent='#cinematics,#cinematics-container,.ytp-ambient-mode-canvas{display:none!important;}';"
-              "document.addEventListener('DOMContentLoaded',function(){if(document.head)document.head.appendChild(st);},{once:true});"
-              "})();"
-            : "(function(){"
-              "if(!/(^|\\.)youtube\\.com$/i.test(location.hostname)) return;"
-              "if(window.MediaSource && MediaSource.isTypeSupported){"
-              "  var orig=MediaSource.isTypeSupported.bind(MediaSource);"
-              "  MediaSource.isTypeSupported=function(t){"
-              "    if(t && /(av01|vp0?9|vp8)/i.test(t)) return false;"
-              "    return orig(t);"
-              "  };"
-              "}"
-              "var st=document.createElement('style');"
-              "st.textContent='#cinematics,#cinematics-container,.ytp-ambient-mode-canvas{display:none!important;}';"
-              "document.addEventListener('DOMContentLoaded',function(){if(document.head)document.head.appendChild(st);},{once:true});"
-              "})();";
+        /* YouTube performans ve seek kararlılığı: ağır AV1/VP9 yerine kararlı H.264 (avc1) seçtir,
+         * CPU tüketen Ambient Mode efektini gizle */
+        static const char *kYtCompatScript =
+            "(function(){"
+            "if(!/(^|\\.)youtube\\.com$/i.test(location.hostname)) return;"
+            "if(window.MediaSource && MediaSource.isTypeSupported){"
+            "  var orig=MediaSource.isTypeSupported.bind(MediaSource);"
+            "  MediaSource.isTypeSupported=function(t){"
+            "    if(t && /(av01|vp0?9|vp8)/i.test(t)) return false;"
+            "    return orig(t);"
+            "  };"
+            "}"
+            "var st=document.createElement('style');"
+            "st.textContent='#cinematics,#cinematics-container,.ytp-ambient-mode-canvas{display:none!important;}';"
+            "document.addEventListener('DOMContentLoaded',function(){if(document.head)document.head.appendChild(st);},{once:true});"
+            "})();";
         WebKitUserScript *ytScript = webkit_user_script_new(
             kYtCompatScript,
             WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
@@ -885,8 +571,8 @@ static WebKitWebContext *getSharedWebContext(void)
         BOOL lowRAM = (totalMB <= 1024);
         unsigned int limitMB = 1536;
         if (totalMB >= 4096) {
-            limitMB = totalMB / 4;
-            if (limitMB > 1536) limitMB = 1536;
+            limitMB = totalMB / 3;
+            if (limitMB > 4096) limitMB = 4096;
         } else if (lowRAM) {
             limitMB = 512;
         }
@@ -947,23 +633,15 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     if (w < 200) w = 820;
     if (h < 150) h = 500;
 
+    static struct wpe_view_backend_exportable_fdo_client client = {
+        .export_buffer_resource = NULL,
+        .export_dmabuf_resource = NULL,
+        .export_shm_buffer      = on_export_shm_buffer,
+    };
+
     wpeBridge = (PuntaWpeBridge *)calloc(1, sizeof(PuntaWpeBridge));
     wpeBridge->view = self;
-    if (gWebUseEGL) {
-        static struct wpe_view_backend_exportable_fdo_egl_client eglClient = {
-            .export_egl_image     = NULL,
-            .export_fdo_egl_image = on_export_fdo_egl_image,
-            .export_shm_buffer    = on_export_shm_buffer,
-        };
-        exportable = wpe_view_backend_exportable_fdo_egl_create(&eglClient, wpeBridge, w, h);
-    } else {
-        static struct wpe_view_backend_exportable_fdo_client client = {
-            .export_buffer_resource = NULL,
-            .export_dmabuf_resource = NULL,
-            .export_shm_buffer      = on_export_shm_buffer,
-        };
-        exportable = wpe_view_backend_exportable_fdo_create(&client, wpeBridge, w, h);
-    }
+    exportable = wpe_view_backend_exportable_fdo_create(&client, wpeBridge, w, h);
     wpeBridge->exportable = exportable;
     wpeBackend = wpe_view_backend_exportable_fdo_get_view_backend(exportable);
 
@@ -976,8 +654,8 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
         "enable-media", YES,
         "enable-media-stream", YES,
         "enable-webaudio", YES,
-        "enable-webgl", gWebUseEGL ? YES : NO,
-        "enable-smooth-scrolling", gWebUseEGL ? YES : NO,
+        "enable-webgl", NO,
+        "enable-smooth-scrolling", NO,
         "enable-html5-local-storage", enStor,
         "enable-html5-database", enStor,
         "enable-developer-extras", NO,
@@ -1122,11 +800,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     frameCompletePending = NO;
     [self _cancelPendingCursorQuery];
     [NSObject cancelPreviousPerformRequestsWithTarget: self];
-    /* Detach self from export bridge FIRST so late GLib frames cannot touch a freed view. */
-    if (curEGLImg && exportable) {
-        wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable, curEGLImg);
-        curEGLImg = NULL;
-    }
+    /* Detach self from SHM export bridge FIRST so late GLib frames cannot touch a freed view. */
     if (wpeBridge) {
         wpeBridge->view = nil;
     }
@@ -1190,61 +864,12 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     }
 }
 
-- (void) updateFrameFromEGLImage: (struct wpe_fdo_egl_exported_image *)img
-{
-    if (isShutDown || !exportable) {
-        if (exportable && img) {
-            wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable, img);
-        }
-        return;
-    }
-    if (!tabActive) {
-        if (img) {
-            wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable, img);
-        }
-        frameCompletePending = YES;
-        return;
-    }
-    struct wpe_fdo_egl_exported_image *prev = curEGLImg;
-    curEGLImg = img;
-    if (gWebUseEGL && gWebEGLSurf == EGL_NO_SURFACE && [self window]) {
-        NSRect b = [self bounds];
-        NSView *cv = [[self window] contentView];
-        NSRect inCv = [self convertRect: b toView: cv];
-        int ey = (int)([cv bounds].size.height - NSMaxY(inCv));
-        if (ey < 0) ey = (int)HEADER_HEIGHT;
-        puntaWebSyncEGLSurface([self window], (int)inCv.origin.x, ey, (int)b.size.width, (int)b.size.height);
-    }
-    if (curEGLImg) {
-        bufW = (int)wpe_fdo_egl_exported_image_get_width(curEGLImg);
-        bufH = (int)wpe_fdo_egl_exported_image_get_height(curEGLImg);
-        puntaWebRenderEGLImage(curEGLImg);
-    }
-    if (prev && prev != curEGLImg) {
-        wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable, prev);
-    }
-    frameCompletePending = NO;
-    lastFrameTime = [NSDate timeIntervalSinceReferenceDate];
-    wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable);
-}
-
-- (void) redrawCurrentEGLImage
-{
-    if (gWebUseEGL && tabActive && curEGLImg && !isShutDown) {
-        puntaWebRenderEGLImage(curEGLImg);
-    }
-}
-
 - (void) updateFrameFromShm: (struct wpe_fdo_shm_exported_buffer *)buffer
 {
     if (isShutDown || !exportable) return;
 
     if (!tabActive) {
-        if (gWebUseEGL) {
-            wpe_view_backend_exportable_fdo_egl_dispatch_release_shm_exported_buffer(exportable, buffer);
-        } else {
-            wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(exportable, buffer);
-        }
+        wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(exportable, buffer);
         frameCompletePending = YES;
         return;
     }
@@ -1295,11 +920,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
         wl_shm_buffer_end_access(shm);
     }
 
-    if (gWebUseEGL) {
-        wpe_view_backend_exportable_fdo_egl_dispatch_release_shm_exported_buffer(exportable, buffer);
-    } else {
-        wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(exportable, buffer);
-    }
+    wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(exportable, buffer);
     [self setNeedsDisplay: YES];
 
     /* Pace rendering via shared GLib timer (60 FPS on normal RAM, 30 FPS on <=1GB RAM) */
@@ -1323,9 +944,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
         wpe_view_backend_dispatch_set_size(wpeBackend, (uint32_t)cw, (uint32_t)ch);
     }
 
-    if (gWebUseEGL && curEGLImg) {
-        puntaWebRenderEGLImage(curEGLImg);
-    } else if (frameRep != nil) {
+    if (frameRep != nil) {
         if (bufW < cw || bufH < ch) {
             [[NSColor whiteColor] set];
             NSRectFill(b);
@@ -3057,7 +2676,6 @@ static NSColor *puntaWebAccentColor(void)
         if (isAct) {
             [wv setFrame: [webContainer bounds]];
             [win makeFirstResponder: wv];
-            [wv redrawCurrentEGLImage];
         }
     }
     [self syncUIWithActiveTab];
@@ -3119,14 +2737,6 @@ static NSColor *puntaWebAccentColor(void)
         [webContainer setFrame: NSMakeRect(0.0, 0.0, b.size.width, topY)];
     }
     [[self activeWebView] setFrame: [webContainer bounds]];
-    if (gWebUseEGL && win) {
-        int ex = 0;
-        int ey = (int)(HEADER_HEIGHT + (findBarVisible ? FINDBAR_HEIGHT : 0.0));
-        int ew = (int)[webContainer bounds].size.width;
-        int eh = (int)[webContainer bounds].size.height;
-        puntaWebSyncEGLSurface(win, ex, ey, ew, eh);
-        [[self activeWebView] redrawCurrentEGLImage];
-    }
 }
 
 - (void) _pumpSharedGLib: (NSTimer *)t
@@ -4403,9 +4013,18 @@ static BOOL puntaHasHardwareGPU(void)
 
 int main(int argc, const char **argv)
 {
-    BOOL hasHW = puntaHasHardwareGPU() && !getenv("PUNTA_WEB_SOFTWARE");
-    /* Debian 13 (GStreamer 1.24+ / WPE WebKit 2.46+) MSE/YouTube ileri sarma kararlılığı */
+    setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 1);
+    /* Debian 13 (GStreamer 1.24+ / WPE WebKit 2.46+) MSE/YouTube ileri sarma kararlılığı için
+     * playbin3 kullan (eski playbin2 ileri sarmada 'Something went wrong' hatası veriyor). */
     setenv("WEBKIT_GST_USE_PLAYBIN3", "1", 1);
+    /* DMABUF kapalıyken GStreamer VA-API/AV1 çözücüleri hibrit GPU'larda 30sn civarında
+     * YouTube akışını kesebiliyor; kararlı H.264 çözücülerini önceliklendir */
+    setenv("GST_PLUGIN_FEATURE_RANK",
+           "vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE", 1);
+    if (!puntaHasHardwareGPU()) {
+        /* Sanal makine (VirtualBox/QEMU) GPU'larında yazılımsal Mesa GL zorunlu */
+        setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+    }
     setenv("MALLOC_ARENA_MAX", "2", 1);
     if (puntaSystemRAMMB() <= 768) {
         /* 512-768 MB RAM: ağır DFG/FTL JIT derleyicilerini kapat (sekme başı 40-80 MB kazanç) */
@@ -4414,22 +4033,7 @@ int main(int argc, const char **argv)
     }
 
     wpe_loader_init("libWPEBackend-fdo-1.0.so.1");
-    if (hasHW && puntaWebInitEGL()) {
-        /* Donanımsal GPU + X11/EGL yüzeyi etkin: DMABUF & VA-API donanım hızlandırma açık */
-        unsetenv("WEBKIT_DISABLE_DMABUF_RENDERER");
-        unsetenv("LIBGL_ALWAYS_SOFTWARE");
-        /* Yalnızca eski GPU'larda donanım desteği olmayan yazılımsal AV1 çözücülerini düşük öncelikli tut */
-        setenv("GST_PLUGIN_FEATURE_RANK", "av1dec:NONE,dav1ddec:NONE", 1);
-    } else {
-        /* Sanal makine (VirtualBox/QEMU) veya EGL başarısız: güvenli wl_shm yazılım yedek yolu */
-        setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 1);
-        setenv("GST_PLUGIN_FEATURE_RANK",
-               "vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE", 1);
-        if (!hasHW) {
-            setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
-        }
-        wpe_fdo_initialize_shm();
-    }
+    wpe_fdo_initialize_shm();
 
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     puntaInstallCrashLogger(@"PuntaWeb");
@@ -4440,7 +4044,6 @@ int main(int argc, const char **argv)
     [NSApp setDelegate: ctrl];
     [NSApp run];
 
-    puntaWebDestroyEGLSurface();
     RELEASE(ctrl);
     RELEASE(pool);
     return 0;
