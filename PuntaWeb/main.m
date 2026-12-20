@@ -28,6 +28,11 @@
 static BOOL       gWebUseEGL          = NO;
 static BOOL       gWebUseExternalOES  = NO;
 static BOOL       gWebEGLVisible      = NO;
+static int        gWebEGLConsecErrors = 0;
+static BOOL       gWebEGLRestarting   = NO;
+static BOOL       gWebSetSkiaCPUEnv   = NO;
+static BOOL       gWebSetGstRankEnv   = NO;
+static char       gWebArgv0[512]      = {0};
 static Display   *gWebXDpy            = NULL;
 static EGLDisplay gWebEGLDpy          = EGL_NO_DISPLAY;
 static EGLConfig  gWebEGLCfg          = NULL;
@@ -457,23 +462,38 @@ static BOOL puntaWebRenderEGLImage(struct wpe_fdo_egl_exported_image *img)
     static const GLfloat kUVs[8]   = {  0.0f,  1.0f,  1.0f,  1.0f,  0.0f,  0.0f,  1.0f,  0.0f };
     GLenum texTarget = gWebUseExternalOES ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D;
 
+    while (glGetError() != GL_NO_ERROR) {}
     glViewport(0, 0, gWebEGLW, gWebEGLH);
     glUseProgram(gWebEGLProg);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(texTarget, gWebEGLTex);
     gGLImageTargetTex2D(texTarget, eglImg);
+    GLenum texErr = glGetError();
+    if (texErr != GL_NO_ERROR) {
+        glBindTexture(texTarget, 0);
+        puntaLog(@"PuntaWeb", @"glEGLImageTargetTexture2DOES failed glErr=0x%x; resetting EGL surface", (unsigned)texErr);
+        puntaWebDestroyEGLSurface();
+        return NO;
+    }
     glUniform1i(gWebEGLUnifTex, 0);
     glEnableVertexAttribArray((GLuint)gWebEGLAttrPos);
     glVertexAttribPointer((GLuint)gWebEGLAttrPos, 2, GL_FLOAT, GL_FALSE, 0, kVerts);
     glEnableVertexAttribArray((GLuint)gWebEGLAttrUV);
     glVertexAttribPointer((GLuint)gWebEGLAttrUV, 2, GL_FLOAT, GL_FALSE, 0, kUVs);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    GLenum drawErr = glGetError();
     glBindTexture(texTarget, 0);
+    if (drawErr != GL_NO_ERROR) {
+        puntaLog(@"PuntaWeb", @"glDrawArrays failed glErr=0x%x; resetting EGL surface", (unsigned)drawErr);
+        puntaWebDestroyEGLSurface();
+        return NO;
+    }
     if (!eglSwapBuffers(gWebEGLDpy, gWebEGLSurf)) {
         puntaLog(@"PuntaWeb", @"eglSwapBuffers failed err=0x%x; resetting EGL surface", (unsigned)eglGetError());
         puntaWebDestroyEGLSurface();
         return NO;
     }
+    gWebEGLConsecErrors = 0;
     return YES;
 }
 
@@ -538,6 +558,7 @@ static NSMutableArray       *gDownloads           = nil;
 - (void) webView: (PuntaWebView *)wv didReceiveConsoleLog: (NSString *)msg;
 - (void) webView: (PuntaWebView *)wv didFinishSourceHTML: (NSString *)html action: (NSString *)act;
 - (void) webViewShortcutAction: (NSString *)actName arg: (NSInteger)arg;
+- (void) webViewDidEncounterPersistentEGLFailure;
 @end
 
 typedef struct {
@@ -1464,9 +1485,16 @@ static NSTimeInterval puntaWebMinFrameInterval(void)
         puntaWebSyncEGLSurface([self window], (int)inCv.origin.x, ey, (int)b.size.width, (int)b.size.height);
     }
     if (curEGLImg) {
-        bufW = (int)wpe_fdo_egl_exported_image_get_width(curEGLImg);
-        bufH = (int)wpe_fdo_egl_exported_image_get_height(curEGLImg);
-        puntaWebRenderEGLImage(curEGLImg);
+        if (!puntaWebRenderEGLImage(curEGLImg)) {
+            gWebEGLConsecErrors++;
+            puntaWebSetEGLWindowVisible(NO);
+            if (gWebEGLConsecErrors >= 5 && !gWebEGLRestarting) {
+                puntaLog(@"PuntaWeb", @"Persistent EGL render failure (%d consecutive); restarting in software mode", gWebEGLConsecErrors);
+                if (delegate && [delegate respondsToSelector: @selector(webViewDidEncounterPersistentEGLFailure)]) {
+                    [delegate webViewDidEncounterPersistentEGLFailure];
+                }
+            }
+        }
     }
     if (prev && prev != curEGLImg) {
         wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable, prev);
@@ -3692,7 +3720,68 @@ static NSColor *puntaWebAccentColor(void)
 
     [self rebuildBookmarksBar];
     [win makeKeyAndOrderFront: nil];
-    [self addNewTabWithURL: puntaWebHomeURL() ephemeral: NO];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSArray *recTabs = [ud arrayForKey: @"PuntaWebRecoveryTabs"];
+    NSInteger recAct = [ud integerForKey: @"PuntaWebRecoveryActive"];
+    if (recTabs && [recTabs count] > 0) {
+        [ud removeObjectForKey: @"PuntaWebRecoveryTabs"];
+        [ud removeObjectForKey: @"PuntaWebRecoveryActive"];
+        [ud synchronize];
+        NSUInteger ri;
+        for (ri = 0; ri < [recTabs count]; ri++) {
+            NSString *u = [recTabs objectAtIndex: ri];
+            if ([u isKindOfClass: [NSString class]] && [u length] > 0) {
+                [self addNewTabWithURL: u ephemeral: NO];
+            }
+        }
+        if ([tabs count] == 0) {
+            [self addNewTabWithURL: puntaWebHomeURL() ephemeral: NO];
+        } else if (recAct >= 0 && (NSUInteger)recAct < [tabs count]) {
+            [self selectTabAtIndex: (NSUInteger)recAct];
+        }
+    } else {
+        [self addNewTabWithURL: puntaWebHomeURL() ephemeral: NO];
+    }
+}
+
+- (void) webViewDidEncounterPersistentEGLFailure
+{
+    if (gWebEGLRestarting) return;
+    gWebEGLRestarting = YES;
+
+    NSMutableArray *urls = [NSMutableArray array];
+    NSUInteger i;
+    NSInteger savedActive = 0;
+    for (i = 0; i < [tabs count]; i++) {
+        PuntaWebView *wv = [tabs objectAtIndex: i];
+        if ([wv isPrivate]) continue;
+        NSString *u = [wv currentURI];
+        if (!u || [u length] == 0) u = puntaWebHomeURL();
+        if (i == activeTabIndex) savedActive = (NSInteger)[urls count];
+        [urls addObject: u];
+    }
+    if ([urls count] > 0) {
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        [ud setObject: urls forKey: @"PuntaWebRecoveryTabs"];
+        [ud setInteger: savedActive forKey: @"PuntaWebRecoveryActive"];
+        [ud synchronize];
+    }
+    for (i = 0; i < [tabs count]; i++) {
+        [[tabs objectAtIndex: i] shutdown];
+    }
+    puntaWebDestroyEGLSurface();
+    /* İlk süreçte uygulamanın kendisinin koyduğu GPU/VA-API ortam değerlerini temizle ki
+     * yazılım modunda yeniden başlarken Skia CPU ve GStreamer rank yeniden doğru hesaplansın
+     * (kullanıcının dışarıdan verdiği özel ayarlar korunur). */
+    if (gWebSetSkiaCPUEnv) unsetenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING");
+    if (gWebSetGstRankEnv) unsetenv("GST_PLUGIN_FEATURE_RANK");
+    setenv("PUNTA_WEB_SOFTWARE", "1", 1);
+    char exePath[512];
+    ssize_t n = readlink("/proc/self/exe", exePath, sizeof(exePath) - 1);
+    const char *prog = (n > 0) ? (exePath[n] = '\0', exePath) : (gWebArgv0[0] ? gWebArgv0 : "Web");
+    char *const newArgv[] = { (char *)prog, NULL };
+    execv(prog, newArgv);
+    _exit(1);
 }
 
 - (void) windowDidResize: (NSNotification *)notif
@@ -4770,11 +4859,16 @@ static BOOL puntaHasHardwareGPU(void)
 
 int main(int argc, const char **argv)
 {
+    if (argc > 0 && argv[0]) {
+        snprintf(gWebArgv0, sizeof(gWebArgv0), "%s", argv[0]);
+    }
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     puntaInstallCrashLogger(@"PuntaWeb");
     NSSetUncaughtExceptionHandler(puntaWebUncaughtException);
 
-    BOOL hasHW = puntaHasHardwareGPU() && !getenv("PUNTA_WEB_SOFTWARE");
+    const char *swEnv = getenv("PUNTA_WEB_SOFTWARE");
+    BOOL forceSW = (swEnv != NULL && strcmp(swEnv, "1") == 0);
+    BOOL hasHW = puntaHasHardwareGPU() && !forceSW;
     /* Debian 13 (GStreamer 1.24+ / WPE WebKit 2.46+) MSE/YouTube ileri sarma kararlılığı için
      * playbin3 kullan (eski playbin2 ileri sarmada 'Something went wrong' hatası veriyor). */
     setenv("WEBKIT_GST_USE_PLAYBIN3", "1", 0);
@@ -4787,6 +4881,12 @@ int main(int argc, const char **argv)
 
     wpe_loader_init("libWPEBackend-fdo-1.0.so.1");
     BOOL enableVAAPI = NO;
+    if (getenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING") == NULL) {
+        gWebSetSkiaCPUEnv = YES;
+    }
+    if (getenv("GST_PLUGIN_FEATURE_RANK") == NULL) {
+        gWebSetGstRankEnv = YES;
+    }
     if (hasHW && puntaWebInitEGL()) {
         /* Gerçek donanım GPU + X11/EGL yüzeyi etkin: sıfır-kopyalı DMABUF + Skia GPU */
         unsetenv("WEBKIT_DISABLE_DMABUF_RENDERER");

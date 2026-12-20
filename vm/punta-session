@@ -10,12 +10,48 @@ mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 LOG_DIR="$XDG_RUNTIME_DIR/punta-${USER:-$UID_NUM}"
 # Eski ~/GNUstep, ~/Library/Defaults ve ~/Library/PuntaWeb dizinlerinden güvenli (sıfır veri kayıplı) taşıma
+_punta_map_legacy_path() {
+    local p="$1"
+    local gs_root="$HOME/GNUstep"
+    case "$p" in
+        "$HOME/Library/PuntaWeb/bookmarks.plist")
+            printf '%s\n' "$HOME/Library/Preferences/PuntaWebBookmarks.plist" ;;
+        "$HOME/Library/PuntaWeb/history.plist")
+            printf '%s\n' "$HOME/Library/Preferences/PuntaWebHistory.plist" ;;
+        "$HOME/Library/PuntaWeb/data")
+            printf '%s\n' "$HOME/Library/Preferences/PuntaWebData" ;;
+        "$HOME/Library/PuntaWeb/data/"*)
+            printf '%s\n' "$HOME/Library/Preferences/PuntaWebData/${p#"$HOME/Library/PuntaWeb/data/"}" ;;
+        "$HOME/Library/PuntaWeb/cache")
+            printf '%s\n' "$HOME/Library/Caches/PuntaWeb" ;;
+        "$HOME/Library/PuntaWeb/cache/"*)
+            printf '%s\n' "$HOME/Library/Caches/PuntaWeb/${p#"$HOME/Library/PuntaWeb/cache/"}" ;;
+        "$gs_root/Defaults")
+            printf '%s\n' "$HOME/Library/Preferences" ;;
+        "$gs_root/Defaults/"*)
+            printf '%s\n' "$HOME/Library/Preferences/${p#"$gs_root/Defaults/"}" ;;
+        "$gs_root/Library")
+            printf '%s\n' "$HOME/Library" ;;
+        "$gs_root/Library/"*)
+            printf '%s\n' "$HOME/Library/${p#"$gs_root/Library/"}" ;;
+        "$HOME/Library/Defaults")
+            printf '%s\n' "$HOME/Library/Preferences" ;;
+        "$HOME/Library/Defaults/"*)
+            printf '%s\n' "$HOME/Library/Preferences/${p#"$HOME/Library/Defaults/"}" ;;
+        *)
+            printf '%s\n' "$p" ;;
+    esac
+}
+
+declare -A _PUNTA_MIGRATED_OK=()
+
 _punta_migrate_file() {
     local src="$1" dst="$2"
     [ -e "$src" ] || [ -L "$src" ] || return 0
     mkdir -p "$(dirname "$dst")" 2>/dev/null || return 1
     if [ -e "$dst" ] || [ -L "$dst" ]; then
         if [ -f "$src" ] && [ -f "$dst" ] && [ ! -L "$src" ] && [ ! -L "$dst" ] && cmp -s "$src" "$dst" 2>/dev/null; then
+            _PUNTA_MIGRATED_OK["$src"]=1
             rm -f "$src" 2>/dev/null || true
             return 0
         fi
@@ -24,21 +60,62 @@ _punta_migrate_file() {
     fi
     local tmp="${dst}.punta-mig.$$"
     rm -f "$tmp" 2>/dev/null || true
-    if cp -a "$src" "$tmp" 2>/dev/null; then
-        local verified_tmp=0
-        if [ -L "$src" ]; then
-            [ -L "$tmp" ] && [ "$(readlink "$src" 2>/dev/null)" = "$(readlink "$tmp" 2>/dev/null)" ] && verified_tmp=1
-        elif [ -f "$src" ]; then
-            [ -f "$tmp" ] && [ ! -L "$tmp" ] && cmp -s "$src" "$tmp" 2>/dev/null && verified_tmp=1
+    if [ -L "$src" ]; then
+        local raw_target resolved_orig mapped_target desired_target
+        raw_target=$(readlink "$src" 2>/dev/null) || return 1
+        if [ "${raw_target#/}" != "$raw_target" ]; then
+            resolved_orig=$(realpath -m -- "$raw_target" 2>/dev/null || printf '%s' "$raw_target")
+        else
+            resolved_orig=$(realpath -m -- "$(dirname "$src")/$raw_target" 2>/dev/null || printf '%s' "$raw_target")
         fi
-        if [ "$verified_tmp" = "1" ]; then
-            if [ ! -e "$dst" ] && [ ! -L "$dst" ] && mv -n "$tmp" "$dst" 2>/dev/null && [ ! -e "$tmp" ] && [ ! -L "$tmp" ]; then
-                if [ -L "$src" ]; then
-                    if [ -L "$dst" ] && [ "$(readlink "$src" 2>/dev/null)" = "$(readlink "$dst" 2>/dev/null)" ]; then
+        mapped_target=$(_punta_map_legacy_path "$resolved_orig")
+        if [ "$mapped_target" != "$resolved_orig" ]; then
+            # Yalnızca hedef gerçekten başarıyla taşındıysa (veya özdeş olduğu doğrulandıysa)
+            # yeni yola eşle; çakışma nedeniyle yedekte kalan hedefin bağlantısını da yedekte tut.
+            if [ "${_PUNTA_MIGRATED_OK[$resolved_orig]:-0}" != "1" ]; then
+                return 1
+            fi
+            desired_target="$mapped_target"
+        else
+            # Eşlenmemiş hedef, yedeğe taşınacak eski bir ağacın içindeyse (ör. PuntaWeb/other),
+            # etkin dizinde kırık bağlantı oluşturma; hedefiyle birlikte yedekte tut.
+            local gs_root="$HOME/GNUstep"
+            case "$resolved_orig" in
+                "$HOME/Library/PuntaWeb"|"$HOME/Library/PuntaWeb/"*| \
+                "$gs_root"|"$gs_root/"*| \
+                "$HOME/Library/Defaults"|"$HOME/Library/Defaults/"*)
+                    return 1 ;;
+            esac
+            if [ "${raw_target#/}" != "$raw_target" ]; then
+                desired_target="$raw_target"
+            else
+                # Göreli bağlantı farklı bir dizine taşınıyorsa çözülmüş hedefi kullan
+                desired_target="$resolved_orig"
+            fi
+        fi
+        # Hedef doğrulanamıyorsa kırık bağlantıyı taşıma; yedekte bırak
+        if [ ! -e "$desired_target" ] && [ ! -L "$desired_target" ]; then
+            return 1
+        fi
+        if ln -s -- "$desired_target" "$tmp" 2>/dev/null; then
+            if [ -L "$tmp" ] && [ "$(readlink "$tmp" 2>/dev/null)" = "$desired_target" ]; then
+                if [ ! -e "$dst" ] && [ ! -L "$dst" ] && mv -n "$tmp" "$dst" 2>/dev/null && [ ! -e "$tmp" ] && [ ! -L "$tmp" ]; then
+                    if [ -L "$dst" ] && [ "$(readlink "$dst" 2>/dev/null)" = "$desired_target" ] && [ -e "$dst" ]; then
+                        _PUNTA_MIGRATED_OK["$src"]=1
                         rm -f "$src" 2>/dev/null || true
                         return 0
                     fi
-                elif [ -f "$src" ] && [ -f "$dst" ] && [ ! -L "$dst" ] && cmp -s "$src" "$dst" 2>/dev/null; then
+                fi
+            fi
+        fi
+        rm -f "$tmp" 2>/dev/null || true
+        return 1
+    fi
+    if cp -a "$src" "$tmp" 2>/dev/null; then
+        if [ -f "$src" ] && [ -f "$tmp" ] && [ ! -L "$tmp" ] && cmp -s "$src" "$tmp" 2>/dev/null; then
+            if [ ! -e "$dst" ] && [ ! -L "$dst" ] && mv -n "$tmp" "$dst" 2>/dev/null && [ ! -e "$tmp" ] && [ ! -L "$tmp" ]; then
+                if [ -f "$dst" ] && [ ! -L "$dst" ] && cmp -s "$src" "$dst" 2>/dev/null; then
+                    _PUNTA_MIGRATED_OK["$src"]=1
                     rm -f "$src" 2>/dev/null || true
                     return 0
                 fi
@@ -49,8 +126,8 @@ _punta_migrate_file() {
     return 1
 }
 
-_punta_migrate_dir() {
-    local src_dir="$1" dst_dir="$2"
+_punta_migrate_dir_pass() {
+    local src_dir="$1" dst_dir="$2" ftype="$3"
     [ -d "$src_dir" ] || return 0
     local had_conflict=0
     local f rel
@@ -59,9 +136,29 @@ _punta_migrate_dir() {
         if ! _punta_migrate_file "$f" "$dst_dir/$rel"; then
             had_conflict=1
         fi
-    done < <(find "$src_dir" -mindepth 1 \( -type f -o -type l \) -print0 2>/dev/null)
-    find "$src_dir" -depth -type d -empty -delete 2>/dev/null || true
+    done < <(find "$src_dir" -mindepth 1 -type "$ftype" -print0 2>/dev/null)
+    if [ "$ftype" = "f" ] && [ "$had_conflict" = "0" ]; then
+        mkdir -p "$dst_dir" 2>/dev/null || true
+        [ -d "$dst_dir" ] && _PUNTA_MIGRATED_OK["$src_dir"]=1
+        local d drel
+        while IFS= read -r -d '' d; do
+            drel="${d#"$src_dir"/}"
+            if mkdir -p "$dst_dir/$drel" 2>/dev/null && [ -d "$dst_dir/$drel" ]; then
+                _PUNTA_MIGRATED_OK["$d"]=1
+            fi
+        done < <(find "$src_dir" -mindepth 1 -type d -print0 2>/dev/null)
+    fi
     return "$had_conflict"
+}
+
+_punta_migrate_dir() {
+    local src_dir="$1" dst_dir="$2"
+    [ -d "$src_dir" ] || return 0
+    local rc=0
+    _punta_migrate_dir_pass "$src_dir" "$dst_dir" f || rc=1
+    _punta_migrate_dir_pass "$src_dir" "$dst_dir" l || rc=1
+    find "$src_dir" -depth -type d -empty -delete 2>/dev/null || true
+    return "$rc"
 }
 
 _punta_finalize_legacy_dir() {
@@ -71,14 +168,31 @@ _punta_finalize_legacy_dir() {
     if [ -d "$src_dir" ]; then
         # Kalan çakışan/kopyalanamayan veriyi silmek yerine güvenli yedeğe taşı
         local bak="${src_dir}.punta-backup-$(date +%Y%m%d-%H%M%S)"
-        mv "$src_dir" "$bak" 2>/dev/null || true
+        if mv "$src_dir" "$bak" 2>/dev/null; then
+            # Yedeklenen ağaç içindeki eski mutlak bağlantıları yeni yedek yoluna güncelle
+            local lf lt new_lt
+            while IFS= read -r -d '' lf; do
+                lt=$(readlink "$lf" 2>/dev/null) || continue
+                case "$lt" in
+                    "$src_dir")
+                        new_lt="$bak" ;;
+                    "$src_dir/"*)
+                        new_lt="$bak/${lt#"$src_dir/"}" ;;
+                    *)
+                        continue ;;
+                esac
+                ln -sfn -- "$new_lt" "$lf" 2>/dev/null || true
+            done < <(find "$bak" -type l -print0 2>/dev/null)
+        fi
     fi
 }
 
 if [ -d "$HOME/GNUstep" ]; then
     mkdir -p "$HOME/Library/Preferences"
-    [ -d "$HOME/GNUstep/Library" ] && _punta_migrate_dir "$HOME/GNUstep/Library" "$HOME/Library" || true
-    [ -d "$HOME/GNUstep/Defaults" ] && _punta_migrate_dir "$HOME/GNUstep/Defaults" "$HOME/Library/Preferences" || true
+    [ -d "$HOME/GNUstep/Library" ] && _punta_migrate_dir_pass "$HOME/GNUstep/Library" "$HOME/Library" f || true
+    [ -d "$HOME/GNUstep/Defaults" ] && _punta_migrate_dir_pass "$HOME/GNUstep/Defaults" "$HOME/Library/Preferences" f || true
+    [ -d "$HOME/GNUstep/Library" ] && _punta_migrate_dir_pass "$HOME/GNUstep/Library" "$HOME/Library" l || true
+    [ -d "$HOME/GNUstep/Defaults" ] && _punta_migrate_dir_pass "$HOME/GNUstep/Defaults" "$HOME/Library/Preferences" l || true
     _punta_finalize_legacy_dir "$HOME/GNUstep"
 fi
 if [ -d "$HOME/Library/Defaults" ]; then
@@ -88,10 +202,14 @@ if [ -d "$HOME/Library/Defaults" ]; then
 fi
 if [ -d "$HOME/Library/PuntaWeb" ]; then
     mkdir -p "$HOME/Library/Preferences/PuntaWebData" "$HOME/Library/Caches/PuntaWeb"
-    [ -f "$HOME/Library/PuntaWeb/bookmarks.plist" ] && _punta_migrate_file "$HOME/Library/PuntaWeb/bookmarks.plist" "$HOME/Library/Preferences/PuntaWebBookmarks.plist" || true
-    [ -f "$HOME/Library/PuntaWeb/history.plist" ] && _punta_migrate_file "$HOME/Library/PuntaWeb/history.plist" "$HOME/Library/Preferences/PuntaWebHistory.plist" || true
-    [ -d "$HOME/Library/PuntaWeb/data" ] && _punta_migrate_dir "$HOME/Library/PuntaWeb/data" "$HOME/Library/Preferences/PuntaWebData" || true
-    [ -d "$HOME/Library/PuntaWeb/cache" ] && _punta_migrate_dir "$HOME/Library/PuntaWeb/cache" "$HOME/Library/Caches/PuntaWeb" || true
+    [ -f "$HOME/Library/PuntaWeb/bookmarks.plist" ] && [ ! -L "$HOME/Library/PuntaWeb/bookmarks.plist" ] && _punta_migrate_file "$HOME/Library/PuntaWeb/bookmarks.plist" "$HOME/Library/Preferences/PuntaWebBookmarks.plist" || true
+    [ -f "$HOME/Library/PuntaWeb/history.plist" ] && [ ! -L "$HOME/Library/PuntaWeb/history.plist" ] && _punta_migrate_file "$HOME/Library/PuntaWeb/history.plist" "$HOME/Library/Preferences/PuntaWebHistory.plist" || true
+    [ -d "$HOME/Library/PuntaWeb/data" ] && _punta_migrate_dir_pass "$HOME/Library/PuntaWeb/data" "$HOME/Library/Preferences/PuntaWebData" f || true
+    [ -d "$HOME/Library/PuntaWeb/cache" ] && _punta_migrate_dir_pass "$HOME/Library/PuntaWeb/cache" "$HOME/Library/Caches/PuntaWeb" f || true
+    [ -L "$HOME/Library/PuntaWeb/bookmarks.plist" ] && _punta_migrate_file "$HOME/Library/PuntaWeb/bookmarks.plist" "$HOME/Library/Preferences/PuntaWebBookmarks.plist" || true
+    [ -L "$HOME/Library/PuntaWeb/history.plist" ] && _punta_migrate_file "$HOME/Library/PuntaWeb/history.plist" "$HOME/Library/Preferences/PuntaWebHistory.plist" || true
+    [ -d "$HOME/Library/PuntaWeb/data" ] && _punta_migrate_dir_pass "$HOME/Library/PuntaWeb/data" "$HOME/Library/Preferences/PuntaWebData" l || true
+    [ -d "$HOME/Library/PuntaWeb/cache" ] && _punta_migrate_dir_pass "$HOME/Library/PuntaWeb/cache" "$HOME/Library/Caches/PuntaWeb" l || true
     _punta_finalize_legacy_dir "$HOME/Library/PuntaWeb"
 fi
 mkdir -p "$LOG_DIR" "$XDG_RUNTIME_DIR/punta" "$HOME/Desktop" "$HOME/.local/share/Trash/files" "$HOME/Library/Preferences" "$HOME/Library/Fonts" "$HOME/Library/Icons" "$HOME/Library/Wallpapers" "$HOME/Library/Themes"

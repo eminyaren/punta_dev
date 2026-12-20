@@ -819,21 +819,29 @@ CHROOT_USER_EOF
         exit 1
     fi
 else
-    # Upgrade path: ensure existing desktop users (UID >= 1000) have DRM render group access
+    # Upgrade path: grant DRM render group strictly to interactive desktop users (/Users/* or /home/*)
+    # and log/verify every membership update so failures are never silent.
+    _upgrade_render_script='
+if ! getent group render >/dev/null 2>&1; then
+    echo "WARNING: render group not found in target system; skipping DRM render group migration." >&2
+    exit 0
+fi
+awk -F: '\''$3 >= 1000 && $3 < 65534 && ($6 ~ /^\/Users\// || $6 ~ /^\/home\//) && $7 !~ /(nologin|false)$/ { print $1 }'\'' /etc/passwd | while read -r _u; do
+    [ -n "$_u" ] || continue
+    if id -nG "$_u" 2>/dev/null | tr " " "\n" | grep -qx "render"; then
+        continue
+    fi
+    if ! usermod -aG render "$_u"; then
+        echo "WARNING: Failed to add desktop user $_u to render group." >&2
+    elif ! id -nG "$_u" 2>/dev/null | tr " " "\n" | grep -qx "render"; then
+        echo "WARNING: Post-check failed: desktop user $_u is still not in render group." >&2
+    fi
+done
+'
     if [ "$IN_PLACE_UPGRADE" = "1" ]; then
-        if getent group render >/dev/null 2>&1; then
-            awk -F: '$3 >= 1000 && $3 < 65534 { print $1 }' /etc/passwd | while read -r _u; do
-                [ -n "$_u" ] && usermod -aG render "$_u" 2>/dev/null || true
-            done
-        fi
+        bash -c "$_upgrade_render_script"
     else
-        chroot "$TARGET_MNT" /bin/bash -c '
-            if getent group render >/dev/null 2>&1; then
-                awk -F: "\$3 >= 1000 && \$3 < 65534 { print \$1 }" /etc/passwd | while read -r _u; do
-                    [ -n "$_u" ] && usermod -aG render "$_u" 2>/dev/null || true
-                done
-            fi
-        ' || true
+        chroot "$TARGET_MNT" /bin/bash -c "$_upgrade_render_script"
     fi
 fi
 
