@@ -103,7 +103,6 @@ static void punta_wpe_bridge_destroy(gpointer data)
     int bufH;
     int lastDispatchedW;
     int lastDispatchedH;
-    NSEvent *pendingCtxEvent;
     BOOL tabActive;
     BOOL frameCompletePending;
     BOOL isShutDown;
@@ -178,7 +177,8 @@ static void punta_wpe_bridge_destroy(gpointer data)
 - (void) notifyProgressChanged;
 - (void) requestNewTabWithURI: (const char *)uri;
 - (void) updateCursorKind: (int)kind linkURI: (const char *)uri imageURI: (const char *)imgUri mediaURI: (const char *)medUri;
-- (void) showContextMenuForHitLink: (const char *)link image: (const char *)img media: (const char *)med;
+- (BOOL) isShutDown;
+- (void) _showNativeContextMenuWithEvent: (NSEvent *)ev;
 @end
 
 /* WPE / WebKit C Geri Çağrıları */
@@ -224,24 +224,6 @@ static WebKitWebView *on_create_web_view(WebKitWebView *wv, WebKitNavigationActi
         }
     }
     return NULL;
-}
-
-static gboolean on_context_menu(WebKitWebView *wv,
-                                WebKitContextMenu *context_menu,
-                                WebKitHitTestResult *hit,
-                                gpointer user_data)
-{
-    (void)wv; (void)context_menu;
-    const char *link = NULL;
-    const char *img  = NULL;
-    const char *med  = NULL;
-    if (hit) {
-        if (webkit_hit_test_result_context_is_link(hit))  link = webkit_hit_test_result_get_link_uri(hit);
-        if (webkit_hit_test_result_context_is_image(hit)) img  = webkit_hit_test_result_get_image_uri(hit);
-        if (webkit_hit_test_result_context_is_media(hit)) med  = webkit_hit_test_result_get_media_uri(hit);
-    }
-    [(PuntaWebView *)user_data showContextMenuForHitLink: link image: img media: med];
-    return TRUE;
 }
 
 static void on_mouse_target_changed(WebKitWebView *wv,
@@ -750,7 +732,6 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     g_signal_connect(webView, "notify::estimated-load-progress", G_CALLBACK(on_progress_changed),       self);
     g_signal_connect(webView, "create",                          G_CALLBACK(on_create_web_view),        self);
     g_signal_connect(webView, "mouse-target-changed",            G_CALLBACK(on_mouse_target_changed),   self);
-    g_signal_connect(webView, "context-menu",                    G_CALLBACK(on_context_menu),           self);
     g_signal_connect(webView, "script-dialog",                   G_CALLBACK(on_script_dialog),          self);
     g_signal_connect(webView, "load-failed-with-tls-errors",     G_CALLBACK(on_tls_error),              self);
     g_signal_connect(webView, "web-process-terminated",          G_CALLBACK(on_web_process_terminated), self);
@@ -915,7 +896,6 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     RELEASE(ctxLinkURI);
     RELEASE(ctxImageURI);
     RELEASE(ctxMediaURI);
-    RELEASE(pendingCtxEvent);
     [super dealloc];
 }
 
@@ -1557,36 +1537,77 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     [NSMenu popUpContextMenu: m withEvent: ev forView: self];
 }
 
-- (void) showContextMenuForHitLink: (const char *)link image: (const char *)img media: (const char *)med
+typedef struct {
+    PuntaWebView *view;
+    NSEvent *event;
+} PuntaCtxReq;
+
+static void on_js_contextmenu_done(GObject *src, GAsyncResult *res, gpointer user_data)
 {
-    ASSIGN(ctxLinkURI,  (link && link[0] != '\0') ? [NSString stringWithUTF8String: link] : hoverLinkURI);
-    ASSIGN(ctxImageURI, (img  && img[0]  != '\0') ? [NSString stringWithUTF8String: img]  : hoverImageURI);
-    ASSIGN(ctxMediaURI, (med  && med[0]  != '\0') ? [NSString stringWithUTF8String: med]  : hoverMediaURI);
-    NSEvent *ev = pendingCtxEvent;
-    [self _showNativeContextMenuWithEvent: ev];
-    RELEASE(pendingCtxEvent);
-    pendingCtxEvent = nil;
+    PuntaCtxReq *req = (PuntaCtxReq *)user_data;
+    GError *err = NULL;
+    JSCValue *val = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(src), res, &err);
+    BOOL handledByPage = NO;
+    if (val) {
+        if (jsc_value_is_string(val)) {
+            char *s = jsc_value_to_string(val);
+            if (s) {
+                if (strcmp(s, "handled") == 0) handledByPage = YES;
+                g_free(s);
+            }
+        }
+        g_object_unref(val);
+    }
+    if (err) g_error_free(err);
+
+    if (req) {
+        if (!handledByPage && req->view && ![req->view isShutDown] && req->event) {
+            [req->view _showNativeContextMenuWithEvent: req->event];
+        }
+        RELEASE(req->event);
+        RELEASE(req->view);
+        free(req);
+    }
 }
+
+- (BOOL) isShutDown { return isShutDown; }
 
 - (void) rightMouseDown: (NSEvent *)ev
 {
     [[self window] makeFirstResponder: self];
-    if ([ev modifierFlags] & NSShiftKeyMask) {
-        ASSIGN(ctxLinkURI, hoverLinkURI);
-        ASSIGN(ctxImageURI, hoverImageURI);
-        ASSIGN(ctxMediaURI, hoverMediaURI);
+    ASSIGN(ctxLinkURI, hoverLinkURI);
+    ASSIGN(ctxImageURI, hoverImageURI);
+    ASSIGN(ctxMediaURI, hoverMediaURI);
+
+    if (!webView || isShutDown || ([ev modifierFlags] & NSShiftKeyMask)) {
         [self _showNativeContextMenuWithEvent: ev];
         return;
     }
-    ASSIGN(pendingCtxEvent, ev);
-    /* Önce sağ tıkı (button 3) WPE WebKit'e ilet: YouTube gibi siteler kendi menüsünü açarsa
-     * (preventDefault), WebKit context-menu sinyali üretmez; aksi halde yerel Punta menüsü açılır. */
-    [self _dispatchPointer: wpe_input_pointer_event_type_button button: 3 state: 1 event: ev];
+
+    NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    int wx = (int)pt.x;
+    int wy = (int)([self bounds].size.height - pt.y);
+    PuntaCtxReq *req = (PuntaCtxReq *)malloc(sizeof(PuntaCtxReq));
+    if (!req) {
+        [self _showNativeContextMenuWithEvent: ev];
+        return;
+    }
+    req->view = RETAIN(self);
+    req->event = RETAIN(ev);
+    /* Önce standart DOM contextmenu olayını sayfaya gönder: YouTube gibi siteler
+     * preventDefault() çağırırsa kendi menülerini açar ('handled'); aksi halde
+     * yerel Punta sağ tık menüsü açılır ('native'). Shift+sağ tık doğrudan yerel menüyü açar. */
+    NSString *js = [NSString stringWithFormat:
+        @"(function(x,y){var el=document.elementFromPoint(x,y);if(!el)return 'native';"
+        "var ev=new MouseEvent('contextmenu',{bubbles:true,cancelable:true,view:window,"
+        "button:2,buttons:2,clientX:x,clientY:y});"
+        "return el.dispatchEvent(ev)?'native':'handled';})(%d,%d)", wx, wy];
+    webkit_web_view_evaluate_javascript(webView, [js UTF8String], -1, NULL, NULL, NULL, on_js_contextmenu_done, req);
 }
 
 - (void) rightMouseUp: (NSEvent *)ev
 {
-    [self _dispatchPointer: wpe_input_pointer_event_type_button button: 3 state: 0 event: ev];
+    (void)ev;
 }
 
 - (void) mouseEntered: (NSEvent *)ev
@@ -4105,7 +4126,8 @@ static void puntaWebUncaughtException(NSException *ex)
 
 static BOOL puntaHasHardwareGPU(void)
 {
-    if (access("/dev/dri/renderD128", R_OK | W_OK) != 0) return NO;
+    if (access("/dev/dri/renderD128", R_OK | W_OK) != 0 &&
+        access("/dev/dri/renderD129", R_OK | W_OK) != 0) return NO;
     char linkbuf[256];
     int card;
     for (card = 0; card < 4; card++) {
@@ -4132,12 +4154,14 @@ int main(int argc, const char **argv)
     /* Debian 13 (GStreamer 1.24+ / WPE WebKit 2.46+) MSE/YouTube ileri sarma kararlılığı için
      * playbin3 kullan (eski playbin2 ileri sarmada 'Something went wrong' hatası veriyor). */
     setenv("WEBKIT_GST_USE_PLAYBIN3", "1", 0);
-    /* DMABUF kapalıyken GStreamer VA-API/AV1 çözücüleri hibrit GPU'larda 30sn civarında
-     * YouTube akışını kesebiliyor; kararlı H.264 çözücülerini önceliklendir */
-    setenv("GST_PLUGIN_FEATURE_RANK",
-           "vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE", 0);
-    if (!puntaHasHardwareGPU()) {
-        /* Sanal makine (VirtualBox/QEMU) GPU'larında yazılımsal Mesa GL zorunlu */
+    /* Gerçek donanım GPU varsa modern GStreamer VA-API (libgstva.so: vavp9dec, vah264dec)
+     * donanım çözücülerini önceliklendir; sanal makinelerde yazılımsal çözücü + Mesa GL kullan. */
+    if (puntaHasHardwareGPU()) {
+        setenv("GST_PLUGIN_FEATURE_RANK",
+               "vavp9dec:MAX,vah264dec:MAX,vaapidecodebin:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE", 0);
+    } else {
+        setenv("GST_PLUGIN_FEATURE_RANK",
+               "vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE", 0);
         setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
     }
     setenv("MALLOC_ARENA_MAX", "2", 1);

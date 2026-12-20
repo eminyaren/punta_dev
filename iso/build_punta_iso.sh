@@ -175,6 +175,7 @@ bash /tmp/punta-src/plymouth/install_plymouth.sh
 systemctl enable NetworkManager 2>/dev/null || true
 systemctl enable bluetooth 2>/dev/null || true
 apt-get install -y --no-install-recommends intel-media-va-driver 2>/dev/null || true
+apt-get install -y --no-install-recommends i965-va-driver vainfo 2>/dev/null || true
 
 # Benzersiz machine-id: imajda sabit kimlik birakma, ilk acilista systemd uretsin
 : > /etc/machine-id
