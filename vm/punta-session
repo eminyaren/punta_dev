@@ -163,21 +163,45 @@ _punta_migrate_dir() {
 
 _punta_finalize_legacy_dir() {
     local src_dir="$1"
+    shift || true
     [ -d "$src_dir" ] || return 0
     find "$src_dir" -depth -type d -empty -delete 2>/dev/null || true
     if [ -d "$src_dir" ]; then
         # Kalan çakışan/kopyalanamayan veriyi silmek yerine güvenli yedeğe taşı
         local bak="${src_dir}.punta-backup-$(date +%Y%m%d-%H%M%S)"
         if mv "$src_dir" "$bak" 2>/dev/null; then
-            # Yedeklenen ağaç içindeki eski mutlak bağlantıları yeni yedek yoluna güncelle
-            local lf lt new_lt
+            # Yedeklenen ağaç içindeki eski mutlak bağlantıları gerçek hedefe (yedek veya etkin konum) güncelle
+            local lf lt rel new_lt mapping sub dst cand
             while IFS= read -r -d '' lf; do
                 lt=$(readlink "$lf" 2>/dev/null) || continue
                 case "$lt" in
                     "$src_dir")
                         new_lt="$bak" ;;
                     "$src_dir/"*)
-                        new_lt="$bak/${lt#"$src_dir/"}" ;;
+                        rel="${lt#"$src_dir/"}"
+                        if [ -e "$bak/$rel" ] || [ -L "$bak/$rel" ]; then
+                            new_lt="$bak/$rel"
+                        else
+                            new_lt=""
+                            for mapping in "$@"; do
+                                sub="${mapping%%:*}"
+                                dst="${mapping#*:}"
+                                if [ -z "$sub" ]; then
+                                    cand="$dst/$rel"
+                                elif [ "$rel" = "$sub" ]; then
+                                    cand="$dst"
+                                elif [ "${rel#"$sub/"}" != "$rel" ]; then
+                                    cand="$dst/${rel#"$sub/"}"
+                                else
+                                    continue
+                                fi
+                                if [ -e "$cand" ] || [ -L "$cand" ]; then
+                                    new_lt="$cand"
+                                    break
+                                fi
+                            done
+                            [ -n "$new_lt" ] || new_lt="$bak/$rel"
+                        fi ;;
                     *)
                         continue ;;
                 esac
@@ -193,12 +217,12 @@ if [ -d "$HOME/GNUstep" ]; then
     [ -d "$HOME/GNUstep/Defaults" ] && _punta_migrate_dir_pass "$HOME/GNUstep/Defaults" "$HOME/Library/Preferences" f || true
     [ -d "$HOME/GNUstep/Library" ] && _punta_migrate_dir_pass "$HOME/GNUstep/Library" "$HOME/Library" l || true
     [ -d "$HOME/GNUstep/Defaults" ] && _punta_migrate_dir_pass "$HOME/GNUstep/Defaults" "$HOME/Library/Preferences" l || true
-    _punta_finalize_legacy_dir "$HOME/GNUstep"
+    _punta_finalize_legacy_dir "$HOME/GNUstep" "Library:$HOME/Library" "Defaults:$HOME/Library/Preferences"
 fi
 if [ -d "$HOME/Library/Defaults" ]; then
     mkdir -p "$HOME/Library/Preferences"
     _punta_migrate_dir "$HOME/Library/Defaults" "$HOME/Library/Preferences" || true
-    _punta_finalize_legacy_dir "$HOME/Library/Defaults"
+    _punta_finalize_legacy_dir "$HOME/Library/Defaults" ":$HOME/Library/Preferences"
 fi
 if [ -d "$HOME/Library/PuntaWeb" ]; then
     mkdir -p "$HOME/Library/Preferences/PuntaWebData" "$HOME/Library/Caches/PuntaWeb"
@@ -210,7 +234,11 @@ if [ -d "$HOME/Library/PuntaWeb" ]; then
     [ -L "$HOME/Library/PuntaWeb/history.plist" ] && _punta_migrate_file "$HOME/Library/PuntaWeb/history.plist" "$HOME/Library/Preferences/PuntaWebHistory.plist" || true
     [ -d "$HOME/Library/PuntaWeb/data" ] && _punta_migrate_dir_pass "$HOME/Library/PuntaWeb/data" "$HOME/Library/Preferences/PuntaWebData" l || true
     [ -d "$HOME/Library/PuntaWeb/cache" ] && _punta_migrate_dir_pass "$HOME/Library/PuntaWeb/cache" "$HOME/Library/Caches/PuntaWeb" l || true
-    _punta_finalize_legacy_dir "$HOME/Library/PuntaWeb"
+    _punta_finalize_legacy_dir "$HOME/Library/PuntaWeb" \
+        "data:$HOME/Library/Preferences/PuntaWebData" \
+        "cache:$HOME/Library/Caches/PuntaWeb" \
+        "bookmarks.plist:$HOME/Library/Preferences/PuntaWebBookmarks.plist" \
+        "history.plist:$HOME/Library/Preferences/PuntaWebHistory.plist"
 fi
 mkdir -p "$LOG_DIR" "$XDG_RUNTIME_DIR/punta" "$HOME/Desktop" "$HOME/.local/share/Trash/files" "$HOME/Library/Preferences" "$HOME/Library/Fonts" "$HOME/Library/Icons" "$HOME/Library/Wallpapers" "$HOME/Library/Themes"
 chmod 700 "$XDG_RUNTIME_DIR/punta" 2>/dev/null || true

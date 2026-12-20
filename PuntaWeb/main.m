@@ -118,6 +118,37 @@ static Window puntaWebResolveX11Window(Display *dpy, NSWindow *nsWin)
     return None;
 }
 
+static void puntaWebSetWindowFullscreen(NSWindow *nsWin, BOOL enable)
+{
+    if (!nsWin) return;
+    Display *dpy = gWebXDpy;
+    BOOL ownDpy = NO;
+    if (!dpy) {
+        dpy = XOpenDisplay(NULL);
+        if (!dpy) return;
+        ownDpy = YES;
+    }
+    Window xw = puntaWebResolveX11Window(dpy, nsWin);
+    if (xw != None) {
+        Atom wmState = XInternAtom(dpy, "_NET_WM_STATE", False);
+        Atom wmFs    = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
+        XEvent ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.xclient.type         = ClientMessage;
+        ev.xclient.window       = xw;
+        ev.xclient.message_type = wmState;
+        ev.xclient.format       = 32;
+        ev.xclient.data.l[0]    = enable ? 1 : 0; /* _NET_WM_STATE_ADD / REMOVE */
+        ev.xclient.data.l[1]    = (long)wmFs;
+        ev.xclient.data.l[2]    = 0;
+        ev.xclient.data.l[3]    = 1;
+        XSendEvent(dpy, DefaultRootWindow(dpy), False,
+                   SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+        XFlush(dpy);
+    }
+    if (ownDpy) XCloseDisplay(dpy);
+}
+
 static GLuint puntaWebCompileShader(GLenum type, const char *src)
 {
     GLuint s = glCreateShader(type);
@@ -672,6 +703,7 @@ static void punta_wpe_bridge_destroy(gpointer data)
 - (void) notifyURIChanged;
 - (void) notifyTitleChanged;
 - (void) notifyProgressChanged;
+- (void) notifyFullscreenChanged: (BOOL)fs;
 - (void) requestNewTabWithURI: (const char *)uri;
 - (void) updateCursorKind: (int)kind linkURI: (const char *)uri imageURI: (const char *)imgUri mediaURI: (const char *)medUri;
 - (BOOL) isShutDown;
@@ -1118,6 +1150,22 @@ static WebKitUserContentManager *getSharedUserContentManager(void)
     return gSharedUserContentMgr;
 }
 
+static gboolean on_enter_fullscreen(WebKitWebView *wv, gpointer data)
+{
+    (void)wv;
+    PuntaWebView *view = (PuntaWebView *)data;
+    if (view) [view notifyFullscreenChanged: YES];
+    return FALSE;
+}
+
+static gboolean on_leave_fullscreen(WebKitWebView *wv, gpointer data)
+{
+    (void)wv;
+    PuntaWebView *view = (PuntaWebView *)data;
+    if (view) [view notifyFullscreenChanged: NO];
+    return FALSE;
+}
+
 static void on_web_process_terminated(WebKitWebView *wv, WebKitWebProcessTerminationReason reason, gpointer data)
 {
     PuntaWebView *view = (PuntaWebView *)data;
@@ -1234,6 +1282,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
         "enable-smooth-scrolling", gWebUseEGL ? YES : NO,
         "enable-html5-local-storage", enStor,
         "enable-html5-database", enStor,
+        "enable-fullscreen", TRUE,
         "enable-developer-extras", NO,
         "enable-write-console-messages-to-stdout", diagnostics,
         "user-agent", userAgent,
@@ -1262,6 +1311,8 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     g_signal_connect(webView, "script-dialog",                   G_CALLBACK(on_script_dialog),          self);
     g_signal_connect(webView, "load-failed-with-tls-errors",     G_CALLBACK(on_tls_error),              self);
     g_signal_connect(webView, "web-process-terminated",          G_CALLBACK(on_web_process_terminated), self);
+    g_signal_connect(webView, "enter-fullscreen",                G_CALLBACK(on_enter_fullscreen),       self);
+    g_signal_connect(webView, "leave-fullscreen",                G_CALLBACK(on_leave_fullscreen),       self);
 
     WebKitFindController *fc = webkit_web_view_get_find_controller(webView);
     if (fc) {
@@ -1965,6 +2016,13 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
 {
     loadProgress = webkit_web_view_get_estimated_load_progress(webView);
     if (delegate) [delegate webViewDidUpdate: self];
+}
+
+- (void) notifyFullscreenChanged: (BOOL)fs
+{
+    if (delegate && [delegate respondsToSelector: @selector(webView:didChangeFullscreen:)]) {
+        [delegate webView: self didChangeFullscreen: fs];
+    }
 }
 
 - (void) requestNewTabWithURI: (const char *)uri
@@ -3162,6 +3220,7 @@ static NSColor *puntaWebAccentColor(void)
     NSButton       *setStorageCheck;
     NSButton       *setHistCheck;
     NSTimer        *glibPumpTimer;
+    BOOL            isHTML5Fullscreen;
 }
 - (void) ensureMainWindow;
 - (void) actionNewWindow: (id)sender;
@@ -3518,9 +3577,41 @@ static NSColor *puntaWebAccentColor(void)
     [self selectTabAtIndex: activeTabIndex];
 }
 
+- (void) webView: (PuntaWebView *)wv didChangeFullscreen: (BOOL)fs
+{
+    if (!win) return;
+    if (fs && wv != [self activeWebView]) return;
+    if (isHTML5Fullscreen == fs) return;
+    isHTML5Fullscreen = fs;
+
+    NSArray *subs = [[win contentView] subviews];
+    NSUInteger si;
+    for (si = 0; si < [subs count]; si++) {
+        NSView *sv = [subs objectAtIndex: si];
+        if (sv == webContainer) continue;
+        if (sv == findBar) {
+            [sv setHidden: (fs || !findBarVisible)];
+        } else {
+            [sv setHidden: fs];
+        }
+    }
+    puntaWebSetWindowFullscreen(win, fs);
+    [self _layoutWebContainer];
+}
+
 - (void) _layoutWebContainer
 {
     NSRect b = [[win contentView] bounds];
+    if (isHTML5Fullscreen) {
+        [findBar setHidden: YES];
+        [webContainer setFrame: b];
+        [[self activeWebView] setFrame: [webContainer bounds]];
+        if (gWebUseEGL && win) {
+            puntaWebSyncEGLSurface(win, 0, 0, (int)b.size.width, (int)b.size.height);
+            [[self activeWebView] redrawCurrentEGLImage];
+        }
+        return;
+    }
     CGFloat topY = b.size.height - HEADER_HEIGHT;
     if (findBarVisible) {
         [findBar setFrame: NSMakeRect(0.0, topY - FINDBAR_HEIGHT, b.size.width, FINDBAR_HEIGHT)];

@@ -318,6 +318,7 @@ static void puntaActivateXWindow(unsigned long wid)
 - (void) setDelegate: (id)del;
 - (void) setIconSize: (CGFloat)sz itemWidth: (CGFloat)iw showLabels: (BOOL)lbls;
 - (void) setTrashFull: (BOOL)full;
+- (BOOL) isTrashFull;
 - (void) setHoverIndex: (NSInteger)idx;
 - (void) closeContextMenu;
 @end
@@ -356,6 +357,7 @@ static void puntaActivateXWindow(unsigned long wid)
 }
 
 - (void) setTrashFull: (BOOL)full { trashFull = full; }
+- (BOOL) isTrashFull { return trashFull; }
 
 - (void) setHoverIndex: (NSInteger)idx
 {
@@ -579,7 +581,15 @@ static DockItem *puntaDockItemFromSender(id obj)
         NSString *p = [trashDir stringByAppendingPathComponent: [list objectAtIndex: i]];
         [fm removeFileAtPath: p handler: nil];
     }
-    [self setTrashFull: NO];
+    NSArray *rem = [fm directoryContentsAtPath: trashDir];
+    BOOL stillHasTrash = NO;
+    for (i = 0; i < [rem count]; i++) {
+        if (![[rem objectAtIndex: i] hasPrefix: @"."]) {
+            stillHasTrash = YES;
+            break;
+        }
+    }
+    [self setTrashFull: stillHasTrash];
     [self setNeedsDisplay: YES];
 }
 
@@ -1195,6 +1205,7 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
         @"MenuServer", @"Dock", @"Greeter", @"PuntaMenuServer", @"PuntaDock", @"PuntaGreeter", @"puntawm", @"gdnc", @"gpbs", @"lxpolkit", nil];
 
     NSMutableSet *seenProcs = [NSMutableSet set];
+    BOOL psOk = NO;
     char psCmd[64];
     snprintf(psCmd, sizeof(psCmd), "ps -u %u -o comm= 2>/dev/null", (unsigned)getuid());
     FILE *pfp = popen(psCmd, "r");
@@ -1243,20 +1254,23 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
                 layoutChanged = YES;
             }
         }
-        pclose(pfp);
+        int pstatus = pclose(pfp);
+        psOk = (pstatus == 0 && [seenProcs count] > 0);
     }
 
-    for (i = [dockItems count]; i > 0; i--) {
-        DockItem *item = [dockItems objectAtIndex: i - 1];
-        NSString *pName = [item procName];
-        BOOL alive = (pName && [pName length] > 0 && [seenProcs containsObject: pName]);
-        if ([item isRunning] != alive) {
-            [item setIsRunning: alive];
-            stateChanged = YES;
-        }
-        if (!alive && ![item isPinned]) {
-            [dockItems removeObjectAtIndex: i - 1];
-            layoutChanged = YES;
+    if (psOk) {
+        for (i = [dockItems count]; i > 0; i--) {
+            DockItem *item = [dockItems objectAtIndex: i - 1];
+            NSString *pName = [item procName];
+            BOOL alive = (pName && [pName length] > 0 && [seenProcs containsObject: pName]);
+            if ([item isRunning] != alive) {
+                [item setIsRunning: alive];
+                stateChanged = YES;
+            }
+            if (!alive && ![item isPinned]) {
+                [dockItems removeObjectAtIndex: i - 1];
+                layoutChanged = YES;
+            }
         }
     }
 
@@ -1273,11 +1287,7 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
             break;
         }
     }
-    static BOOL lastTrashFull = NO;
-    static BOOL trashInited = NO;
-    if (!trashInited || lastTrashFull != hasTrash) {
-        trashInited = YES;
-        lastTrashFull = hasTrash;
+    if (hasTrash != [dockView isTrashFull]) {
         [dockView setTrashFull: hasTrash];
         stateChanged = YES;
     }

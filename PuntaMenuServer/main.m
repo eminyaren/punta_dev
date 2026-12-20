@@ -674,8 +674,20 @@ static void puntaSetBacklightPct(int pct)
 
     NSCalendarDate *cal = [[NSDate date] dateWithCalendarFormat: fmt timeZone: nil];
     NSString *newTime = [cal description];
-    if (!timeStr || ![newTime isEqualToString: timeStr]) {
+    NSString *kb = [ud stringForKey: @"PuntaKeyboardLayout"];
+    NSString *kbLbl = (kb && [kb length] > 0) ? [[kb uppercaseString] substringToIndex: MIN(2, [kb length])] : @"TR";
+    BOOL hasBat = NO, charging = NO;
+    int batPct = puntaReadBatteryPct(&hasBat, &charging);
+    static NSString *lastKbLbl = nil;
+    static int lastBatSig = -999;
+    int batSig = hasBat ? (batPct * 2 + (charging ? 1 : 0)) : -1;
+    BOOL changed = (!timeStr || ![newTime isEqualToString: timeStr] ||
+                    !lastKbLbl || ![kbLbl isEqualToString: lastKbLbl] ||
+                    batSig != lastBatSig);
+    if (changed) {
         ASSIGN(timeStr, newTime);
+        ASSIGN(lastKbLbl, kbLbl);
+        lastBatSig = batSig;
         [self setNeedsDisplay: YES];
     }
 }
@@ -3724,6 +3736,7 @@ static int gActiveToastCount = 0;
 {
     [[NSUserDefaults standardUserDefaults] synchronize];
     [barView updateClock];
+    [barView setNeedsDisplay: YES];
 }
 
 - (void) _onScreenResized: (NSNotification *)notif
@@ -3963,10 +3976,10 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
             [barWin orderFrontRegardless];
         }
     }
-    if (fsNow) return;
-
-    [self _syncActiveWindowFocus];
-    [barView updateClock];
+    if (!fsNow) {
+        [self _syncActiveWindowFocus];
+        [barView updateClock];
+    }
     static int pbTick = 0;
     if (++pbTick >= 4) {
         pbTick = 0;
