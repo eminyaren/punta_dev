@@ -493,8 +493,11 @@ static int puntaReadBatteryPct(BOOL *hasBat, BOOL *charging)
                 if (hasBat) *hasBat = YES;
                 NSString *st = [NSString stringWithContentsOfFile: [base stringByAppendingPathComponent: @"status"]
                                                          encoding: NSUTF8StringEncoding error: nil];
-                if (charging && st && [st rangeOfString: @"Charging" options: NSCaseInsensitiveSearch].location != NSNotFound) {
-                    *charging = YES;
+                if (charging && st) {
+                    NSString *trimmedSt = [st stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                    if ([trimmedSt caseInsensitiveCompare: @"Charging"] == NSOrderedSame) {
+                        *charging = YES;
+                    }
                 }
                 return [cap intValue];
             }

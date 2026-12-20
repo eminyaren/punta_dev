@@ -591,6 +591,7 @@ static NSMutableArray       *gDownloads           = nil;
 - (void) webView: (PuntaWebView *)wv didFinishSourceHTML: (NSString *)html action: (NSString *)act;
 - (void) webViewShortcutAction: (NSString *)actName arg: (NSInteger)arg;
 - (void) webViewDidEncounterPersistentEGLFailure;
+- (void) webView: (PuntaWebView *)wv didChangeFullscreen: (BOOL)fs;
 @end
 
 typedef struct {
@@ -3221,9 +3222,11 @@ static NSColor *puntaWebAccentColor(void)
     NSButton       *setHistCheck;
     NSTimer        *glibPumpTimer;
     BOOL            isHTML5Fullscreen;
+    PuntaWebView   *fullscreenTab;
 }
 - (void) ensureMainWindow;
 - (void) actionNewWindow: (id)sender;
+- (void) _layoutWebContainer;
 @end
 
 @implementation PuntaWebController
@@ -3517,6 +3520,9 @@ static NSColor *puntaWebAccentColor(void)
 - (void) selectTabAtIndex: (NSUInteger)idx
 {
     if (idx >= [tabs count]) return;
+    if (isHTML5Fullscreen && fullscreenTab && [tabs objectAtIndex: idx] != fullscreenTab) {
+        [self _exitHTML5Fullscreen];
+    }
     activeTabIndex = idx;
 
     NSUInteger i;
@@ -3560,6 +3566,9 @@ static NSColor *puntaWebAccentColor(void)
         [closedTabURLs addObject: u];
         if ([closedTabURLs count] > 20) [closedTabURLs removeObjectAtIndex: 0];
     }
+    if (isHTML5Fullscreen && wv == fullscreenTab) {
+        [self _exitHTML5Fullscreen];
+    }
     if ([win firstResponder] == wv) {
         [win makeFirstResponder: nil];
     }
@@ -3577,26 +3586,49 @@ static NSColor *puntaWebAccentColor(void)
     [self selectTabAtIndex: activeTabIndex];
 }
 
-- (void) webView: (PuntaWebView *)wv didChangeFullscreen: (BOOL)fs
+- (void) _exitHTML5Fullscreen
 {
+    if (!isHTML5Fullscreen) return;
+    isHTML5Fullscreen = NO;
+    fullscreenTab = nil;
     if (!win) return;
-    if (fs && wv != [self activeWebView]) return;
-    if (isHTML5Fullscreen == fs) return;
-    isHTML5Fullscreen = fs;
-
     NSArray *subs = [[win contentView] subviews];
     NSUInteger si;
     for (si = 0; si < [subs count]; si++) {
         NSView *sv = [subs objectAtIndex: si];
         if (sv == webContainer) continue;
         if (sv == findBar) {
-            [sv setHidden: (fs || !findBarVisible)];
+            [sv setHidden: !findBarVisible];
         } else {
-            [sv setHidden: fs];
+            [sv setHidden: NO];
         }
     }
-    puntaWebSetWindowFullscreen(win, fs);
+    puntaWebSetWindowFullscreen(win, NO);
     [self _layoutWebContainer];
+}
+
+- (void) webView: (PuntaWebView *)wv didChangeFullscreen: (BOOL)fs
+{
+    if (!win) return;
+    if (fs) {
+        if (wv != [self activeWebView]) return;
+        fullscreenTab = wv;
+        if (isHTML5Fullscreen) return;
+        isHTML5Fullscreen = YES;
+        NSArray *subs = [[win contentView] subviews];
+        NSUInteger si;
+        for (si = 0; si < [subs count]; si++) {
+            NSView *sv = [subs objectAtIndex: si];
+            if (sv == webContainer) continue;
+            [sv setHidden: YES];
+        }
+        puntaWebSetWindowFullscreen(win, YES);
+        [self _layoutWebContainer];
+    } else {
+        if (!isHTML5Fullscreen) return;
+        if (fullscreenTab && wv != fullscreenTab) return;
+        [self _exitHTML5Fullscreen];
+    }
 }
 
 - (void) _layoutWebContainer
@@ -4918,6 +4950,8 @@ static NSColor *puntaWebAccentColor(void)
         [tabs removeAllObjects];
         puntaWebDestroyEGLSurface();
         activeTabIndex = -1;
+        isHTML5Fullscreen = NO;
+        fullscreenTab = nil;
         win = nil;
         webContainer = nil;
         tabBar = nil;

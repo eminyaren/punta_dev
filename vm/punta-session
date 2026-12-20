@@ -170,15 +170,23 @@ _punta_finalize_legacy_dir() {
         # Kalan çakışan/kopyalanamayan veriyi silmek yerine güvenli yedeğe taşı
         local bak="${src_dir}.punta-backup-$(date +%Y%m%d-%H%M%S)"
         if mv "$src_dir" "$bak" 2>/dev/null; then
-            # Yedeklenen ağaç içindeki eski mutlak bağlantıları gerçek hedefe (yedek veya etkin konum) güncelle
-            local lf lt rel new_lt mapping sub dst cand
+            # Yedeklenen ağaç içindeki eski mutlak/göreli bağlantıları gerçek hedefe (yedek veya etkin konum) güncelle
+            local lf lt eff_lt lf_rel lf_dir rel new_lt mapping sub dst cand
             while IFS= read -r -d '' lf; do
                 lt=$(readlink "$lf" 2>/dev/null) || continue
                 case "$lt" in
+                    /*)
+                        eff_lt="$lt" ;;
+                    *)
+                        lf_rel="${lf#"$bak/"}"
+                        lf_dir="$(dirname "$src_dir/$lf_rel")"
+                        eff_lt=$(realpath -m -- "$lf_dir/$lt" 2>/dev/null) || continue ;;
+                esac
+                case "$eff_lt" in
                     "$src_dir")
                         new_lt="$bak" ;;
                     "$src_dir/"*)
-                        rel="${lt#"$src_dir/"}"
+                        rel="${eff_lt#"$src_dir/"}"
                         if [ -e "$bak/$rel" ] || [ -L "$bak/$rel" ]; then
                             new_lt="$bak/$rel"
                         else
