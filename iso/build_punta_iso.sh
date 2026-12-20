@@ -158,6 +158,9 @@ if ! id punta >/dev/null 2>&1; then
     useradd -m -b /Users -s /bin/bash -G sudo,audio,video,input,tty punta
     ln -sfn /Users/punta /home/punta
 fi
+if getent group render >/dev/null 2>&1; then
+    usermod -aG render punta
+fi
 echo "punta:punta" | chpasswd
 echo "punta ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/90-punta-live
 chmod 440 /etc/sudoers.d/90-punta-live

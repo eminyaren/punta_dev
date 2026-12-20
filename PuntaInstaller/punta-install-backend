@@ -763,9 +763,12 @@ else
     useradd -m -d "/Users/$UN" -s /bin/bash -c "$FN" "$UN"
 fi
 usermod -aG sudo "$UN"
-for _grp in audio video bluetooth netdev plugdev cdrom; do
+for _grp in audio video render bluetooth netdev plugdev cdrom; do
     getent group "$_grp" >/dev/null 2>&1 && usermod -aG "$_grp" "$UN" || true
 done
+if getent group render >/dev/null 2>&1; then
+    usermod -aG render "$UN"
+fi
 ln -sfn "/Users/$UN" "/home/$UN"
 mkdir -p "/Users/$UN/Desktop" "/Users/$UN/Documents" "/Users/$UN/Downloads" "/Users/$UN/Library/Preferences"
 chown -R "$UN:$UN" "/Users/$UN"

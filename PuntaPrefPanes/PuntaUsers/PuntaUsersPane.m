@@ -664,7 +664,7 @@ static BOOL installLocalAvatarFile(NSString *src, NSString *dest)
         puntaSetStatusText(statusLabel, PUNTAL(@"PasswordNoNewlineMsg", @"Password cannot contain line breaks."), nil);
         return;
     }
-    NSString *groups = ([newAdminCheck state] == NSOnState) ? @"-G sudo,audio,video" : @"-G audio,video";
+    NSString *groups = ([newAdminCheck state] == NSOnState) ? @"-G sudo,audio,video,render" : @"-G audio,video,render";
     NSString *cmd = [NSString stringWithFormat: @"useradd -m -s /bin/bash %@ '%@'", groups, u];
     int addRc = runPrivilegedCmd(cmd);
     if (addRc != 0) {

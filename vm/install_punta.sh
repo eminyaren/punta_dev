@@ -266,6 +266,10 @@ if [ "$TARGET_USER" != "root" ] && ! id "$TARGET_USER" >/dev/null 2>&1; then
 elif [ "$TARGET_USER" != "root" ]; then
     usermod -aG sudo,audio,video,input,tty "$TARGET_USER" 2>/dev/null || true
 fi
+# DRM render aygıtları video grubundan ayrı olarak render grubuna aittir.
+if [ "$TARGET_USER" != "root" ] && getent group render >/dev/null 2>&1; then
+    usermod -aG render "$TARGET_USER"
+fi
 TARGET_HOME=$(eval echo "~$TARGET_USER")
 mkdir -p "$TARGET_HOME/Desktop" "$TARGET_HOME/.local/share/Trash/files"
 printf "#!/bin/bash\nexec /usr/local/bin/punta-session\n" > "$TARGET_HOME/.xinitrc"
@@ -379,7 +383,7 @@ wireplumber.profiles = {
   }
 }
 WPEOF
-usermod -aG audio,video,bluetooth,netdev,plugdev,cdrom "$TARGET_USER" 2>/dev/null || true
+usermod -aG audio,video,render,bluetooth,netdev,plugdev,cdrom "$TARGET_USER" 2>/dev/null || true
 
 # Polkit kuralı: punta-dm (logind seat olmadan) oturumlarında USB / CD-ROM otomatik bağlama (udisks2)
 mkdir -p /etc/polkit-1/rules.d

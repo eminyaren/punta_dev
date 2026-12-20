@@ -101,6 +101,9 @@ static void punta_wpe_bridge_destroy(gpointer data)
     unsigned char *pixelBuf;
     int bufW;
     int bufH;
+    int lastDispatchedW;
+    int lastDispatchedH;
+    NSEvent *pendingCtxEvent;
     BOOL tabActive;
     BOOL frameCompletePending;
     BOOL isShutDown;
@@ -175,6 +178,7 @@ static void punta_wpe_bridge_destroy(gpointer data)
 - (void) notifyProgressChanged;
 - (void) requestNewTabWithURI: (const char *)uri;
 - (void) updateCursorKind: (int)kind linkURI: (const char *)uri imageURI: (const char *)imgUri mediaURI: (const char *)medUri;
+- (void) showContextMenuForHitLink: (const char *)link image: (const char *)img media: (const char *)med;
 @end
 
 /* WPE / WebKit C Geri Çağrıları */
@@ -220,6 +224,24 @@ static WebKitWebView *on_create_web_view(WebKitWebView *wv, WebKitNavigationActi
         }
     }
     return NULL;
+}
+
+static gboolean on_context_menu(WebKitWebView *wv,
+                                WebKitContextMenu *context_menu,
+                                WebKitHitTestResult *hit,
+                                gpointer user_data)
+{
+    (void)wv; (void)context_menu;
+    const char *link = NULL;
+    const char *img  = NULL;
+    const char *med  = NULL;
+    if (hit) {
+        if (webkit_hit_test_result_context_is_link(hit))  link = webkit_hit_test_result_get_link_uri(hit);
+        if (webkit_hit_test_result_context_is_image(hit)) img  = webkit_hit_test_result_get_image_uri(hit);
+        if (webkit_hit_test_result_context_is_media(hit)) med  = webkit_hit_test_result_get_media_uri(hit);
+    }
+    [(PuntaWebView *)user_data showContextMenuForHitLink: link image: img media: med];
+    return TRUE;
 }
 
 static void on_mouse_target_changed(WebKitWebView *wv,
@@ -529,22 +551,37 @@ static WebKitUserContentManager *getSharedUserContentManager(void)
         webkit_user_content_manager_add_script(gSharedUserContentMgr, script);
         webkit_user_script_unref(script);
 
-        /* YouTube performans ve seek kararlılığı: ağır AV1/VP9 yerine kararlı H.264 (avc1) seçtir,
-         * CPU tüketen Ambient Mode efektini gizle */
-        static const char *kYtCompatScript =
-            "(function(){"
-            "if(!/(^|\\.)youtube\\.com$/i.test(location.hostname)) return;"
-            "if(window.MediaSource && MediaSource.isTypeSupported){"
-            "  var orig=MediaSource.isTypeSupported.bind(MediaSource);"
-            "  MediaSource.isTypeSupported=function(t){"
-            "    if(t && /(av01|vp0?9|vp8)/i.test(t)) return false;"
-            "    return orig(t);"
-            "  };"
-            "}"
-            "var st=document.createElement('style');"
-            "st.textContent='#cinematics,#cinematics-container,.ytp-ambient-mode-canvas{display:none!important;}';"
-            "document.addEventListener('DOMContentLoaded',function(){if(document.head)document.head.appendChild(st);},{once:true});"
-            "})();";
+        /* YouTube kodek ve kararlılık ayarı:
+         * - Varsayılan: GStreamer 1.26 avdec_h264 (get_buffer/decode_slice_header) hatasından kaçınmak
+         *   için H.264 zorlamasını kaldır, VP9'a izin ver (yalnızca yazılımsal ağır AV1'i engelle).
+         * - Karşılaştırmalı A/B testi için PUNTA_WEB_FORCE_H264=1 ile H.264 zorlaması açılabilir. */
+        const char *kYtCompatScript = g_strcmp0(g_getenv("PUNTA_WEB_FORCE_H264"), "1") == 0
+            ? "(function(){"
+              "if(!/(^|\\.)youtube\\.com$/i.test(location.hostname)) return;"
+              "if(window.MediaSource && MediaSource.isTypeSupported){"
+              "  var orig=MediaSource.isTypeSupported.bind(MediaSource);"
+              "  MediaSource.isTypeSupported=function(t){"
+              "    if(t && /(av01|vp0?9|vp8)/i.test(t)) return false;"
+              "    return orig(t);"
+              "  };"
+              "}"
+              "var st=document.createElement('style');"
+              "st.textContent='#cinematics,#cinematics-container,.ytp-ambient-mode-canvas{display:none!important;}';"
+              "document.addEventListener('DOMContentLoaded',function(){if(document.head)document.head.appendChild(st);},{once:true});"
+              "})();"
+            : "(function(){"
+              "if(!/(^|\\.)youtube\\.com$/i.test(location.hostname)) return;"
+              "if(window.MediaSource && MediaSource.isTypeSupported){"
+              "  var orig=MediaSource.isTypeSupported.bind(MediaSource);"
+              "  MediaSource.isTypeSupported=function(t){"
+              "    if(t && /av01/i.test(t)) return false;"
+              "    return orig(t);"
+              "  };"
+              "}"
+              "var st=document.createElement('style');"
+              "st.textContent='#cinematics,#cinematics-container,.ytp-ambient-mode-canvas{display:none!important;}';"
+              "document.addEventListener('DOMContentLoaded',function(){if(document.head)document.head.appendChild(st);},{once:true});"
+              "})();";
         WebKitUserScript *ytScript = webkit_user_script_new(
             kYtCompatScript,
             WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
@@ -552,6 +589,31 @@ static WebKitUserContentManager *getSharedUserContentManager(void)
             NULL, NULL);
         webkit_user_content_manager_add_script(gSharedUserContentMgr, ytScript);
         webkit_user_script_unref(ytScript);
+
+        if (g_strcmp0(g_getenv("PUNTA_WEB_DIAGNOSTICS"), "1") == 0) {
+            static const char *kMediaDiagnostics =
+                "(function(){"
+                "if(!/(^|\\.)youtube\\.com$/i.test(location.hostname)) return;"
+                "var events=['playing','waiting','stalled','seeking','seeked','error','emptied','ended'];"
+                "function report(e){"
+                " var v=e.target;if(!(v instanceof HTMLMediaElement))return;"
+                " var ranges=[];for(var i=0;i<v.buffered.length;i++)ranges.push([v.buffered.start(i),v.buffered.end(i)]);"
+                " var q=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality():null;"
+                " console.log('[PuntaMedia] '+JSON.stringify({event:e.type,time:v.currentTime,"
+                "  ready:v.readyState,network:v.networkState,buffered:ranges,"
+                "  error:v.error?{code:v.error.code,message:v.error.message}:null,"
+                "  frames:q?q.totalVideoFrames:null,dropped:q?q.droppedVideoFrames:null}));"
+                "}"
+                "events.forEach(function(name){document.addEventListener(name,report,true);});"
+                "})();";
+            WebKitUserScript *diagScript = webkit_user_script_new(
+                kMediaDiagnostics,
+                WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+                WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+                NULL, NULL);
+            webkit_user_content_manager_add_script(gSharedUserContentMgr, diagScript);
+            webkit_user_script_unref(diagScript);
+        }
     }
     return gSharedUserContentMgr;
 }
@@ -579,8 +641,9 @@ static WebKitWebContext *getSharedWebContext(void)
 
         WebKitMemoryPressureSettings *mps = webkit_memory_pressure_settings_new();
         webkit_memory_pressure_settings_set_memory_limit(mps, limitMB);
-        webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.60);
+        /* Varsayılan strict eşiği 0.50 olduğundan önce onu yükselt. */
         webkit_memory_pressure_settings_set_strict_threshold(mps, 0.85);
+        webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.60);
         webkit_memory_pressure_settings_set_kill_threshold(mps, 0.0);
         webkit_memory_pressure_settings_set_poll_interval(mps, lowRAM ? 8.0 : 15.0);
 
@@ -648,6 +711,10 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     BOOL enJS   = ![ud boolForKey: @"PuntaWebDisableJS"];
     BOOL enStor = ![ud boolForKey: @"PuntaWebDisableStorage"];
+    BOOL diagnostics = g_strcmp0(g_getenv("PUNTA_WEB_DIAGNOSTICS"), "1") == 0;
+    const char *userAgent = g_getenv("PUNTA_WEB_USER_AGENT");
+    if (userAgent == NULL)
+        userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15 PuntaWeb/1.0";
     WebKitSettings *settings = webkit_settings_new_with_settings(
         "enable-javascript", enJS,
         "enable-mediasource", YES,
@@ -659,7 +726,8 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
         "enable-html5-local-storage", enStor,
         "enable-html5-database", enStor,
         "enable-developer-extras", NO,
-        "user-agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15 PuntaWeb/1.0",
+        "enable-write-console-messages-to-stdout", diagnostics,
+        "user-agent", userAgent,
         NULL);
 
     /* Transfer ownership of wpeBridge/exportable to WebKitWebViewBackend so WPE destroys it
@@ -682,6 +750,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     g_signal_connect(webView, "notify::estimated-load-progress", G_CALLBACK(on_progress_changed),       self);
     g_signal_connect(webView, "create",                          G_CALLBACK(on_create_web_view),        self);
     g_signal_connect(webView, "mouse-target-changed",            G_CALLBACK(on_mouse_target_changed),   self);
+    g_signal_connect(webView, "context-menu",                    G_CALLBACK(on_context_menu),           self);
     g_signal_connect(webView, "script-dialog",                   G_CALLBACK(on_script_dialog),          self);
     g_signal_connect(webView, "load-failed-with-tls-errors",     G_CALLBACK(on_tls_error),              self);
     g_signal_connect(webView, "web-process-terminated",          G_CALLBACK(on_web_process_terminated), self);
@@ -696,6 +765,8 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     isSleeping = NO;
     frameCompletePending = NO;
     lastFrameTime = 0.0;
+    lastDispatchedW = w;
+    lastDispatchedH = h;
     if (tabActive) {
         wpe_view_backend_add_activity_state(wpeBackend,
             wpe_view_activity_state_visible | wpe_view_activity_state_focused | wpe_view_activity_state_in_window);
@@ -844,6 +915,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     RELEASE(ctxLinkURI);
     RELEASE(ctxImageURI);
     RELEASE(ctxMediaURI);
+    RELEASE(pendingCtxEvent);
     [super dealloc];
 }
 
@@ -954,7 +1026,9 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     NSRect b = [self bounds];
     int cw = (int)b.size.width;
     int ch = (int)b.size.height;
-    if (wpeBackend && cw > 50 && ch > 50 && (cw != bufW || ch != bufH)) {
+    if (wpeBackend && cw > 50 && ch > 50 && (cw != lastDispatchedW || ch != lastDispatchedH)) {
+        lastDispatchedW = cw;
+        lastDispatchedH = ch;
         wpe_view_backend_dispatch_set_size(wpeBackend, (uint32_t)cw, (uint32_t)ch);
     }
 
@@ -974,10 +1048,12 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
 - (void) setFrameSize: (NSSize)newSize
 {
     [super setFrameSize: newSize];
-    if (wpeBackend && newSize.width > 50 && newSize.height > 50) {
-        wpe_view_backend_dispatch_set_size(wpeBackend,
-                                           (uint32_t)newSize.width,
-                                           (uint32_t)newSize.height);
+    int nw = (int)newSize.width;
+    int nh = (int)newSize.height;
+    if (wpeBackend && nw > 50 && nh > 50 && (nw != lastDispatchedW || nh != lastDispatchedH)) {
+        lastDispatchedW = nw;
+        lastDispatchedH = nh;
+        wpe_view_backend_dispatch_set_size(wpeBackend, (uint32_t)nw, (uint32_t)nh);
     }
 }
 
@@ -1441,13 +1517,8 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
 - (void) onCtxForward: (id)sender   { [self goForward]; }
 - (void) onCtxReload: (id)sender    { [self reload]; }
 
-- (void) rightMouseDown: (NSEvent *)ev
+- (void) _showNativeContextMenuWithEvent: (NSEvent *)ev
 {
-    [[self window] makeFirstResponder: self];
-    ASSIGN(ctxLinkURI, hoverLinkURI);
-    ASSIGN(ctxImageURI, hoverImageURI);
-    ASSIGN(ctxMediaURI, hoverMediaURI);
-
     NSMenu *m = [[[NSMenu alloc] initWithTitle: @"Context"] autorelease];
     BOOL addedSection = NO;
 
@@ -1486,7 +1557,37 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     [NSMenu popUpContextMenu: m withEvent: ev forView: self];
 }
 
-- (void) rightMouseUp: (NSEvent *)ev { (void)ev; }
+- (void) showContextMenuForHitLink: (const char *)link image: (const char *)img media: (const char *)med
+{
+    ASSIGN(ctxLinkURI,  (link && link[0] != '\0') ? [NSString stringWithUTF8String: link] : hoverLinkURI);
+    ASSIGN(ctxImageURI, (img  && img[0]  != '\0') ? [NSString stringWithUTF8String: img]  : hoverImageURI);
+    ASSIGN(ctxMediaURI, (med  && med[0]  != '\0') ? [NSString stringWithUTF8String: med]  : hoverMediaURI);
+    NSEvent *ev = pendingCtxEvent;
+    [self _showNativeContextMenuWithEvent: ev];
+    RELEASE(pendingCtxEvent);
+    pendingCtxEvent = nil;
+}
+
+- (void) rightMouseDown: (NSEvent *)ev
+{
+    [[self window] makeFirstResponder: self];
+    if ([ev modifierFlags] & NSShiftKeyMask) {
+        ASSIGN(ctxLinkURI, hoverLinkURI);
+        ASSIGN(ctxImageURI, hoverImageURI);
+        ASSIGN(ctxMediaURI, hoverMediaURI);
+        [self _showNativeContextMenuWithEvent: ev];
+        return;
+    }
+    ASSIGN(pendingCtxEvent, ev);
+    /* Önce sağ tıkı (button 3) WPE WebKit'e ilet: YouTube gibi siteler kendi menüsünü açarsa
+     * (preventDefault), WebKit context-menu sinyali üretmez; aksi halde yerel Punta menüsü açılır. */
+    [self _dispatchPointer: wpe_input_pointer_event_type_button button: 3 state: 1 event: ev];
+}
+
+- (void) rightMouseUp: (NSEvent *)ev
+{
+    [self _dispatchPointer: wpe_input_pointer_event_type_button button: 3 state: 0 event: ev];
+}
 
 - (void) mouseEntered: (NSEvent *)ev
 {
@@ -4030,11 +4131,11 @@ int main(int argc, const char **argv)
     setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 1);
     /* Debian 13 (GStreamer 1.24+ / WPE WebKit 2.46+) MSE/YouTube ileri sarma kararlılığı için
      * playbin3 kullan (eski playbin2 ileri sarmada 'Something went wrong' hatası veriyor). */
-    setenv("WEBKIT_GST_USE_PLAYBIN3", "1", 1);
+    setenv("WEBKIT_GST_USE_PLAYBIN3", "1", 0);
     /* DMABUF kapalıyken GStreamer VA-API/AV1 çözücüleri hibrit GPU'larda 30sn civarında
      * YouTube akışını kesebiliyor; kararlı H.264 çözücülerini önceliklendir */
     setenv("GST_PLUGIN_FEATURE_RANK",
-           "vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE", 1);
+           "vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE", 0);
     if (!puntaHasHardwareGPU()) {
         /* Sanal makine (VirtualBox/QEMU) GPU'larında yazılımsal Mesa GL zorunlu */
         setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
