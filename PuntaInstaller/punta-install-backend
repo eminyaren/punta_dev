@@ -818,6 +818,23 @@ CHROOT_USER_EOF
         echo "ERROR: Target user '$USERNAME' is not a member of the sudo group." >&2
         exit 1
     fi
+else
+    # Upgrade path: ensure existing desktop users (UID >= 1000) have DRM render group access
+    if [ "$IN_PLACE_UPGRADE" = "1" ]; then
+        if getent group render >/dev/null 2>&1; then
+            awk -F: '$3 >= 1000 && $3 < 65534 { print $1 }' /etc/passwd | while read -r _u; do
+                [ -n "$_u" ] && usermod -aG render "$_u" 2>/dev/null || true
+            done
+        fi
+    else
+        chroot "$TARGET_MNT" /bin/bash -c '
+            if getent group render >/dev/null 2>&1; then
+                awk -F: "\$3 >= 1000 && \$3 < 65534 { print \$1 }" /etc/passwd | while read -r _u; do
+                    [ -n "$_u" ] && usermod -aG render "$_u" 2>/dev/null || true
+                done
+            fi
+        ' || true
+    fi
 fi
 
 prog 88 "Installing GRUB2 bootloader, graphical Punta theme, and Recovery menu..."

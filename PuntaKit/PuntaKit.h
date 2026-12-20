@@ -98,6 +98,7 @@ static inline void puntaInstallCrashLogger(NSString *appName)
         [NSString stringWithFormat: @"%@.log", (appName ? appName : @"Punta")]];
     snprintf(gPuntaCrashLogPath, sizeof(gPuntaCrashLogPath), "%s", [lp UTF8String]);
     NSSetUncaughtExceptionHandler(puntaKitUncaughtExceptionHandler);
+    signal(SIGPIPE, SIG_IGN);
     signal(SIGSEGV, puntaSignalCrashHandler);
     signal(SIGABRT, puntaSignalCrashHandler);
     signal(SIGBUS,  puntaSignalCrashHandler);

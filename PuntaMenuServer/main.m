@@ -2290,6 +2290,11 @@ static void puntaSetBacklightPct(int pct)
                 id<PuntaStatusItemClientProtocol> cli = [st objectForKey: @"client"];
                 if (cli) {
                     @try {
+                        if ([cli isProxy]) {
+                            NSConnection *c = [(NSDistantObject *)cli connectionForProxy];
+                            [c setRequestTimeout: 0.4];
+                            [c setReplyTimeout: 0.4];
+                        }
                         [cli statusItemSelectedAction: stItemId actionId: stActId];
                     } @catch (NSException *ex) {
                         [self unregisterStatusItem: stItemId];
@@ -3574,7 +3579,17 @@ static int gActiveToastCount = 0;
                         menuTree: (bycopy NSArray *)menuTree
                           client: (id<PuntaMenuClientProtocol>)client
 {
-    ASSIGN(activeClient, client);
+    @try {
+        if (client != nil && [client isProxy]) {
+            NSConnection *c = [(NSDistantObject *)client connectionForProxy];
+            [c setRequestTimeout: 0.5];
+            [c setReplyTimeout: 0.5];
+        }
+        ASSIGN(activeClient, client);
+    } @catch (NSException *ex) {
+        puntaLog(@"PuntaMenuServer", @"setActiveAppName client error: %@", ex);
+        activeClient = nil;
+    }
     ASSIGN(pendingAppName, appName);
     ASSIGN(pendingMenuTree, menuTree);
 
@@ -3619,11 +3634,15 @@ static int gActiveToastCount = 0;
 
     NSPort *port = [NSMessagePort port];
     serverConn = [[NSConnection alloc] initWithReceivePort: port sendPort: nil];
+    [serverConn setRequestTimeout: 1.0];
+    [serverConn setReplyTimeout: 1.0];
     [serverConn setRootObject: self];
     if (![serverConn registerName: Punta_MENU_SERVER_NAME withNameServer: ns]) {
         RELEASE(serverConn);
-    RELEASE(sockConn);
+        RELEASE(sockConn);
         serverConn = [[NSConnection defaultConnection] retain];
+        [serverConn setRequestTimeout: 1.0];
+        [serverConn setReplyTimeout: 1.0];
         [serverConn setRootObject: self];
         [serverConn registerName: Punta_MENU_SERVER_NAME];
     }
@@ -3634,6 +3653,8 @@ static int gActiveToastCount = 0;
                                                            listener: YES];
     if (sp) {
         sockConn = [[NSConnection alloc] initWithReceivePort: sp sendPort: nil];
+        [sockConn setRequestTimeout: 1.0];
+        [sockConn setReplyTimeout: 1.0];
         [sockConn setRootObject: self];
     }
 
@@ -3719,7 +3740,11 @@ static int gActiveToastCount = 0;
 - (void) _clearActiveMenu
 {
     [self closeDropdownsFromLevel: 0];
-    DESTROY(activeClient);
+    @try {
+        DESTROY(activeClient);
+    } @catch (NSException *ex) {
+        activeClient = nil;
+    }
     DESTROY(activeAppName);
     DESTROY(currentMenuTree);
     DESTROY(pendingAppName);
@@ -3750,7 +3775,11 @@ static int gActiveToastCount = 0;
     if (activeAppName && [activeAppName isEqualToString: appName]) return;
     ASSIGN(activeAppName, appName);
     ASSIGN(currentMenuTree, [NSArray array]);
-    DESTROY(activeClient);
+    @try {
+        DESTROY(activeClient);
+    } @catch (NSException *ex) {
+        activeClient = nil;
+    }
     [barView setTopTitles: [NSArray arrayWithObject: appName]];
 }
 

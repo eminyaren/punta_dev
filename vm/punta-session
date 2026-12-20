@@ -25,9 +25,20 @@ _punta_migrate_file() {
     local tmp="${dst}.punta-mig.$$"
     rm -f "$tmp" 2>/dev/null || true
     if cp -a "$src" "$tmp" 2>/dev/null; then
-        if [ -L "$src" ] || ([ -f "$src" ] && cmp -s "$src" "$tmp" 2>/dev/null); then
-            if [ ! -e "$dst" ] && [ ! -L "$dst" ] && mv -n "$tmp" "$dst" 2>/dev/null; then
-                if [ -L "$dst" ] || ([ -f "$dst" ] && cmp -s "$src" "$dst" 2>/dev/null); then
+        local verified_tmp=0
+        if [ -L "$src" ]; then
+            [ -L "$tmp" ] && [ "$(readlink "$src" 2>/dev/null)" = "$(readlink "$tmp" 2>/dev/null)" ] && verified_tmp=1
+        elif [ -f "$src" ]; then
+            [ -f "$tmp" ] && [ ! -L "$tmp" ] && cmp -s "$src" "$tmp" 2>/dev/null && verified_tmp=1
+        fi
+        if [ "$verified_tmp" = "1" ]; then
+            if [ ! -e "$dst" ] && [ ! -L "$dst" ] && mv -n "$tmp" "$dst" 2>/dev/null && [ ! -e "$tmp" ] && [ ! -L "$tmp" ]; then
+                if [ -L "$src" ]; then
+                    if [ -L "$dst" ] && [ "$(readlink "$src" 2>/dev/null)" = "$(readlink "$dst" 2>/dev/null)" ]; then
+                        rm -f "$src" 2>/dev/null || true
+                        return 0
+                    fi
+                elif [ -f "$src" ] && [ -f "$dst" ] && [ ! -L "$dst" ] && cmp -s "$src" "$dst" 2>/dev/null; then
                     rm -f "$src" 2>/dev/null || true
                     return 0
                 fi

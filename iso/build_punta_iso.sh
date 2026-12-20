@@ -118,7 +118,7 @@ apt-get install -y --no-install-recommends \
     gnustep-back0.32-cairo gnustep-back-common \
     libgnustep-base-dev libgnustep-gui-dev libpreferencepanes-dev \
     edenmath.app projectcenter.app gorm.app \
-    libcairo2-dev libx11-dev libxrandr-dev \
+    libcairo2-dev libx11-dev libxext-dev libxrandr-dev libegl-dev libgles-dev \
     libwpewebkit-2.0-dev libwpebackend-fdo-1.0-dev libwpe-1.0-dev libwayland-dev \
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
     gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
