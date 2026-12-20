@@ -6,6 +6,7 @@
 #include <X11/Xatom.h>
 #include <X11/keysym.h>
 #include <X11/cursorfont.h>
+#include <X11/extensions/Xrandr.h>
 #include <cairo.h>
 #include <cairo-xlib.h>
 #include <stdio.h>
@@ -99,6 +100,7 @@ extern Atom net_current_desktop;
 extern Atom net_wm_desktop;
 extern Atom utf8_string;
 extern int current_desktop;
+extern int randr_event_base;
 
 /* Fonksiyon Tanımları */
 void client_manage(Window w);

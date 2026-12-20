@@ -191,12 +191,18 @@ static int runPrivDT(NSString *subcmd)
     tzPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(14, 14, 310, 26) pullsDown: NO] autorelease];
     [tzBox addSubview: tzPopup];
 
-    /* Fast O(N) timezone load from /usr/share/zoneinfo/zone1970.tab (avoids O(N^2) addItemWithTitle:) */
+    /* Fast O(N) timezone load from union of zone.tab + zone1970.tab (avoids O(N^2) addItemWithTitle:) */
     NSMutableSet *zoneSet = [NSMutableSet setWithObject: @"UTC"];
-    NSString *tabTxt = [NSString stringWithContentsOfFile: @"/usr/share/zoneinfo/zone1970.tab"
-                                                 encoding: NSUTF8StringEncoding
-                                                    error: NULL];
-    if (tabTxt && [tabTxt length] > 0) {
+    NSArray *tabPaths = [NSArray arrayWithObjects:
+        @"/usr/share/zoneinfo/zone.tab",
+        @"/usr/share/zoneinfo/zone1970.tab",
+        nil];
+    NSUInteger ti;
+    for (ti = 0; ti < [tabPaths count]; ti++) {
+        NSString *tabTxt = [NSString stringWithContentsOfFile: [tabPaths objectAtIndex: ti]
+                                                     encoding: NSUTF8StringEncoding
+                                                        error: NULL];
+        if (!tabTxt || [tabTxt length] == 0) continue;
         NSArray *tLines = [tabTxt componentsSeparatedByString: @"\n"];
         NSUInteger i;
         for (i = 0; i < [tLines count]; i++) {

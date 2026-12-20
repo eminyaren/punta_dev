@@ -336,6 +336,17 @@ static void handle_interactive_resize(Client *c, int start_x, int start_y) {
 }
 
 void handle_event(XEvent *ev) {
+    if (randr_event_base >= 0 &&
+        (ev->type == randr_event_base + RRScreenChangeNotify ||
+         ev->type == randr_event_base + RRNotify)) {
+        XRRUpdateConfiguration(ev);
+        int sw = 0, sh = 0;
+        get_live_screen_size(&sw, &sh);
+        if (sw > 0 && sh > 0) {
+            handle_screen_resize(sw, sh);
+        }
+        return;
+    }
     switch (ev->type) {
         case MapRequest: {
             Window w = ev->xmaprequest.window;

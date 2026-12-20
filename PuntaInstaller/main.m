@@ -178,8 +178,14 @@ static NSString *instRunCap(NSString *cmd)
         NSString *size = [toks objectAtIndex: 1];
         NSString *type = [toks objectAtIndex: 2];
         if (![type isEqualToString: @"disk"]) continue;
-        if ([dev hasPrefix: @"/dev/loop"] || [dev hasPrefix: @"/dev/sr"] || [dev hasPrefix: @"/dev/zram"]) continue;
+        if ([dev hasPrefix: @"/dev/loop"] || [dev hasPrefix: @"/dev/sr"] ||
+            [dev hasPrefix: @"/dev/zram"] || [dev hasPrefix: @"/dev/fd"] ||
+            [dev hasPrefix: @"/dev/ram"]  || [dev hasPrefix: @"/dev/nbd"]) continue;
         if ([liveDisk length] > 0 && [dev isEqualToString: [@"/dev/" stringByAppendingString: liveDisk]]) continue;
+        NSString *szBytesStr = [instRunCap([NSString stringWithFormat: @"lsblk -dbno SIZE %@ 2>/dev/null | head -n1", puntaShellQuote(dev)])
+            stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        unsigned long long szBytes = strtoull([szBytesStr UTF8String], NULL, 10);
+        if (szBytes < 6442450944ULL) continue; /* Kurulum motoruyla uyumlu: en az 6144 MiB */
 
         NSString *extra = ([toks count] > 3)
             ? [[toks subarrayWithRange: NSMakeRange(3, [toks count] - 3)] componentsJoinedByString: @" "]

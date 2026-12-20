@@ -883,36 +883,50 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
         int stride = wl_shm_buffer_get_stride(shm);
         const unsigned char *src = (const unsigned char *)wl_shm_buffer_get_data(shm);
 
-        if (w > 0 && h > 0 && src != NULL) {
-            if (w != bufW || h != bufH || pixelBuf == NULL) {
-                if (pixelBuf) free(pixelBuf);
-                bufW = w;
-                bufH = h;
-                pixelBuf = (unsigned char *)malloc((size_t)w * (size_t)h * 4);
-                RELEASE(frameRep);
-                frameRep = [[NSBitmapImageRep alloc]
-                    initWithBitmapDataPlanes: &pixelBuf
-                                  pixelsWide: w
-                                  pixelsHigh: h
-                               bitsPerSample: 8
-                             samplesPerPixel: 4
-                                    hasAlpha: YES
-                                    isPlanar: NO
-                              colorSpaceName: NSCalibratedRGBColorSpace
-                                 bytesPerRow: w * 4
-                                bitsPerPixel: 32];
+        if (w > 0 && h > 0 && stride >= w * 4 && src != NULL) {
+            BOOL ready = YES;
+            if (w != bufW || h != bufH || pixelBuf == NULL || frameRep == nil) {
+                unsigned char *newBuf = (unsigned char *)malloc((size_t)w * (size_t)h * 4);
+                NSBitmapImageRep *newRep = nil;
+                if (newBuf != NULL) {
+                    newRep = [[NSBitmapImageRep alloc]
+                        initWithBitmapDataPlanes: &newBuf
+                                      pixelsWide: w
+                                      pixelsHigh: h
+                                   bitsPerSample: 8
+                                 samplesPerPixel: 4
+                                        hasAlpha: YES
+                                        isPlanar: NO
+                                  colorSpaceName: NSCalibratedRGBColorSpace
+                                     bytesPerRow: w * 4
+                                    bitsPerPixel: 32];
+                }
+                if (newBuf != NULL && newRep != nil) {
+                    RELEASE(frameRep);
+                    if (pixelBuf) free(pixelBuf);
+                    pixelBuf = newBuf;
+                    frameRep = newRep;
+                    bufW = w;
+                    bufH = h;
+                } else {
+                    if (newBuf) free(newBuf);
+                    RELEASE(newRep);
+                    ready = NO;
+                }
             }
 
-            int x, y;
-            for (y = 0; y < h; y++) {
-                const uint32_t *srow = (const uint32_t *)(src + (y * stride));
-                uint32_t *drow = (uint32_t *)(pixelBuf + (y * w * 4));
-                for (x = 0; x < w; x++) {
-                    uint32_t px = srow[x];
-                    drow[x] = ((px & 0x000000FFU) << 16) |
-                              (px & 0x0000FF00U) |
-                              ((px & 0x00FF0000U) >> 16) |
-                              0xFF000000U;
+            if (ready && pixelBuf != NULL) {
+                int x, y;
+                for (y = 0; y < h; y++) {
+                    const uint32_t *srow = (const uint32_t *)(src + (y * stride));
+                    uint32_t *drow = (uint32_t *)(pixelBuf + (y * w * 4));
+                    for (x = 0; x < w; x++) {
+                        uint32_t px = srow[x];
+                        drow[x] = ((px & 0x000000FFU) << 16) |
+                                  (px & 0x0000FF00U) |
+                                  ((px & 0x00FF0000U) >> 16) |
+                                  0xFF000000U;
+                    }
                 }
             }
         }

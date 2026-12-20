@@ -1,7 +1,7 @@
 CC ?= gcc
 CFLAGS ?= -Wall -Wextra -O2 -g
 PKG_CFLAGS = $(shell pkg-config --cflags x11 cairo 2>/dev/null || echo "-I/usr/include/cairo -I/usr/include/X11")
-PKG_LIBS = $(shell pkg-config --libs x11 cairo 2>/dev/null || echo "-lX11 -lcairo")
+PKG_LIBS = $(shell pkg-config --libs x11 xrandr cairo 2>/dev/null || echo "-lX11 -lXrandr -lcairo")
 
 TARGET = puntawm
 SRCS = main.c client.c render.c events.c

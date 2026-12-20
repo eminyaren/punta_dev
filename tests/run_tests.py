@@ -887,6 +887,59 @@ def test_regressions():
     else:
         fail("Finder Trash emptying or restoration bypasses expected safeguards")
 
+    # 25-26. inceleme gerileme koruyucuları: atomik ayar taşıma, RandR, SHM malloc, duvar kağıdı/saat dilimi, disket/kapasite filtresi
+    sess_txt = open(os.path.join(ROOT, "vm/punta-session"), errors="replace").read()
+    with tempfile.TemporaryDirectory() as td:
+        mig_block = "# Eski ~/GNUstep" + sess_txt.split("# Eski ~/GNUstep", 1)[1].split('mkdir -p "$LOG_DIR"', 1)[0]
+        os.makedirs(os.path.join(td, "GNUstep/Defaults"), exist_ok=True)
+        os.makedirs(os.path.join(td, "Library/Preferences"), exist_ok=True)
+        os.makedirs(os.path.join(td, "Library/PuntaWeb"), exist_ok=True)
+        open(os.path.join(td, "GNUstep/Defaults/NSGlobalDomain.plist"), "w").write("OLD_UNIQUE_PREF")
+        open(os.path.join(td, "Library/Preferences/NSGlobalDomain.plist"), "w").write("NEW_PREF")
+        open(os.path.join(td, "GNUstep/Defaults/OnlyOld.plist"), "w").write("MIGRATE_ME")
+        open(os.path.join(td, "Library/PuntaWeb/bookmarks.plist"), "w").write("OLD_BM")
+        open(os.path.join(td, "Library/Preferences/PuntaWebBookmarks.plist"), "w").write("NEW_BM")
+        r_mig = subprocess.run(["bash", "-c", mig_block], env={**os.environ, "HOME": td}, capture_output=True, text=True)
+        bak_gs = glob.glob(os.path.join(td, "GNUstep.punta-backup-*"))
+        bak_pw = glob.glob(os.path.join(td, "Library/PuntaWeb.punta-backup-*"))
+        # Yarım kopyalama hatası testi: cp hata verip yarım yazsa bile hedefte bozuk dosya kalmamalı
+        td2 = os.path.join(td, "fail_case")
+        os.makedirs(os.path.join(td2, "Library/Defaults"), exist_ok=True)
+        open(os.path.join(td2, "Library/Defaults/Demo.plist"), "w").write("complete-original")
+        fail_script = 'cp() { printf "partial" > "$3"; return 1; }\n' + mig_block
+        r_fail = subprocess.run(["bash", "-c", fail_script], env={**os.environ, "HOME": td2}, capture_output=True, text=True)
+        bak_fail = glob.glob(os.path.join(td2, "Library/Defaults.punta-backup-*"))
+        if (
+            r_mig.returncode == 0
+            and open(os.path.join(td, "Library/Preferences/NSGlobalDomain.plist")).read() == "NEW_PREF"
+            and open(os.path.join(td, "Library/Preferences/OnlyOld.plist")).read() == "MIGRATE_ME"
+            and bak_gs and open(os.path.join(bak_gs[0], "Defaults/NSGlobalDomain.plist")).read() == "OLD_UNIQUE_PREF"
+            and bak_pw and open(os.path.join(bak_pw[0], "bookmarks.plist")).read() == "OLD_BM"
+            and r_fail.returncode == 0
+            and not os.path.exists(os.path.join(td2, "Library/Preferences/Demo.plist"))
+            and bak_fail and open(os.path.join(bak_fail[0], "Demo.plist")).read() == "complete-original"
+        ):
+            ok("punta-session legacy migration publishes atomically, leaves zero partial files on copy error, and preserves conflicts in backup")
+        else:
+            fail(f"punta-session legacy migration failed (rc={r_mig.returncode}, fail_rc={r_fail.returncode}, bak_gs={bak_gs}, bak_fail={bak_fail})")
+
+    wm_main = open(os.path.join(ROOT, "puntawm/main.c"), errors="replace").read()
+    wm_ev = open(os.path.join(ROOT, "puntawm/events.c"), errors="replace").read()
+    web_m = open(os.path.join(ROOT, "PuntaWeb/main.m"), errors="replace").read()
+    wp_m = open(os.path.join(ROOT, "PuntaPrefPanes/PuntaWallpaper/PuntaWallpaperPane.m"), errors="replace").read()
+    dt_m = open(os.path.join(ROOT, "PuntaPrefPanes/PuntaDateTime/PuntaDateTimePane.m"), errors="replace").read()
+    inst_m = open(os.path.join(ROOT, "PuntaInstaller/main.m"), errors="replace").read()
+    if (
+        "XRRSelectInput" in wm_main and "RROutputChangeNotifyMask" in wm_main and "XRRUpdateConfiguration" in wm_ev
+        and "if (newBuf != NULL && newRep != nil)" in web_m
+        and "st_mtim.tv_nsec" in wp_m and "gWpCacheGen" in wp_m and "rename([tmpDst UTF8String], [dst UTF8String])" in wp_m
+        and "/usr/share/zoneinfo/zone.tab" in dt_m and "/usr/share/zoneinfo/zone1970.tab" in dt_m
+        and '@"/dev/fd"' in inst_m and "6442450944ULL" in inst_m
+    ):
+        ok("Audit #25/#26 guards pass (puntawm RandR, Web SHM OOM, atomic Wallpaper import & ns/gen cache, DateTime zone union, Installer 6144 MiB)")
+    else:
+        fail("One or more Audit #25/#26 regression guards failed")
+
     # Top-level Makefile apps loop check
     env_clean = {k: v for k, v in os.environ.items() if k != "app"}
     r_mk = subprocess.run(["make", "-C", ROOT, "apps", "MAKE=echo"], capture_output=True, text=True, env=env_clean)

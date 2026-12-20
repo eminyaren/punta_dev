@@ -1,5 +1,8 @@
 #import "../../PuntaKit/PuntaLocalize.h"
 #import <AppKit/AppKit.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <stdio.h>
 #import <PreferencePanes/NSPreferencePane.h>
 
 static NSString *capWp(NSString *cmd)
@@ -472,8 +475,29 @@ static NSString *defaultCustomPattern(void)
 @end
 
 static NSMutableDictionary *gWpThumbCache = nil;
-static NSString *gWpPrevCachedPath = nil;
+static NSString *gWpPrevCachedKey  = nil;
 static NSImage  *gWpPrevCachedImg  = nil;
+static unsigned long long gWpCacheGen = 0;
+
+static NSString *puntaWpCacheKeyForPath(NSString *p)
+{
+    if (!p || [p length] == 0) return @"";
+    struct stat st;
+    if (stat([p UTF8String], &st) == 0) {
+        return [NSString stringWithFormat: @"%@|%lld.%09ld|%lld|%llu",
+                p, (long long)st.st_mtim.tv_sec, (long)st.st_mtim.tv_nsec,
+                (long long)st.st_size, (unsigned long long)st.st_ino];
+    }
+    return p;
+}
+
+static void puntaWpInvalidateCaches(void)
+{
+    gWpCacheGen++;
+    [gWpThumbCache removeAllObjects];
+    [gWpPrevCachedKey release]; gWpPrevCachedKey = nil;
+    [gWpPrevCachedImg release]; gWpPrevCachedImg = nil;
+}
 
 @implementation PuntaWallpaperThumb
 - (void) dealloc { [_path release]; [_title release]; [_thumbImage release]; [super dealloc]; }
@@ -481,25 +505,34 @@ static NSImage  *gWpPrevCachedImg  = nil;
 - (void) _applyLoadedThumb: (NSDictionary *)info
 {
     NSString *p = [info objectForKey: @"path"];
+    NSString *k = [info objectForKey: @"key"];
     NSImage *im = [info objectForKey: @"img"];
-    if (!p || !im) return;
+    unsigned long long gen = [[info objectForKey: @"gen"] unsignedLongLongValue];
+    if (!p || !k || !im || gen != gWpCacheGen) return;
     if (!gWpThumbCache) gWpThumbCache = [[NSMutableDictionary alloc] init];
-    [gWpThumbCache setObject: im forKey: p];
-    if (_path && [_path isEqualToString: p]) {
+    if ([gWpThumbCache count] >= 64) {
+        [gWpThumbCache removeAllObjects];
+    }
+    [gWpThumbCache setObject: im forKey: k];
+    if (_path && [_path isEqualToString: p] && [k isEqualToString: puntaWpCacheKeyForPath(_path)]) {
         [_thumbImage autorelease];
         _thumbImage = [im retain];
         [self setNeedsDisplay: YES];
     }
 }
 
-- (void) _bgLoadThumbForPath: (NSString *)p
+- (void) _bgLoadThumbForInfo: (NSDictionary *)req
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    NSImage *im = [[[NSImage alloc] initWithContentsOfFile: p] autorelease];
-    if (im) {
+    NSString *p = [req objectForKey: @"path"];
+    NSString *k = [req objectForKey: @"key"];
+    NSNumber *genNum = [req objectForKey: @"gen"];
+    NSImage *im = p ? [[[NSImage alloc] initWithContentsOfFile: p] autorelease] : nil;
+    if (im && k && genNum) {
         [im setScalesWhenResized: YES];
         [im setSize: NSMakeSize(56.0, 34.0)];
-        NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys: p, @"path", im, @"img", nil];
+        NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
+            p, @"path", k, @"key", genNum, @"gen", im, @"img", nil];
         [self performSelectorOnMainThread: @selector(_applyLoadedThumb:) withObject: info waitUntilDone: NO];
     }
     [pool release];
@@ -513,11 +546,14 @@ static NSImage  *gWpPrevCachedImg  = nil;
     [_thumbImage autorelease];
     _thumbImage = nil;
     if (p) {
-        NSImage *cached = gWpThumbCache ? [gWpThumbCache objectForKey: p] : nil;
+        NSString *k = puntaWpCacheKeyForPath(p);
+        NSImage *cached = gWpThumbCache ? [gWpThumbCache objectForKey: k] : nil;
         if (cached) {
             _thumbImage = [cached retain];
         } else {
-            [NSThread detachNewThreadSelector: @selector(_bgLoadThumbForPath:) toTarget: self withObject: p];
+            NSDictionary *req = [NSDictionary dictionaryWithObjectsAndKeys:
+                p, @"path", k, @"key", [NSNumber numberWithUnsignedLongLong: gWpCacheGen], @"gen", nil];
+            [NSThread detachNewThreadSelector: @selector(_bgLoadThumbForInfo:) toTarget: self withObject: req];
         }
     }
     [self setNeedsDisplay: YES];
@@ -590,10 +626,11 @@ static NSImage  *gWpPrevCachedImg  = nil;
     NSRectFill(b);
 
     if ([mode isEqualToString: @"image"] && imgPath && [[NSFileManager defaultManager] fileExistsAtPath: imgPath]) {
-        if (!gWpPrevCachedPath || ![gWpPrevCachedPath isEqualToString: imgPath]) {
-            [gWpPrevCachedPath release];
+        NSString *prevKey = puntaWpCacheKeyForPath(imgPath);
+        if (!gWpPrevCachedKey || ![gWpPrevCachedKey isEqualToString: prevKey]) {
+            [gWpPrevCachedKey release];
             [gWpPrevCachedImg release];
-            gWpPrevCachedPath = [imgPath copy];
+            gWpPrevCachedKey = [prevKey copy];
             gWpPrevCachedImg = [[NSImage alloc] initWithContentsOfFile: imgPath];
         }
         NSImage *im = gWpPrevCachedImg;
@@ -1175,12 +1212,20 @@ static NSImage  *gWpPrevCachedImg  = nil;
             ![src hasPrefix: @"/Library/Wallpapers/"]) {
             dst = [userWpDir stringByAppendingPathComponent: [src lastPathComponent]];
             if (![src isEqualToString: dst]) {
-                [fm removeItemAtPath: dst error: NULL];
-                if (![fm copyItemAtPath: src toPath: dst error: NULL]) {
-                    dst = src;
+                NSString *tmpDst = [dst stringByAppendingFormat: @".punta-tmp-%d", (int)getpid()];
+                [fm removeItemAtPath: tmpDst error: NULL];
+                BOOL copied = [fm copyItemAtPath: src toPath: tmpDst error: NULL];
+                struct stat tst;
+                if (copied && stat([tmpDst UTF8String], &tst) == 0 && tst.st_size > 0 &&
+                    rename([tmpDst UTF8String], [dst UTF8String]) == 0) {
+                    /* Atomik değiştirme başarılı; eski görsel ancak yenisi doğrulandığında değişti */
+                } else {
+                    [fm removeItemAtPath: tmpDst error: NULL];
+                    return;
                 }
             }
         }
+        puntaWpInvalidateCaches();
         capWp([NSString stringWithFormat: @"defaults write NSGlobalDomain PuntaWallpaperImage '%@'", dst]);
         capWp(@"defaults write NSGlobalDomain PuntaWallpaperMode 'image'");
         [[NSDistributedNotificationCenter defaultCenter]
@@ -1196,6 +1241,7 @@ static NSImage  *gWpPrevCachedImg  = nil;
     NSString *userWpDir = [NSHomeDirectory() stringByAppendingPathComponent: @"Library/Wallpapers"];
     if (!curImg || ![curImg hasPrefix: [userWpDir stringByAppendingString: @"/"]]) return;
     [[NSFileManager defaultManager] removeItemAtPath: curImg error: NULL];
+    puntaWpInvalidateCaches();
     capWp(@"defaults write NSGlobalDomain PuntaWallpaperMode 'solid'");
     [[NSDistributedNotificationCenter defaultCenter]
         postNotificationName: @"PuntaDesktopColorChanged" object: @"solid"];

@@ -29,6 +29,7 @@ Atom net_current_desktop = None;
 Atom net_wm_desktop = None;
 Atom utf8_string = None;
 int current_desktop = 0;
+int randr_event_base = -1;
 
 bool running = true;
 
@@ -199,6 +200,14 @@ int main(int argc, char **argv) {
     printf("  PuntaWM (Modernized System 7 Window Manager) Başlatıldı     \n");
     printf("  Vektörel Cairo Pinstripe Motoru Aktif                     \n");
     printf("============================================================\n");
+
+    int randr_err_base = 0;
+    if (XRRQueryExtension(dpy, &randr_event_base, &randr_err_base)) {
+        XRRSelectInput(dpy, root,
+                       RRScreenChangeNotifyMask | RRCrtcChangeNotifyMask | RROutputChangeNotifyMask);
+    } else {
+        randr_event_base = -1;
+    }
 
     int last_sw = 0, last_sh = 0;
     get_live_screen_size(&last_sw, &last_sh);

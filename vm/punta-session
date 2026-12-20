@@ -9,29 +9,79 @@ mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || export XDG_RUNTIME_DIR="/tmp/punta-ru
 mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 LOG_DIR="$XDG_RUNTIME_DIR/punta-${USER:-$UID_NUM}"
-# Eski ~/GNUstep ve ~/Library/Defaults düzeninden tek ~/Library/Preferences düzenine tek seferlik taşıma
+# Eski ~/GNUstep, ~/Library/Defaults ve ~/Library/PuntaWeb dizinlerinden güvenli (sıfır veri kayıplı) taşıma
+_punta_migrate_file() {
+    local src="$1" dst="$2"
+    [ -e "$src" ] || [ -L "$src" ] || return 0
+    mkdir -p "$(dirname "$dst")" 2>/dev/null || return 1
+    if [ -e "$dst" ] || [ -L "$dst" ]; then
+        if [ -f "$src" ] && [ -f "$dst" ] && [ ! -L "$src" ] && [ ! -L "$dst" ] && cmp -s "$src" "$dst" 2>/dev/null; then
+            rm -f "$src" 2>/dev/null || true
+            return 0
+        fi
+        # Çakışan özgün dosyayı asla silme
+        return 1
+    fi
+    local tmp="${dst}.punta-mig.$$"
+    rm -f "$tmp" 2>/dev/null || true
+    if cp -a "$src" "$tmp" 2>/dev/null; then
+        if [ -L "$src" ] || ([ -f "$src" ] && cmp -s "$src" "$tmp" 2>/dev/null); then
+            if [ ! -e "$dst" ] && [ ! -L "$dst" ] && mv -n "$tmp" "$dst" 2>/dev/null; then
+                if [ -L "$dst" ] || ([ -f "$dst" ] && cmp -s "$src" "$dst" 2>/dev/null); then
+                    rm -f "$src" 2>/dev/null || true
+                    return 0
+                fi
+            fi
+        fi
+    fi
+    rm -f "$tmp" 2>/dev/null || true
+    return 1
+}
+
+_punta_migrate_dir() {
+    local src_dir="$1" dst_dir="$2"
+    [ -d "$src_dir" ] || return 0
+    local had_conflict=0
+    local f rel
+    while IFS= read -r -d '' f; do
+        rel="${f#"$src_dir"/}"
+        if ! _punta_migrate_file "$f" "$dst_dir/$rel"; then
+            had_conflict=1
+        fi
+    done < <(find "$src_dir" -mindepth 1 \( -type f -o -type l \) -print0 2>/dev/null)
+    find "$src_dir" -depth -type d -empty -delete 2>/dev/null || true
+    return "$had_conflict"
+}
+
+_punta_finalize_legacy_dir() {
+    local src_dir="$1"
+    [ -d "$src_dir" ] || return 0
+    find "$src_dir" -depth -type d -empty -delete 2>/dev/null || true
+    if [ -d "$src_dir" ]; then
+        # Kalan çakışan/kopyalanamayan veriyi silmek yerine güvenli yedeğe taşı
+        local bak="${src_dir}.punta-backup-$(date +%Y%m%d-%H%M%S)"
+        mv "$src_dir" "$bak" 2>/dev/null || true
+    fi
+}
+
 if [ -d "$HOME/GNUstep" ]; then
     mkdir -p "$HOME/Library/Preferences"
-    if [ -d "$HOME/GNUstep/Library" ]; then
-        cp -an "$HOME/GNUstep/Library/." "$HOME/Library/" 2>/dev/null || true
-    fi
-    if [ -d "$HOME/GNUstep/Defaults" ]; then
-        cp -an "$HOME/GNUstep/Defaults/." "$HOME/Library/Preferences/" 2>/dev/null || true
-    fi
-    rm -rf "$HOME/GNUstep" 2>/dev/null || true
+    [ -d "$HOME/GNUstep/Library" ] && _punta_migrate_dir "$HOME/GNUstep/Library" "$HOME/Library" || true
+    [ -d "$HOME/GNUstep/Defaults" ] && _punta_migrate_dir "$HOME/GNUstep/Defaults" "$HOME/Library/Preferences" || true
+    _punta_finalize_legacy_dir "$HOME/GNUstep"
 fi
 if [ -d "$HOME/Library/Defaults" ]; then
     mkdir -p "$HOME/Library/Preferences"
-    cp -an "$HOME/Library/Defaults/." "$HOME/Library/Preferences/" 2>/dev/null || true
-    rm -rf "$HOME/Library/Defaults" 2>/dev/null || true
+    _punta_migrate_dir "$HOME/Library/Defaults" "$HOME/Library/Preferences" || true
+    _punta_finalize_legacy_dir "$HOME/Library/Defaults"
 fi
 if [ -d "$HOME/Library/PuntaWeb" ]; then
     mkdir -p "$HOME/Library/Preferences/PuntaWebData" "$HOME/Library/Caches/PuntaWeb"
-    [ -f "$HOME/Library/PuntaWeb/bookmarks.plist" ] && cp -an "$HOME/Library/PuntaWeb/bookmarks.plist" "$HOME/Library/Preferences/PuntaWebBookmarks.plist" 2>/dev/null || true
-    [ -f "$HOME/Library/PuntaWeb/history.plist" ] && cp -an "$HOME/Library/PuntaWeb/history.plist" "$HOME/Library/Preferences/PuntaWebHistory.plist" 2>/dev/null || true
-    [ -d "$HOME/Library/PuntaWeb/data" ] && cp -an "$HOME/Library/PuntaWeb/data/." "$HOME/Library/Preferences/PuntaWebData/" 2>/dev/null || true
-    [ -d "$HOME/Library/PuntaWeb/cache" ] && cp -an "$HOME/Library/PuntaWeb/cache/." "$HOME/Library/Caches/PuntaWeb/" 2>/dev/null || true
-    rm -rf "$HOME/Library/PuntaWeb" 2>/dev/null || true
+    [ -f "$HOME/Library/PuntaWeb/bookmarks.plist" ] && _punta_migrate_file "$HOME/Library/PuntaWeb/bookmarks.plist" "$HOME/Library/Preferences/PuntaWebBookmarks.plist" || true
+    [ -f "$HOME/Library/PuntaWeb/history.plist" ] && _punta_migrate_file "$HOME/Library/PuntaWeb/history.plist" "$HOME/Library/Preferences/PuntaWebHistory.plist" || true
+    [ -d "$HOME/Library/PuntaWeb/data" ] && _punta_migrate_dir "$HOME/Library/PuntaWeb/data" "$HOME/Library/Preferences/PuntaWebData" || true
+    [ -d "$HOME/Library/PuntaWeb/cache" ] && _punta_migrate_dir "$HOME/Library/PuntaWeb/cache" "$HOME/Library/Caches/PuntaWeb" || true
+    _punta_finalize_legacy_dir "$HOME/Library/PuntaWeb"
 fi
 mkdir -p "$LOG_DIR" "$XDG_RUNTIME_DIR/punta" "$HOME/Desktop" "$HOME/.local/share/Trash/files" "$HOME/Library/Preferences" "$HOME/Library/Fonts" "$HOME/Library/Icons" "$HOME/Library/Wallpapers" "$HOME/Library/Themes"
 chmod 700 "$XDG_RUNTIME_DIR/punta" 2>/dev/null || true
