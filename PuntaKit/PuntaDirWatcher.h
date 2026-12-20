@@ -88,7 +88,7 @@
                     IN_CLOSE_WRITE | IN_DELETE_SELF | IN_MOVE_SELF;
     watchWd = inotify_add_watch(inotifyFd, [path UTF8String], mask);
     if (watchWd >= 0 && !pollTimer) {
-        pollTimer = [NSTimer scheduledTimerWithTimeInterval: 0.12
+        pollTimer = [NSTimer scheduledTimerWithTimeInterval: 0.50
                                                      target: self
                                                    selector: @selector(pollEvents:)
                                                    userInfo: nil

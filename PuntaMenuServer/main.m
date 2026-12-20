@@ -673,8 +673,11 @@ static void puntaSetBacklightPct(int pct)
     }
 
     NSCalendarDate *cal = [[NSDate date] dateWithCalendarFormat: fmt timeZone: nil];
-    ASSIGN(timeStr, [cal description]);
-    [self setNeedsDisplay: YES];
+    NSString *newTime = [cal description];
+    if (!timeStr || ![newTime isEqualToString: timeStr]) {
+        ASSIGN(timeStr, newTime);
+        [self setNeedsDisplay: YES];
+    }
 }
 
 - (void) drawRect: (NSRect)dirtyRect
@@ -3991,7 +3994,11 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
                 memcpy(prevKeys, keys, 32);
                 idleSecs = 0;
             }
-            [[NSUserDefaults standardUserDefaults] synchronize];
+            static int syncTick = 0;
+            if (++syncTick >= 15) {
+                syncTick = 0;
+                [[NSUserDefaults standardUserDefaults] synchronize];
+            }
             NSInteger lockMins = [[NSUserDefaults standardUserDefaults] integerForKey: @"PuntaIdleLockMins"];
             if (lockMins > 0 && idleSecs >= (int)(lockMins * 60)) {
                 idleSecs = 0;

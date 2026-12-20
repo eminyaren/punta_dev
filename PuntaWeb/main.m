@@ -375,11 +375,12 @@ static void puntaWebSyncEGLSurface(NSWindow *nsWin, int x, int y, int w, int h)
         EGLint vid = 0;
         Visual *vis = CopyFromParent;
         int depth = CopyFromParent;
-        unsigned long mask = CWBackPixel | CWBorderPixel;
+        unsigned long mask = CWBackPixmap | CWBorderPixel | CWBitGravity;
         XSetWindowAttributes swa;
         memset(&swa, 0, sizeof(swa));
-        swa.background_pixel = 0xFFFFFF;
+        swa.background_pixmap = None;
         swa.border_pixel = 0;
+        swa.bit_gravity = NorthWestGravity;
 
         XVisualInfo *vi = NULL;
         if (eglGetConfigAttrib(gWebEGLDpy, gWebEGLCfg, EGL_NATIVE_VISUAL_ID, &vid) && vid != 0) {
@@ -594,6 +595,9 @@ static void punta_wpe_bridge_destroy(gpointer data)
     int bufH;
     int lastDispatchedW;
     int lastDispatchedH;
+    int pendingSizeW;
+    int pendingSizeH;
+    NSTimeInterval lastSizeDispatchTime;
     BOOL tabActive;
     BOOL frameCompletePending;
     BOOL isShutDown;
@@ -1127,10 +1131,9 @@ static WebKitWebContext *getSharedWebContext(void)
     if (gSharedWebContext == NULL) {
         unsigned int totalMB = puntaSystemRAMMB();
         BOOL lowRAM = (totalMB <= 1024);
-        unsigned int limitMB = 1536;
+        unsigned int limitMB = 768;
         if (totalMB >= 4096) {
-            limitMB = totalMB / 3;
-            if (limitMB > 4096) limitMB = 4096;
+            limitMB = 1024;
         } else if (lowRAM) {
             limitMB = 512;
         }
@@ -1138,10 +1141,10 @@ static WebKitWebContext *getSharedWebContext(void)
         WebKitMemoryPressureSettings *mps = webkit_memory_pressure_settings_new();
         webkit_memory_pressure_settings_set_memory_limit(mps, limitMB);
         /* Varsayılan strict eşiği 0.50 olduğundan önce onu yükselt. */
-        webkit_memory_pressure_settings_set_strict_threshold(mps, 0.85);
-        webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.60);
+        webkit_memory_pressure_settings_set_strict_threshold(mps, 0.80);
+        webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.55);
         webkit_memory_pressure_settings_set_kill_threshold(mps, 0.0);
-        webkit_memory_pressure_settings_set_poll_interval(mps, lowRAM ? 8.0 : 15.0);
+        webkit_memory_pressure_settings_set_poll_interval(mps, lowRAM ? 8.0 : 10.0);
 
         webkit_network_session_set_memory_pressure_settings(mps);
         gSharedWebContext = WEBKIT_WEB_CONTEXT(g_object_new(
@@ -1150,9 +1153,8 @@ static WebKitWebContext *getSharedWebContext(void)
             NULL));
         webkit_memory_pressure_settings_free(mps);
 
-        /* Disk HTTP önbelleğini etkin tut (YouTube/web yükleme hızı için); sekme kapanışında
-         * webkit_web_view_terminate_web_process zaten eski WPEWebProcess birikmesini önlüyor. */
-        webkit_web_context_set_cache_model(gSharedWebContext, WEBKIT_CACHE_MODEL_WEB_BROWSER);
+        /* Disk HTTP önbelleğini koru, bellek içi gereksiz sayfa şişmesini sınırla */
+        webkit_web_context_set_cache_model(gSharedWebContext, WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);
     }
     return gSharedWebContext;
 }
@@ -1446,11 +1448,44 @@ static NSTimeInterval puntaWebMinFrameInterval(void)
     return cached;
 }
 
+- (void) _requestWpeSizeW: (int)w H: (int)h
+{
+    if (!wpeBackend || w <= 50 || h <= 50) return;
+    if (w == lastDispatchedW && h == lastDispatchedH) {
+        pendingSizeW = 0;
+        pendingSizeH = 0;
+        return;
+    }
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if ((now - lastSizeDispatchTime) >= 0.06) {
+        lastDispatchedW = w;
+        lastDispatchedH = h;
+        pendingSizeW = 0;
+        pendingSizeH = 0;
+        lastSizeDispatchTime = now;
+        wpe_view_backend_dispatch_set_size(wpeBackend, (uint32_t)w, (uint32_t)h);
+    } else {
+        pendingSizeW = w;
+        pendingSizeH = h;
+    }
+}
+
 - (void) flushPendingFrame
 {
-    if (!frameCompletePending || isShutDown || isSleeping || !exportable || !tabActive) return;
-    NSTimeInterval minFrame = puntaWebMinFrameInterval();
+    if (isShutDown || isSleeping || !tabActive) return;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (wpeBackend && pendingSizeW > 50 && pendingSizeH > 50 &&
+        (pendingSizeW != lastDispatchedW || pendingSizeH != lastDispatchedH) &&
+        (now - lastSizeDispatchTime) >= 0.05) {
+        lastDispatchedW = pendingSizeW;
+        lastDispatchedH = pendingSizeH;
+        pendingSizeW = 0;
+        pendingSizeH = 0;
+        lastSizeDispatchTime = now;
+        wpe_view_backend_dispatch_set_size(wpeBackend, (uint32_t)lastDispatchedW, (uint32_t)lastDispatchedH);
+    }
+    if (!frameCompletePending || !exportable) return;
+    NSTimeInterval minFrame = puntaWebMinFrameInterval();
     if ((now - lastFrameTime) >= minFrame) {
         frameCompletePending = NO;
         lastFrameTime = now;
@@ -1634,11 +1669,7 @@ static NSTimeInterval puntaWebMinFrameInterval(void)
     NSRect b = [self bounds];
     int cw = (int)b.size.width;
     int ch = (int)b.size.height;
-    if (wpeBackend && cw > 50 && ch > 50 && (cw != lastDispatchedW || ch != lastDispatchedH)) {
-        lastDispatchedW = cw;
-        lastDispatchedH = ch;
-        wpe_view_backend_dispatch_set_size(wpeBackend, (uint32_t)cw, (uint32_t)ch);
-    }
+    [self _requestWpeSizeW: cw H: ch];
 
     if (gWebUseEGL && !lastFrameWasShm && curEGLImg) {
         if (puntaWebRenderEGLImage(curEGLImg)) return;
@@ -1660,13 +1691,7 @@ static NSTimeInterval puntaWebMinFrameInterval(void)
 - (void) setFrameSize: (NSSize)newSize
 {
     [super setFrameSize: newSize];
-    int nw = (int)newSize.width;
-    int nh = (int)newSize.height;
-    if (wpeBackend && nw > 50 && nh > 50 && (nw != lastDispatchedW || nh != lastDispatchedH)) {
-        lastDispatchedW = nw;
-        lastDispatchedH = nh;
-        wpe_view_backend_dispatch_set_size(wpeBackend, (uint32_t)nw, (uint32_t)nh);
-    }
+    [self _requestWpeSizeW: (int)newSize.width H: (int)newSize.height];
 }
 
 - (BOOL) isPrivate   { return isPrivate; }

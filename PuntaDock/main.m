@@ -1179,6 +1179,7 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
 {
     NSUInteger i;
     BOOL layoutChanged = NO;
+    BOOL stateChanged = NO;
 
     /* Dinamik uygulama ekleme/çıkarma: çalışan tüm GNUstep .app süreçlerini algıla */
     NSWorkspace *ws = [NSWorkspace sharedWorkspace];
@@ -1193,10 +1194,12 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
     NSSet *ignoreProcs = [NSSet setWithObjects:
         @"MenuServer", @"Dock", @"Greeter", @"PuntaMenuServer", @"PuntaDock", @"PuntaGreeter", @"puntawm", @"gdnc", @"gpbs", @"lxpolkit", nil];
 
-    FILE *pfp = popen("ps -u $(id -u) -o comm= 2>/dev/null", "r");
+    NSMutableSet *seenProcs = [NSMutableSet set];
+    char psCmd[64];
+    snprintf(psCmd, sizeof(psCmd), "ps -u %u -o comm= 2>/dev/null", (unsigned)getuid());
+    FILE *pfp = popen(psCmd, "r");
     if (pfp) {
         char line[256];
-        NSMutableSet *seenProcs = [NSMutableSet set];
         while (fgets(line, sizeof(line), pfp)) {
             size_t len = strlen(line);
             while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' || line[len - 1] == ' ')) {
@@ -1246,14 +1249,11 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
     for (i = [dockItems count]; i > 0; i--) {
         DockItem *item = [dockItems objectAtIndex: i - 1];
         NSString *pName = [item procName];
-        BOOL alive = NO;
-        if (pName && [pName length] > 0) {
-            NSString *cmd = [NSString stringWithFormat: @"pgrep -x '%@' >/dev/null 2>&1", pName];
-            if (system([cmd UTF8String]) == 0) {
-                alive = YES;
-            }
+        BOOL alive = (pName && [pName length] > 0 && [seenProcs containsObject: pName]);
+        if ([item isRunning] != alive) {
+            [item setIsRunning: alive];
+            stateChanged = YES;
         }
-        [item setIsRunning: alive];
         if (!alive && ![item isPinned]) {
             [dockItems removeObjectAtIndex: i - 1];
             layoutChanged = YES;
@@ -1273,8 +1273,17 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
             break;
         }
     }
-    [dockView setTrashFull: hasTrash];
-    [dockView setNeedsDisplay: YES];
+    static BOOL lastTrashFull = NO;
+    static BOOL trashInited = NO;
+    if (!trashInited || lastTrashFull != hasTrash) {
+        trashInited = YES;
+        lastTrashFull = hasTrash;
+        [dockView setTrashFull: hasTrash];
+        stateChanged = YES;
+    }
+    if (layoutChanged || stateChanged) {
+        [dockView setNeedsDisplay: YES];
+    }
 }
 
 - (BOOL) applicationShouldTerminateAfterLastWindowClosed: (NSApplication *)app
@@ -1434,7 +1443,7 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
              object: nil];
 
     lastHoverIdx = -1;
-    refreshTimer = [NSTimer scheduledTimerWithTimeInterval: 2.0
+    refreshTimer = [NSTimer scheduledTimerWithTimeInterval: 3.0
                                                     target: self
                                                   selector: @selector(tick:)
                                                   userInfo: nil
@@ -1467,6 +1476,13 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
         }
     }
     NSPoint mp = [NSEvent mouseLocation];
+    static NSPoint prevMousePt = { -9999.0, -9999.0 };
+    static int idleHoverSkips = 0;
+    if (mp.x == prevMousePt.x && mp.y == prevMousePt.y && !isAutoHidden && lastHoverIdx == -1 && ++idleHoverSkips < 15) {
+        return;
+    }
+    idleHoverSkips = 0;
+    prevMousePt = mp;
     NSRect sr = puntaLiveScreenFrame();
     CGFloat sw = sr.size.width;
     CGFloat expectedDockY = NSMinY(sr) + DOCK_MARGIN_Y;
