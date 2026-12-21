@@ -5180,8 +5180,9 @@ int main(int argc, const char **argv)
     const char *swEnv = getenv("PUNTA_WEB_SOFTWARE");
     BOOL forceSW = (swEnv != NULL && strcmp(swEnv, "1") == 0);
     BOOL hasHW = puntaHasHardwareGPU() && !forceSW;
-    /* WebKit 2.48+ varsayılan GStreamer MSE hattını koru (zorla PLAYBIN3 açmak
-     * GStreamer 1.26.2 + vavp9dec kombinasyonunda tamponlanmamış ileri sarmada hata verebiliyor). */
+    /* GStreamer 1.26 + Intel VA-API (renderD129) üzerinde tam ekran giriş/çıkışında
+     * YouTube ABR çözünürlük değişiminin (480p <-> 1080p) 15 sn takılmaması için playbin3 kullan. */
+    setenv("WEBKIT_GST_USE_PLAYBIN3", "1", 0);
     setenv("MALLOC_ARENA_MAX", "2", 1);
     if (puntaSystemRAMMB() <= 768) {
         /* 512-768 MB RAM: ağır DFG/FTL JIT derleyicilerini kapat (sekme başı 40-80 MB kazanç) */
