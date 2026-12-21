@@ -642,6 +642,7 @@ static void punta_wpe_bridge_destroy(gpointer data)
     BOOL tabActive;
     BOOL frameCompletePending;
     BOOL domFullscreenActive;
+    BOOL pendingFullscreenEnter;
     uint64_t fullscreenGen;
     NSTimer *framePacingTimer;
     BOOL isShutDown;
@@ -1424,7 +1425,12 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
 - (void) handleWebProcessTerminated: (WebKitWebProcessTerminationReason)reason
 {
     if (isShutDown) return;
-    puntaLog(@"PuntaWeb", @"WebProcess terminated: reason=%d uri=%@", (int)reason, currentURI ? currentURI : @"");
+    NSString *logTarget = @"[private]";
+    if (!isPrivate && currentURI && [currentURI length] > 0) {
+        NSString *host = [[NSURL URLWithString: currentURI] host];
+        logTarget = (host && [host length] > 0) ? host : @"[local]";
+    }
+    puntaLog(@"PuntaWeb", @"WebProcess terminated: reason=%d host=%@", (int)reason, logTarget);
     [self _invalidatePendingFullscreen];
     if (domFullscreenActive) {
         [self notifyFullscreenChanged: NO];
@@ -2097,6 +2103,7 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
 - (void) _invalidatePendingFullscreen
 {
     fullscreenGen++;
+    pendingFullscreenEnter = NO;
     [NSObject cancelPreviousPerformRequestsWithTarget: self];
 }
 
@@ -2105,6 +2112,7 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     if (isShutDown) return;
     if (enable && !tabActive) return;
     fullscreenGen++;
+    pendingFullscreenEnter = enable;
     NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
         [NSNumber numberWithBool: enable], @"enable",
         [NSNumber numberWithUnsignedLongLong: fullscreenGen], @"gen",
@@ -2120,6 +2128,7 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     if (isShutDown || !info) return;
     uint64_t gen = [[info objectForKey: @"gen"] unsignedLongLongValue];
     if (gen != fullscreenGen) return;
+    pendingFullscreenEnter = NO;
     [self notifyFullscreenChanged: [[info objectForKey: @"enable"] boolValue]];
 }
 
@@ -2599,9 +2608,14 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
 
     unichar ch = [chars characterAtIndex: 0];
     if (ch == NSF5FunctionKey && delegate) { [delegate webViewShortcutAction: @"reload" arg: 0]; return; }
-    if (ch == 0x1b && domFullscreenActive && delegate) {
-        /* ESC her koşulda (sayfa donmuş veya çökmüş olsa bile) tam ekrandan güvenli çıkış sağlar */
-        [delegate webViewShortcutAction: @"exitFullscreen" arg: 0];
+    if (ch == 0x1b && (domFullscreenActive || pendingFullscreenEnter)) {
+        /* ESC her koşulda (sıradaki giriş isteği dahil) tam ekrandan güvenli çıkış/iptal sağlar */
+        if (pendingFullscreenEnter) {
+            [self _invalidatePendingFullscreen];
+        }
+        if (domFullscreenActive && delegate) {
+            [delegate webViewShortcutAction: @"exitFullscreen" arg: 0];
+        }
     }
     uint32_t keyval = ch;
 
@@ -5113,13 +5127,18 @@ static void puntaWebUncaughtException(NSException *ex)
     NSLog(@"PuntaWeb Uncaught Exception: %@ — %@ (%@)", [ex name], [ex reason], [ex callStackSymbols]);
 }
 
+static char gWebPrimaryRenderNode[32] = {0};
+
 static BOOL puntaHasHardwareGPU(void)
 {
     DIR *dir = opendir("/dev/dri");
     if (!dir) return NO;
     BOOL found = NO;
+    BOOL foundPreferred = NO;
+    gWebPrimaryRenderNode[0] = '\0';
     struct dirent *ent;
     char devpath[128], drvpath[160], linkbuf[256];
+    char bestDev[128] = {0}, bestDrv[64] = {0};
     while ((ent = readdir(dir)) != NULL) {
         if (strncmp(ent->d_name, "renderD", 7) != 0) continue;
         snprintf(devpath, sizeof(devpath), "/dev/dri/%s", ent->d_name);
@@ -5130,16 +5149,22 @@ static BOOL puntaHasHardwareGPU(void)
             linkbuf[n] = '\0';
             const char *base = strrchr(linkbuf, '/');
             base = base ? (base + 1) : linkbuf;
-            if (strcmp(base, "i915") == 0 || strcmp(base, "xe") == 0 ||
-                strcmp(base, "amdgpu") == 0 || strcmp(base, "radeon") == 0 ||
-                strcmp(base, "nouveau") == 0 || strcmp(base, "nvidia") == 0) {
-                puntaLog(@"PuntaWeb", @"Hardware GPU detected: %s (%s)", devpath, base);
+            BOOL isPreferred = (strcmp(base, "i915") == 0 || strcmp(base, "xe") == 0 ||
+                                strcmp(base, "amdgpu") == 0 || strcmp(base, "radeon") == 0);
+            BOOL isSupported = isPreferred || strcmp(base, "nouveau") == 0 || strcmp(base, "nvidia") == 0;
+            if (isSupported && (!found || (isPreferred && !foundPreferred))) {
                 found = YES;
-                break;
+                if (isPreferred) foundPreferred = YES;
+                snprintf(gWebPrimaryRenderNode, sizeof(gWebPrimaryRenderNode), "%s", ent->d_name);
+                snprintf(bestDev, sizeof(bestDev), "%s", devpath);
+                snprintf(bestDrv, sizeof(bestDrv), "%s", base);
             }
         }
     }
     closedir(dir);
+    if (found) {
+        puntaLog(@"PuntaWeb", @"Hardware GPU detected: %s (%s)", bestDev, bestDrv);
+    }
     return found;
 }
 
@@ -5173,10 +5198,14 @@ int main(int argc, const char **argv)
         gWebSetGstRankEnv = YES;
     }
     if (hasHW && puntaWebInitEGL()) {
-        /* Gerçek donanım GPU + X11/EGL yüzeyi etkin: sıfır-kopyalı DMABUF + Skia GPU */
+        /* Gerçek donanım GPU + X11/EGL yüzeyi etkin: sıfır-kopyalı DMABUF + VA-API video çözme.
+         * WPE WebKit 2.48 Skia Ganesh GPU (GrGpu) Intel HD 630 tam ekranda ud2 çökmesi verdiği
+         * için 2D sayfa rasterını kararlı Skia CPU (2 iş parçacığı) ile çalıştır. */
         unsetenv("WEBKIT_DISABLE_DMABUF_RENDERER");
         unsetenv("LIBGL_ALWAYS_SOFTWARE");
-        setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "0", 0);
+        setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", 0);
+        setenv("WEBKIT_SKIA_CPU_PAINTING_THREADS", "2", 0);
+        setenv("WEBKIT_SKIA_GPU_PAINTING_THREADS", "0", 0);
         enableVAAPI = YES;
     } else {
         /* Sanal makine (VirtualBox/QEMU) veya EGL kullanılamıyor: optimize wl_shm CPU yolu
@@ -5195,11 +5224,29 @@ int main(int argc, const char **argv)
         enableVAAPI = (strcmp(vaapiEnv, "1") == 0);
     }
     if (enableVAAPI) {
-        setenv("GST_PLUGIN_FEATURE_RANK",
-               "vavp9dec:MAX,vah264dec:MAX,vaapidecodebin:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE", 0);
+        if (gWebPrimaryRenderNode[0] != '\0' && strcmp(gWebPrimaryRenderNode, "renderD128") != 0) {
+            /* Hibrit GPU: düğüme özgü Intel/AMD çözücüyü MAX yap, genel adı PRIMARY bırak
+             * (renderD128 VA açamadığında Intel genel adla kayıtlıysa hızlandırma kapanmasın). */
+            char rankBuf[256];
+            snprintf(rankBuf, sizeof(rankBuf),
+                     "va%svp9dec:MAX,va%sh264dec:MAX,vavp9dec:PRIMARY,vah264dec:PRIMARY,vaapidecodebin:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE",
+                     gWebPrimaryRenderNode, gWebPrimaryRenderNode);
+            setenv("GST_PLUGIN_FEATURE_RANK", rankBuf, 0);
+        } else {
+            setenv("GST_PLUGIN_FEATURE_RANK",
+                   "vavp9dec:MAX,vah264dec:MAX,vaapidecodebin:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE", 0);
+        }
     } else {
-        setenv("GST_PLUGIN_FEATURE_RANK",
-               "vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE", 0);
+        if (gWebPrimaryRenderNode[0] != '\0' && strcmp(gWebPrimaryRenderNode, "renderD128") != 0) {
+            char rankBuf[256];
+            snprintf(rankBuf, sizeof(rankBuf),
+                     "va%svp9dec:NONE,va%sh264dec:NONE,va%sav1dec:NONE,vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE",
+                     gWebPrimaryRenderNode, gWebPrimaryRenderNode, gWebPrimaryRenderNode);
+            setenv("GST_PLUGIN_FEATURE_RANK", rankBuf, 0);
+        } else {
+            setenv("GST_PLUGIN_FEATURE_RANK",
+                   "vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE", 0);
+        }
     }
 
     [NSApplication sharedApplication];

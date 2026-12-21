@@ -19,8 +19,17 @@ mkdir -p "$(dirname "$OUT")" 2>/dev/null || true
     echo "=== journalctl / coredump (last 15) ==="
     (journalctl -b --no-pager 2>/dev/null || sudo -n journalctl -b --no-pager 2>/dev/null || true) | grep -iE 'WPEWebProcess|segfault|SIGSEGV|SIGABRT|coredump' | tail -n 15
     echo ""
-    echo "=== vainfo ==="
-    (vainfo 2>&1 || true) | grep -iE 'Driver|VAProfileVP9|VAProfileH264|error|failed' | head -n 20
+    echo "=== vainfo (per renderD* node) ==="
+    for node in /dev/dri/renderD*; do
+        [ -e "$node" ] || continue
+        bname="$(basename "$node")"
+        drv="$(basename "$(readlink "/sys/class/drm/$bname/device/driver" 2>/dev/null)" 2>/dev/null || echo unknown)"
+        echo "--- $node ($drv) ---"
+        (vainfo --display drm --device "$node" 2>&1 || true) | grep -iE 'Driver|VAProfileVP9|VAProfileH264|error|failed' | head -n 12
+    done
+    echo ""
+    echo "=== GStreamer VA decoders ==="
+    (gst-inspect-1.0 va 2>/dev/null || true) | grep -iE 'vp9dec|h264dec|av1dec|renderD' | head -n 20
     echo ""
     echo "=== ~/Library/Logs/PuntaWeb.log (last 35 lines) ==="
     tail -n 35 "$HOME/Library/Logs/PuntaWeb.log" 2>/dev/null || echo "(no PuntaWeb.log)"
