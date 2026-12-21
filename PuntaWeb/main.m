@@ -1176,22 +1176,6 @@ static bool on_wpe_fullscreen(void *data, bool enable)
     return true;
 }
 
-static gboolean on_enter_fullscreen(WebKitWebView *wv, gpointer data)
-{
-    (void)wv;
-    PuntaWebView *view = (PuntaWebView *)data;
-    if (view) [view _queueFullscreenChange: YES];
-    return TRUE;
-}
-
-static gboolean on_leave_fullscreen(WebKitWebView *wv, gpointer data)
-{
-    (void)wv;
-    PuntaWebView *view = (PuntaWebView *)data;
-    if (view) [view _queueFullscreenChange: NO];
-    return TRUE;
-}
-
 static void on_web_process_terminated(WebKitWebView *wv, WebKitWebProcessTerminationReason reason, gpointer data)
 {
     PuntaWebView *view = (PuntaWebView *)data;
@@ -1205,20 +1189,23 @@ static WebKitWebContext *getSharedWebContext(void)
     if (gSharedWebContext == NULL) {
         unsigned int totalMB = puntaSystemRAMMB();
         BOOL lowRAM = (totalMB <= 1024);
-        unsigned int limitMB = 768;
-        if (totalMB >= 4096) {
-            limitMB = 1024;
+        unsigned int limitMB = 1024;
+        if (totalMB >= 8192) {
+            limitMB = 2048;
+        } else if (totalMB >= 4096) {
+            limitMB = 1536;
         } else if (lowRAM) {
             limitMB = 512;
         }
 
         WebKitMemoryPressureSettings *mps = webkit_memory_pressure_settings_new();
         webkit_memory_pressure_settings_set_memory_limit(mps, limitMB);
-        /* Varsayılan strict eşiği 0.50 olduğundan önce onu yükselt. */
-        webkit_memory_pressure_settings_set_strict_threshold(mps, 0.80);
-        webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.55);
+        /* Varsayılan strict eşiği 0.50 olduğundan önce onu yükselt; 1080p tam ekran
+         * YouTube + VA-API tamponları (900-1200 MB) gereksiz yere strict baskıya girmesin. */
+        webkit_memory_pressure_settings_set_strict_threshold(mps, lowRAM ? 0.80 : 0.90);
+        webkit_memory_pressure_settings_set_conservative_threshold(mps, lowRAM ? 0.55 : 0.70);
         webkit_memory_pressure_settings_set_kill_threshold(mps, 0.0);
-        webkit_memory_pressure_settings_set_poll_interval(mps, lowRAM ? 8.0 : 10.0);
+        webkit_memory_pressure_settings_set_poll_interval(mps, lowRAM ? 8.0 : 12.0);
 
         webkit_network_session_set_memory_pressure_settings(mps);
         gSharedWebContext = WEBKIT_WEB_CONTEXT(g_object_new(
@@ -1338,8 +1325,6 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     g_signal_connect(webView, "script-dialog",                   G_CALLBACK(on_script_dialog),          self);
     g_signal_connect(webView, "load-failed-with-tls-errors",     G_CALLBACK(on_tls_error),              self);
     g_signal_connect(webView, "web-process-terminated",          G_CALLBACK(on_web_process_terminated), self);
-    g_signal_connect(webView, "enter-fullscreen",                G_CALLBACK(on_enter_fullscreen),       self);
-    g_signal_connect(webView, "leave-fullscreen",                G_CALLBACK(on_leave_fullscreen),       self);
 
     WebKitFindController *fc = webkit_web_view_get_find_controller(webView);
     if (fc) {
@@ -1439,12 +1424,16 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
 - (void) handleWebProcessTerminated: (WebKitWebProcessTerminationReason)reason
 {
     if (isShutDown) return;
+    puntaLog(@"PuntaWeb", @"WebProcess terminated: reason=%d uri=%@", (int)reason, currentURI ? currentURI : @"");
     [self _invalidatePendingFullscreen];
     if (domFullscreenActive) {
         [self notifyFullscreenChanged: NO];
     }
-    if (reason == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT || reason == WEBKIT_WEB_PROCESS_CRASHED) {
+    if (reason == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT) {
         ASSIGN(currentTitle, @"Low Memory — Click Reload");
+        if (delegate) [delegate webViewDidUpdate: self];
+    } else if (reason == WEBKIT_WEB_PROCESS_CRASHED) {
+        ASSIGN(currentTitle, @"Page Crashed — Click Reload");
         if (delegate) [delegate webViewDidUpdate: self];
     }
 }
