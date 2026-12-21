@@ -29,7 +29,11 @@ mkdir -p "$(dirname "$OUT")" 2>/dev/null || true
     done
     echo ""
     echo "=== GStreamer VA decoders ==="
-    (gst-inspect-1.0 va 2>/dev/null || true) | grep -iE 'vp9dec|h264dec|av1dec|renderD' | head -n 20
+    if command -v gst-inspect-1.0 >/dev/null 2>&1; then
+        (gst-inspect-1.0 va 2>&1 || true) | grep -iE 'vp9dec|h264dec|av1dec|renderD|No such' | head -n 20
+    else
+        echo "(gst-inspect-1.0 not installed)"
+    fi
     echo ""
     echo "=== ~/Library/Logs/PuntaWeb.log (last 35 lines) ==="
     tail -n 35 "$HOME/Library/Logs/PuntaWeb.log" 2>/dev/null || echo "(no PuntaWeb.log)"

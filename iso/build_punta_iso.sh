@@ -123,7 +123,7 @@ apt-get install -y --no-install-recommends \
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
     gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
     gstreamer1.0-libav gstreamer1.0-gl gstreamer1.0-pulseaudio gstreamer1.0-alsa \
-    gstreamer1.0-vaapi mesa-va-drivers \
+    gstreamer1.0-vaapi gstreamer1.0-tools mesa-va-drivers \
     mpv pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth pulseaudio-utils alsa-utils \
     udisks2 dosfstools exfatprogs ntfs-3g eject \
     parted gdisk e2fsprogs squashfs-tools rsync efibootmgr grub-efi-amd64-bin grub-pc-bin grub2-common os-prober \

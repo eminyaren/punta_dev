@@ -643,7 +643,12 @@ static void punta_wpe_bridge_destroy(gpointer data)
     BOOL frameCompletePending;
     BOOL domFullscreenActive;
     BOOL pendingFullscreenEnter;
+    BOOL pendingFullscreenAck;
+    BOOL pendingFullscreenAckState;
     uint64_t fullscreenGen;
+    uint64_t diagFramesRecv;
+    uint64_t diagEglPresented;
+    uint64_t diagFramesAcked;
     NSTimer *framePacingTimer;
     BOOL isShutDown;
     BOOL isSleeping;
@@ -722,6 +727,7 @@ static void punta_wpe_bridge_destroy(gpointer data)
 - (void) _invalidatePendingFullscreen;
 - (void) _applyDeferredFullscreen: (NSDictionary *)info;
 - (void) notifyFullscreenChanged: (BOOL)fs;
+- (void) completePendingFullscreenAck;
 - (void) exitDOMFullscreen;
 - (void) requestNewTabWithURI: (const char *)uri;
 - (void) updateCursorKind: (int)kind linkURI: (const char *)uri imageURI: (const char *)imgUri mediaURI: (const char *)medUri;
@@ -1145,17 +1151,31 @@ static WebKitUserContentManager *getSharedUserContentManager(void)
             static const char *kMediaDiagnostics =
                 "(function(){"
                 "if(!/(^|\\.)youtube\\.com$/i.test(location.hostname)) return;"
-                "var events=['playing','waiting','stalled','seeking','seeked','error','emptied','ended'];"
-                "function report(e){"
-                " var v=e.target;if(!(v instanceof HTMLMediaElement))return;"
-                " var ranges=[];for(var i=0;i<v.buffered.length;i++)ranges.push([v.buffered.start(i),v.buffered.end(i)]);"
+                "var events=['playing','pause','waiting','stalled','seeking','seeked','error','emptied','ended'];"
+                "var pollTimer=null, pollLeft=0;"
+                "function snap(tag,v){"
+                " if(!v) v=document.querySelector('video');"
+                " if(!v){console.log('[PuntaMedia] '+JSON.stringify({ts:Date.now(),event:tag,fs:!!(document.fullscreenElement||document.webkitFullscreenElement),noVideo:true}));return;}"
+                " var ahead=0, ct=v.currentTime||0;"
+                " for(var i=0;i<v.buffered.length;i++){if(ct>=v.buffered.start(i)-0.5&&ct<=v.buffered.end(i)+0.5){ahead=Math.max(0,v.buffered.end(i)-ct);break;}}"
                 " var q=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality():null;"
-                " console.log('[PuntaMedia] '+JSON.stringify({event:e.type,time:v.currentTime,"
-                "  ready:v.readyState,network:v.networkState,buffered:ranges,"
-                "  error:v.error?{code:v.error.code,message:v.error.message}:null,"
+                " console.log('[PuntaMedia] '+JSON.stringify({ts:Date.now(),event:tag,"
+                "  fs:!!(document.fullscreenElement||document.webkitFullscreenElement),"
+                "  time:Number(ct.toFixed(3)),paused:v.paused,ready:v.readyState,net:v.networkState,"
+                "  ahead:Number(ahead.toFixed(2)),vw:v.videoWidth,vh:v.videoHeight,"
+                "  err:v.error?v.error.code:null,"
                 "  frames:q?q.totalVideoFrames:null,dropped:q?q.droppedVideoFrames:null}));"
                 "}"
+                "function report(e){if(e.target instanceof HTMLMediaElement) snap(e.type,e.target);}"
+                "function onFS(e){"
+                " snap(e.type,null);"
+                " if(pollTimer) clearInterval(pollTimer);"
+                " pollLeft=20;"
+                " pollTimer=setInterval(function(){snap('fs_tick',null);if(--pollLeft<=0){clearInterval(pollTimer);pollTimer=null;}},1000);"
+                "}"
                 "events.forEach(function(name){document.addEventListener(name,report,true);});"
+                "document.addEventListener('fullscreenchange',onFS,true);"
+                "document.addEventListener('webkitfullscreenchange',onFS,true);"
                 "})();";
             WebKitUserScript *diagScript = webkit_user_script_new(
                 kMediaDiagnostics,
@@ -1406,6 +1426,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     }
     frameCompletePending = NO;
     lastFrameTime = [NSDate timeIntervalSinceReferenceDate];
+    diagFramesAcked++;
     wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable);
 }
 
@@ -1645,7 +1666,10 @@ static NSTimeInterval puntaWebMinFrameInterval(void)
         puntaWebSyncEGLSurface([self window], (int)inCv.origin.x, ey, (int)b.size.width, (int)b.size.height);
     }
     if (curEGLImg) {
-        if (!puntaWebRenderEGLImage(curEGLImg)) {
+        diagFramesRecv++;
+        if (puntaWebRenderEGLImage(curEGLImg)) {
+            diagEglPresented++;
+        } else {
             gWebEGLConsecErrors++;
             puntaWebSetEGLWindowVisible(NO);
             if (gWebEGLConsecErrors >= 5 && !gWebEGLRestarting) {
@@ -1666,6 +1690,7 @@ static NSTimeInterval puntaWebMinFrameInterval(void)
         [self _cancelFramePacingTimer];
         lastFrameTime = now;
         frameCompletePending = NO;
+        diagFramesAcked++;
         wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable);
     } else {
         [self _scheduleFrameCompleteAfter: (minFrame - elapsed)];
@@ -2104,6 +2129,7 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
 {
     fullscreenGen++;
     pendingFullscreenEnter = NO;
+    pendingFullscreenAck = NO;
     [NSObject cancelPreviousPerformRequestsWithTarget: self];
 }
 
@@ -2132,21 +2158,49 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     [self notifyFullscreenChanged: [[info objectForKey: @"enable"] boolValue]];
 }
 
-- (void) notifyFullscreenChanged: (BOOL)fs
+- (void) completePendingFullscreenAck
 {
-    if (fs && !tabActive) return;
-    if (domFullscreenActive == fs) return;
-    domFullscreenActive = fs;
-    if (delegate && [delegate respondsToSelector: @selector(webView:didChangeFullscreen:)]) {
-        [delegate webView: self didChangeFullscreen: fs];
-    }
-    if (wpeBackend && !isShutDown) {
+    if (!pendingFullscreenAck || isShutDown) return;
+    BOOL fs = pendingFullscreenAckState;
+    pendingFullscreenAck = NO;
+    if (wpeBackend) {
         if (fs) {
             wpe_view_backend_dispatch_did_enter_fullscreen(wpeBackend);
         } else {
             wpe_view_backend_dispatch_did_exit_fullscreen(wpeBackend);
         }
     }
+    if (g_strcmp0(g_getenv("PUNTA_WEB_DIAGNOSTICS"), "1") == 0) {
+        NSRect b = [self bounds];
+        puntaLog(@"PuntaWeb", @"FS ack=%d size=%dx%d recv=%llu egl=%llu ack=%llu",
+                 fs ? 1 : 0, (int)b.size.width, (int)b.size.height,
+                 (unsigned long long)diagFramesRecv,
+                 (unsigned long long)diagEglPresented,
+                 (unsigned long long)diagFramesAcked);
+    }
+}
+
+- (void) notifyFullscreenChanged: (BOOL)fs
+{
+    if (fs && !tabActive) return;
+    if (domFullscreenActive == fs) return;
+    domFullscreenActive = fs;
+    if (g_strcmp0(g_getenv("PUNTA_WEB_DIAGNOSTICS"), "1") == 0) {
+        NSRect b = [self bounds];
+        puntaLog(@"PuntaWeb", @"FS req=%d curSize=%dx%d recv=%llu egl=%llu ack=%llu",
+                 fs ? 1 : 0, (int)b.size.width, (int)b.size.height,
+                 (unsigned long long)diagFramesRecv,
+                 (unsigned long long)diagEglPresented,
+                 (unsigned long long)diagFramesAcked);
+    }
+    pendingFullscreenAck = YES;
+    pendingFullscreenAckState = fs;
+    if (delegate && [delegate respondsToSelector: @selector(webView:didChangeFullscreen:)]) {
+        [delegate webView: self didChangeFullscreen: fs];
+    }
+    /* Pencere yöneticisi boyutu kesinleştirince windowDidResize: onayı anında gönderir;
+     * pencere zaten hedef boyuttaysa 150 ms yedek zamanlayıcı devreye girer. */
+    [self performSelector: @selector(completePendingFullscreenAck) withObject: nil afterDelay: 0.15];
 }
 
 - (void) exitDOMFullscreen
@@ -4086,6 +4140,7 @@ static NSColor *puntaWebAccentColor(void)
     if ([notif object] == win) {
         [self rebuildBookmarksBar];
         [self _layoutWebContainer];
+        [[self activeWebView] completePendingFullscreenAck];
     }
 }
 
@@ -5237,16 +5292,27 @@ int main(int argc, const char **argv)
                    "vavp9dec:MAX,vah264dec:MAX,vaapidecodebin:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE", 0);
         }
     } else {
-        if (gWebPrimaryRenderNode[0] != '\0' && strcmp(gWebPrimaryRenderNode, "renderD128") != 0) {
-            char rankBuf[256];
-            snprintf(rankBuf, sizeof(rankBuf),
-                     "va%svp9dec:NONE,va%sh264dec:NONE,va%sav1dec:NONE,vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE",
-                     gWebPrimaryRenderNode, gWebPrimaryRenderNode, gWebPrimaryRenderNode);
-            setenv("GST_PLUGIN_FEATURE_RANK", rankBuf, 0);
-        } else {
-            setenv("GST_PLUGIN_FEATURE_RANK",
-                   "vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE", 0);
+        /* Tüm /dev/dri/renderD* düğümlerinin düğüme özgü ve genel VA-API çözücülerini kapat */
+        char rankBuf[512];
+        size_t pos = 0;
+        DIR *dd = opendir("/dev/dri");
+        if (dd) {
+            struct dirent *de;
+            while ((de = readdir(dd)) != NULL) {
+                if (strncmp(de->d_name, "renderD", 7) != 0) continue;
+                if (strcmp(de->d_name, "renderD128") == 0) continue;
+                int wr = snprintf(rankBuf + pos, sizeof(rankBuf) - pos,
+                                  "va%svp9dec:NONE,va%sh264dec:NONE,va%sav1dec:NONE,",
+                                  de->d_name, de->d_name, de->d_name);
+                if (wr > 0 && pos + (size_t)wr < sizeof(rankBuf) - 128) {
+                    pos += (size_t)wr;
+                }
+            }
+            closedir(dd);
         }
+        snprintf(rankBuf + pos, sizeof(rankBuf) - pos,
+                 "vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE");
+        setenv("GST_PLUGIN_FEATURE_RANK", rankBuf, 0);
     }
 
     [NSApplication sharedApplication];
