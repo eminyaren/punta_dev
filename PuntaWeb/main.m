@@ -1435,6 +1435,12 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     } else if (reason == WEBKIT_WEB_PROCESS_CRASHED) {
         ASSIGN(currentTitle, @"Page Crashed — Click Reload");
         if (delegate) [delegate webViewDidUpdate: self];
+        if (access("/usr/local/bin/punta-web-diag", X_OK) == 0) {
+            @try {
+                [NSTask launchedTaskWithLaunchPath: @"/usr/local/bin/punta-web-diag"
+                                         arguments: [NSArray array]];
+            } @catch (NSException *ex) { (void)ex; }
+        }
     }
 }
 

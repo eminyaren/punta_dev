@@ -1,0 +1,32 @@
+#!/bin/bash
+# Punta OS Web / GPU / Fullscreen Crash Diagnostic Helper
+# Saves a concise diagnostic report to ~/Desktop/PuntaWeb-Crash.txt
+set -u
+
+OUT="${1:-$HOME/Desktop/PuntaWeb-Crash.txt}"
+mkdir -p "$(dirname "$OUT")" 2>/dev/null || true
+
+{
+    echo "=== PuntaWeb Diagnostic Report ==="
+    echo "Date: $(date '+%Y-%m-%d %H:%M:%S %Z')"
+    echo "User/Groups: $(id 2>/dev/null || true)"
+    echo "RAM: $(free -m | awk '/Mem:/ {printf "%s / %s MB (avail %s MB)", $3, $2, $7}' 2>/dev/null || true)"
+    echo "DRM nodes: $(ls -l /dev/dri/renderD* 2>/dev/null || echo none)"
+    echo ""
+    echo "=== dmesg (WPEWebProcess / segfault / drm / oom) ==="
+    (dmesg 2>/dev/null || sudo -n dmesg 2>/dev/null || true) | grep -iE 'WPEWebProcess|Web\[|segfault|traps|oom|killed|i915|nouveau|amdgpu|drm.*error' | tail -n 25
+    echo ""
+    echo "=== journalctl / coredump (last 15) ==="
+    (journalctl -b --no-pager 2>/dev/null || sudo -n journalctl -b --no-pager 2>/dev/null || true) | grep -iE 'WPEWebProcess|segfault|SIGSEGV|SIGABRT|coredump' | tail -n 15
+    echo ""
+    echo "=== vainfo ==="
+    (vainfo 2>&1 || true) | grep -iE 'Driver|VAProfileVP9|VAProfileH264|error|failed' | head -n 20
+    echo ""
+    echo "=== ~/Library/Logs/PuntaWeb.log (last 35 lines) ==="
+    tail -n 35 "$HOME/Library/Logs/PuntaWeb.log" 2>/dev/null || echo "(no PuntaWeb.log)"
+} > "$OUT" 2>&1
+
+if [ -t 1 ]; then
+    echo "Saved diagnostic report to: $OUT"
+    cat "$OUT"
+fi

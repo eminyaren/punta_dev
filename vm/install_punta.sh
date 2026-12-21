@@ -201,6 +201,7 @@ install -m 755 "$SRC_ROOT/vm/punta-session" /usr/local/bin/punta-session
 install -m 755 "$SRC_ROOT/vm/punta-dm" /usr/local/bin/punta-dm
 install -m 755 "$SRC_ROOT/vm/punta-automount" /usr/local/bin/punta-automount
 install -m 755 "$SRC_ROOT/vm/punta-run-as-root" /usr/local/bin/punta-run-as-root
+install -m 755 "$SRC_ROOT/vm/punta-web-diag" /usr/local/bin/punta-web-diag
 
 # Punta OS Geliştirici SDK (/Library/SDK + punta-build)
 if [ -f "$SRC_ROOT/sdk/punta-build" ]; then
