@@ -947,6 +947,9 @@ def test_regressions():
         and "wpe_view_backend_dispatch_did_exit_fullscreen" in web_m
         and "fullscreenTab" in web_m
         and "_exitHTML5Fullscreen" in web_m
+        and "fullscreenGen" in web_m
+        and "_queueFullscreenChange:" in web_m
+        and "_invalidatePendingFullscreen" in web_m
         and "wpe_fdo_egl_exported_image_get_width" in web_m
         and "wpe_fdo_egl_exported_image_get_height" in web_m
         and "CWBackPixmap" in web_m

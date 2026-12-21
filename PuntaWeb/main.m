@@ -642,6 +642,7 @@ static void punta_wpe_bridge_destroy(gpointer data)
     BOOL tabActive;
     BOOL frameCompletePending;
     BOOL domFullscreenActive;
+    uint64_t fullscreenGen;
     NSTimer *framePacingTimer;
     BOOL isShutDown;
     BOOL isSleeping;
@@ -716,7 +717,9 @@ static void punta_wpe_bridge_destroy(gpointer data)
 - (void) notifyURIChanged;
 - (void) notifyTitleChanged;
 - (void) notifyProgressChanged;
-- (void) _applyDeferredFullscreen: (NSNumber *)num;
+- (void) _queueFullscreenChange: (BOOL)enable;
+- (void) _invalidatePendingFullscreen;
+- (void) _applyDeferredFullscreen: (NSDictionary *)info;
 - (void) notifyFullscreenChanged: (BOOL)fs;
 - (void) exitDOMFullscreen;
 - (void) requestNewTabWithURI: (const char *)uri;
@@ -1169,12 +1172,7 @@ static bool on_wpe_fullscreen(void *data, bool enable)
 {
     PuntaWpeBridge *br = (PuntaWpeBridge *)data;
     if (!br || !br->view) return false;
-    PuntaWebView *view = br->view;
-    /* WebKit/WPE geri çağrısı içinden re-entrant did_enter/exit_fullscreen ve EGL
-     * boyutlandırması yapmak çökme/donmaya yol açar; bir sonraki runloop turuna ertele. */
-    [view performSelector: @selector(_applyDeferredFullscreen:)
-               withObject: [NSNumber numberWithBool: enable ? YES : NO]
-               afterDelay: 0.0];
+    [br->view _queueFullscreenChange: enable ? YES : NO];
     return true;
 }
 
@@ -1182,7 +1180,7 @@ static gboolean on_enter_fullscreen(WebKitWebView *wv, gpointer data)
 {
     (void)wv;
     PuntaWebView *view = (PuntaWebView *)data;
-    if (view) [view notifyFullscreenChanged: YES];
+    if (view) [view _queueFullscreenChange: YES];
     return TRUE;
 }
 
@@ -1190,7 +1188,7 @@ static gboolean on_leave_fullscreen(WebKitWebView *wv, gpointer data)
 {
     (void)wv;
     PuntaWebView *view = (PuntaWebView *)data;
-    if (view) [view notifyFullscreenChanged: NO];
+    if (view) [view _queueFullscreenChange: NO];
     return TRUE;
 }
 
@@ -1441,6 +1439,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
 - (void) handleWebProcessTerminated: (WebKitWebProcessTerminationReason)reason
 {
     if (isShutDown) return;
+    [self _invalidatePendingFullscreen];
     if (domFullscreenActive) {
         [self notifyFullscreenChanged: NO];
     }
@@ -1475,6 +1474,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
                 [self _dispatchFrameComplete];
             }
         } else {
+            [self _invalidatePendingFullscreen];
             [self _cancelFramePacingTimer];
             wpe_view_backend_remove_activity_state(wpeBackend,
                 wpe_view_activity_state_visible | wpe_view_activity_state_focused);
@@ -1502,6 +1502,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     [self _cancelPendingCursorQuery];
     [NSObject cancelPreviousPerformRequestsWithTarget: self];
     /* Detach self from export bridge FIRST so late GLib frames cannot touch a freed view. */
+    [self _invalidatePendingFullscreen];
     [self _cancelFramePacingTimer];
     frameCompletePending = NO;
     domFullscreenActive = NO;
@@ -2098,10 +2099,33 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     if (delegate) [delegate webViewDidUpdate: self];
 }
 
-- (void) _applyDeferredFullscreen: (NSNumber *)num
+- (void) _invalidatePendingFullscreen
+{
+    fullscreenGen++;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self];
+}
+
+- (void) _queueFullscreenChange: (BOOL)enable
 {
     if (isShutDown) return;
-    [self notifyFullscreenChanged: [num boolValue]];
+    if (enable && !tabActive) return;
+    fullscreenGen++;
+    NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithBool: enable], @"enable",
+        [NSNumber numberWithUnsignedLongLong: fullscreenGen], @"gen",
+        nil];
+    /* WebKit/WPE geri çağrısı içinden re-entrant çağrı yapmamak için tek sıradan ertele. */
+    [self performSelector: @selector(_applyDeferredFullscreen:)
+               withObject: info
+               afterDelay: 0.0];
+}
+
+- (void) _applyDeferredFullscreen: (NSDictionary *)info
+{
+    if (isShutDown || !info) return;
+    uint64_t gen = [[info objectForKey: @"gen"] unsignedLongLongValue];
+    if (gen != fullscreenGen) return;
+    [self notifyFullscreenChanged: [[info objectForKey: @"enable"] boolValue]];
 }
 
 - (void) notifyFullscreenChanged: (BOOL)fs
@@ -2123,6 +2147,7 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
 
 - (void) exitDOMFullscreen
 {
+    [self _invalidatePendingFullscreen];
     if (!domFullscreenActive) return;
     domFullscreenActive = NO;
     if (wpeBackend && !isShutDown) {
