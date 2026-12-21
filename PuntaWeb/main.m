@@ -641,6 +641,8 @@ static void punta_wpe_bridge_destroy(gpointer data)
     NSTimeInterval lastSizeDispatchTime;
     BOOL tabActive;
     BOOL frameCompletePending;
+    BOOL domFullscreenActive;
+    NSTimer *framePacingTimer;
     BOOL isShutDown;
     BOOL isSleeping;
     NSString *sleepingURI;
@@ -673,6 +675,7 @@ static void punta_wpe_bridge_destroy(gpointer data)
 - (id) initWithFrame: (NSRect)frame ephemeral: (BOOL)priv;
 - (void) setDelegate: (id)del;
 - (void) setTabActive: (BOOL)active;
+- (void) _dispatchFrameComplete;
 - (void) flushPendingFrame;
 - (void) suspendToSleep;
 - (BOOL) isSleeping;
@@ -1344,6 +1347,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     isShutDown = NO;
     isSleeping = NO;
     frameCompletePending = NO;
+    domFullscreenActive = NO;
     lastFrameTime = 0.0;
     lastDispatchedW = w;
     lastDispatchedH = h;
@@ -1370,13 +1374,50 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     return self;
 }
 
+- (void) _cancelFramePacingTimer
+{
+    if (framePacingTimer) {
+        [framePacingTimer invalidate];
+        framePacingTimer = nil;
+    }
+}
+
+- (void) _onFramePacingTimer: (NSTimer *)t
+{
+    (void)t;
+    framePacingTimer = nil;
+    if (frameCompletePending) {
+        [self _dispatchFrameComplete];
+    }
+}
+
+- (void) _scheduleFrameCompleteAfter: (NSTimeInterval)delay
+{
+    frameCompletePending = YES;
+    if (framePacingTimer) return;
+    if (delay < 0.001) delay = 0.001;
+    framePacingTimer = [NSTimer scheduledTimerWithTimeInterval: delay
+                                                        target: self
+                                                      selector: @selector(_onFramePacingTimer:)
+                                                      userInfo: nil
+                                                       repeats: NO];
+    [[NSRunLoop currentRunLoop] addTimer: framePacingTimer forMode: NSEventTrackingRunLoopMode];
+}
+
 - (void) _dispatchFrameComplete
 {
-    frameCompletePending = NO;
-    if (!isShutDown && !isSleeping && exportable && tabActive) {
-        lastFrameTime = [NSDate timeIntervalSinceReferenceDate];
-        wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable);
+    [self _cancelFramePacingTimer];
+    if (isShutDown || isSleeping || !exportable) {
+        frameCompletePending = NO;
+        return;
     }
+    if (!tabActive) {
+        /* Sekme arka plandayken bekleyen kare onayını koru; sekme tekrar etkinleşince gönderilecek */
+        return;
+    }
+    frameCompletePending = NO;
+    lastFrameTime = [NSDate timeIntervalSinceReferenceDate];
+    wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable);
 }
 
 - (BOOL) isSleeping { return isSleeping; }
@@ -1426,6 +1467,7 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
                 [self _dispatchFrameComplete];
             }
         } else {
+            [self _cancelFramePacingTimer];
             wpe_view_backend_remove_activity_state(wpeBackend,
                 wpe_view_activity_state_visible | wpe_view_activity_state_focused);
         }
@@ -1452,6 +1494,9 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     [self _cancelPendingCursorQuery];
     [NSObject cancelPreviousPerformRequestsWithTarget: self];
     /* Detach self from export bridge FIRST so late GLib frames cannot touch a freed view. */
+    [self _cancelFramePacingTimer];
+    frameCompletePending = NO;
+    domFullscreenActive = NO;
     if (curEGLImg && exportable) {
         wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable, curEGLImg);
         curEGLImg = NULL;
@@ -1559,9 +1604,7 @@ static NSTimeInterval puntaWebMinFrameInterval(void)
     if (!frameCompletePending || !exportable) return;
     NSTimeInterval minFrame = gWebUseEGL ? (1.0 / 60.0) : puntaWebMinFrameInterval();
     if ((now - lastFrameTime) >= minFrame) {
-        frameCompletePending = NO;
-        lastFrameTime = now;
-        wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable);
+        [self _dispatchFrameComplete];
     }
 }
 
@@ -1608,12 +1651,14 @@ static NSTimeInterval puntaWebMinFrameInterval(void)
     }
     NSTimeInterval minFrame = 1.0 / 60.0;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    if ((now - lastFrameTime) >= minFrame) {
+    NSTimeInterval elapsed = now - lastFrameTime;
+    if (elapsed >= minFrame) {
+        [self _cancelFramePacingTimer];
         lastFrameTime = now;
         frameCompletePending = NO;
         wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable);
     } else {
-        frameCompletePending = YES;
+        [self _scheduleFrameCompleteAfter: (minFrame - elapsed)];
     }
 }
 
@@ -2048,6 +2093,8 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
 - (void) notifyFullscreenChanged: (BOOL)fs
 {
     if (fs && !tabActive) return;
+    if (domFullscreenActive == fs) return;
+    domFullscreenActive = fs;
     if (delegate && [delegate respondsToSelector: @selector(webView:didChangeFullscreen:)]) {
         [delegate webView: self didChangeFullscreen: fs];
     }
@@ -2062,6 +2109,8 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
 
 - (void) exitDOMFullscreen
 {
+    if (!domFullscreenActive) return;
+    domFullscreenActive = NO;
     if (wpeBackend && !isShutDown) {
         wpe_view_backend_dispatch_request_exit_fullscreen(wpeBackend);
         wpe_view_backend_dispatch_did_exit_fullscreen(wpeBackend);
@@ -3269,6 +3318,7 @@ static NSColor *puntaWebAccentColor(void)
 - (void) ensureMainWindow;
 - (void) actionNewWindow: (id)sender;
 - (void) _layoutWebContainer;
+- (void) _exitHTML5FullscreenNotifyDOM: (BOOL)notifyDOM;
 @end
 
 @implementation PuntaWebController
@@ -3563,7 +3613,7 @@ static NSColor *puntaWebAccentColor(void)
 {
     if (idx >= [tabs count]) return;
     if (isHTML5Fullscreen && fullscreenTab && [tabs objectAtIndex: idx] != fullscreenTab) {
-        [self _exitHTML5Fullscreen];
+        [self _exitHTML5FullscreenNotifyDOM: YES];
     }
     activeTabIndex = idx;
 
@@ -3609,7 +3659,7 @@ static NSColor *puntaWebAccentColor(void)
         if ([closedTabURLs count] > 20) [closedTabURLs removeObjectAtIndex: 0];
     }
     if (isHTML5Fullscreen && wv == fullscreenTab) {
-        [self _exitHTML5Fullscreen];
+        [self _exitHTML5FullscreenNotifyDOM: YES];
     }
     if ([win firstResponder] == wv) {
         [win makeFirstResponder: nil];
@@ -3628,13 +3678,13 @@ static NSColor *puntaWebAccentColor(void)
     [self selectTabAtIndex: activeTabIndex];
 }
 
-- (void) _exitHTML5Fullscreen
+- (void) _exitHTML5FullscreenNotifyDOM: (BOOL)notifyDOM
 {
     if (!isHTML5Fullscreen) return;
     PuntaWebView *prevFsTab = fullscreenTab;
     isHTML5Fullscreen = NO;
     fullscreenTab = nil;
-    if (prevFsTab) {
+    if (notifyDOM && prevFsTab) {
         [prevFsTab exitDOMFullscreen];
     }
     if (!win) return;
@@ -3673,7 +3723,7 @@ static NSColor *puntaWebAccentColor(void)
     } else {
         if (!isHTML5Fullscreen) return;
         if (fullscreenTab && wv != fullscreenTab) return;
-        [self _exitHTML5Fullscreen];
+        [self _exitHTML5FullscreenNotifyDOM: NO];
     }
 }
 
