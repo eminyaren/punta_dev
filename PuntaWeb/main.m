@@ -642,7 +642,6 @@ static void punta_wpe_bridge_destroy(gpointer data)
     BOOL tabActive;
     BOOL frameCompletePending;
     BOOL domFullscreenActive;
-    BOOL cssFullscreenActive;
     BOOL pendingFullscreenEnter;
     uint64_t fullscreenGen;
     NSTimer *framePacingTimer;
@@ -724,7 +723,6 @@ static void punta_wpe_bridge_destroy(gpointer data)
 - (void) _applyDeferredFullscreen: (NSDictionary *)info;
 - (void) notifyFullscreenChanged: (BOOL)fs;
 - (void) exitDOMFullscreen;
-- (void) applyCSSFullscreen: (BOOL)fs;
 - (void) requestNewTabWithURI: (const char *)uri;
 - (void) updateCursorKind: (int)kind linkURI: (const char *)uri imageURI: (const char *)imgUri mediaURI: (const char *)medUri;
 - (BOOL) isShutDown;
@@ -823,7 +821,6 @@ static void on_mouse_target_changed(WebKitWebView *wv,
 
 /* İndirme Yöneticisi C Geri Çağrıları */
 static id gDownloadDelegate = nil;
-static id gWebMainController = nil;
 static BOOL gForceAskSaveDestination = NO;
 
 static NSMutableDictionary *findDownloadEntry(WebKitDownload *dl)
@@ -1057,20 +1054,6 @@ static unsigned int puntaSystemRAMMB(void)
 
 static WebKitUserContentManager *gSharedUserContentMgr = NULL;
 
-static void on_fs_script_message(WebKitUserContentManager *mgr, JSCValue *val, gpointer user_data)
-{
-    (void)mgr; (void)user_data;
-    if (!val || !jsc_value_is_string(val) || !gWebMainController) return;
-    char *s = jsc_value_to_string(val);
-    if (!s) return;
-    BOOL enter = (strcmp(s, "enter") == 0);
-    g_free(s);
-    if ([gWebMainController respondsToSelector: @selector(handleCSSFullscreenMessage:)]) {
-        [gWebMainController performSelector: @selector(handleCSSFullscreenMessage:)
-                                 withObject: [NSNumber numberWithBool: enter]];
-    }
-}
-
 static WebKitUserContentManager *getSharedUserContentManager(void)
 {
     if (gSharedUserContentMgr == NULL) {
@@ -1157,81 +1140,6 @@ static WebKitUserContentManager *getSharedUserContentManager(void)
             NULL, NULL);
         webkit_user_content_manager_add_script(gSharedUserContentMgr, ytScript);
         webkit_user_script_unref(ytScript);
-
-        /* Kesintisiz Tam Ekran Köprüsü: WPE WebKit 2.48'in yerel WebFullScreenManager'ı
-         * video katmanını söküp 15 sn beyaz ekranda takılabildiği için requestFullscreen()
-         * çağrılarını CSS tam ekran + puntawm _NET_WM_STATE_FULLSCREEN ile sıfır kesintiyle yönet. */
-        webkit_user_content_manager_register_script_message_handler(gSharedUserContentMgr, "puntaFullscreen", NULL);
-        g_signal_connect(gSharedUserContentMgr, "script-message-received::puntaFullscreen",
-                         G_CALLBACK(on_fs_script_message), NULL);
-        static const char *kFullscreenBridgeScript =
-            "(function(){"
-            "if(window.__puntaFSBridge) return; window.__puntaFSBridge=true;"
-            "var fsEl=null, ancs=[];"
-            "function ensureStyle(){"
-            "  if(document.getElementById('__punta_fs_css')) return;"
-            "  var st=document.createElement('style'); st.id='__punta_fs_css';"
-            "  st.textContent='html.punta-fs-on,html.punta-fs-on body{overflow:hidden!important;background:#000!important;}'"
-            "    +'.punta-fs-anc{transform:none!important;filter:none!important;perspective:none!important;contain:none!important;z-index:auto!important;overflow:visible!important;}'"
-            "    +'.punta-fs-el{position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;z-index:2147483647!important;background:#000!important;}'"
-            "    +'.punta-fs-el video{width:100%!important;height:100%!important;max-width:100vw!important;max-height:100vh!important;object-fit:contain!important;}';"
-            "  (document.head||document.documentElement).appendChild(st);"
-            "}"
-            "function postFS(m){try{if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.puntaFullscreen)window.webkit.messageHandlers.puntaFullscreen.postMessage(m);}catch(e){}}"
-            "function fireEvents(target){"
-            "  try{document.dispatchEvent(new Event('fullscreenchange',{bubbles:true}));}catch(e){}"
-            "  try{document.dispatchEvent(new Event('webkitfullscreenchange',{bubbles:true}));}catch(e){}"
-            "  if(target){try{target.dispatchEvent(new Event('fullscreenchange',{bubbles:true}));}catch(e){}}"
-            "  setTimeout(function(){try{window.dispatchEvent(new Event('resize'));}catch(e){}},30);"
-            "}"
-            "function enterFS(el){"
-            "  if(!el||el.nodeType!==1) return Promise.resolve();"
-            "  if(fsEl===el) return Promise.resolve();"
-            "  if(fsEl) exitFS(false);"
-            "  ensureStyle();"
-            "  fsEl=el; ancs=[];"
-            "  var p=el.parentElement;"
-            "  while(p&&p!==document.documentElement&&p!==document.body){p.classList.add('punta-fs-anc');ancs.push(p);p=p.parentElement;}"
-            "  el.classList.add('punta-fs-el');"
-            "  document.documentElement.classList.add('punta-fs-on');"
-            "  postFS('enter');"
-            "  fireEvents(el);"
-            "  return Promise.resolve();"
-            "}"
-            "function exitFS(notifyNative){"
-            "  if(!fsEl) return Promise.resolve();"
-            "  var prev=fsEl; fsEl=null;"
-            "  prev.classList.remove('punta-fs-el');"
-            "  for(var i=0;i<ancs.length;i++) ancs[i].classList.remove('punta-fs-anc');"
-            "  ancs=[];"
-            "  document.documentElement.classList.remove('punta-fs-on');"
-            "  if(notifyNative!==false) postFS('exit');"
-            "  fireEvents(prev);"
-            "  return Promise.resolve();"
-            "}"
-            "window.__puntaExitFS=function(){exitFS(false);};"
-            "try{"
-            "  Object.defineProperty(Document.prototype,'fullscreenElement',{configurable:true,get:function(){return fsEl;}});"
-            "  Object.defineProperty(Document.prototype,'webkitFullscreenElement',{configurable:true,get:function(){return fsEl;}});"
-            "  Object.defineProperty(Document.prototype,'webkitCurrentFullScreenElement',{configurable:true,get:function(){return fsEl;}});"
-            "  Object.defineProperty(Document.prototype,'fullscreenEnabled',{configurable:true,get:function(){return true;}});"
-            "  Object.defineProperty(Document.prototype,'webkitFullscreenEnabled',{configurable:true,get:function(){return true;}});"
-            "  Object.defineProperty(Document.prototype,'webkitIsFullScreen',{configurable:true,get:function(){return !!fsEl;}});"
-            "}catch(e){}"
-            "Element.prototype.requestFullscreen=function(){return enterFS(this);};"
-            "Element.prototype.webkitRequestFullscreen=function(){return enterFS(this);};"
-            "Element.prototype.webkitRequestFullScreen=function(){return enterFS(this);};"
-            "Document.prototype.exitFullscreen=function(){return exitFS(true);};"
-            "Document.prototype.webkitExitFullscreen=function(){return exitFS(true);};"
-            "Document.prototype.webkitCancelFullScreen=function(){return exitFS(true);};"
-            "})();";
-        WebKitUserScript *fsScript = webkit_user_script_new(
-            kFullscreenBridgeScript,
-            WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
-            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
-            NULL, NULL);
-        webkit_user_content_manager_add_script(gSharedUserContentMgr, fsScript);
-        webkit_user_script_unref(fsScript);
 
         if (g_strcmp0(g_getenv("PUNTA_WEB_DIAGNOSTICS"), "1") == 0) {
             static const char *kMediaDiagnostics =
@@ -1429,7 +1337,6 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     isSleeping = NO;
     frameCompletePending = NO;
     domFullscreenActive = NO;
-    cssFullscreenActive = NO;
     lastFrameTime = 0.0;
     lastDispatchedW = w;
     lastDispatchedH = h;
@@ -1528,9 +1435,6 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     if (domFullscreenActive) {
         [self notifyFullscreenChanged: NO];
     }
-    if (cssFullscreenActive) {
-        [self applyCSSFullscreen: NO];
-    }
     if (reason == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT) {
         ASSIGN(currentTitle, @"Low Memory — Click Reload");
         if (delegate) [delegate webViewDidUpdate: self];
@@ -1603,7 +1507,6 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     [self _cancelFramePacingTimer];
     frameCompletePending = NO;
     domFullscreenActive = NO;
-    cssFullscreenActive = NO;
     if (curEGLImg && exportable) {
         wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable, curEGLImg);
         curEGLImg = NULL;
@@ -2246,25 +2149,9 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     }
 }
 
-- (void) applyCSSFullscreen: (BOOL)fs
-{
-    if (fs && !tabActive) return;
-    if (cssFullscreenActive == fs) return;
-    cssFullscreenActive = fs;
-    if (delegate && [delegate respondsToSelector: @selector(webView:didChangeFullscreen:)]) {
-        [delegate webView: self didChangeFullscreen: fs];
-    }
-}
-
 - (void) exitDOMFullscreen
 {
     [self _invalidatePendingFullscreen];
-    if (cssFullscreenActive) {
-        cssFullscreenActive = NO;
-        if (webView && !isShutDown) {
-            webkit_web_view_evaluate_javascript(webView, "if(window.__puntaExitFS)window.__puntaExitFS();", -1, NULL, NULL, NULL, NULL, NULL);
-        }
-    }
     if (!domFullscreenActive) return;
     domFullscreenActive = NO;
     if (wpeBackend && !isShutDown) {
@@ -2721,12 +2608,12 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
 
     unichar ch = [chars characterAtIndex: 0];
     if (ch == NSF5FunctionKey && delegate) { [delegate webViewShortcutAction: @"reload" arg: 0]; return; }
-    if (ch == 0x1b && (domFullscreenActive || cssFullscreenActive || pendingFullscreenEnter)) {
+    if (ch == 0x1b && (domFullscreenActive || pendingFullscreenEnter)) {
         /* ESC her koşulda (sıradaki giriş isteği dahil) tam ekrandan güvenli çıkış/iptal sağlar */
         if (pendingFullscreenEnter) {
             [self _invalidatePendingFullscreen];
         }
-        if ((domFullscreenActive || cssFullscreenActive) && delegate) {
+        if (domFullscreenActive && delegate) {
             [delegate webViewShortcutAction: @"exitFullscreen" arg: 0];
         }
     }
@@ -3484,7 +3371,6 @@ static NSColor *puntaWebAccentColor(void)
 - (void) actionNewWindow: (id)sender;
 - (void) _layoutWebContainer;
 - (void) _exitHTML5FullscreenNotifyDOM: (BOOL)notifyDOM;
-- (void) handleCSSFullscreenMessage: (NSNumber *)num;
 @end
 
 @implementation PuntaWebController
@@ -3869,14 +3755,6 @@ static NSColor *puntaWebAccentColor(void)
     [self _layoutWebContainer];
 }
 
-- (void) handleCSSFullscreenMessage: (NSNumber *)num
-{
-    PuntaWebView *wv = [self activeWebView];
-    if (wv) {
-        [wv applyCSSFullscreen: [num boolValue]];
-    }
-}
-
 - (void) webView: (PuntaWebView *)wv didChangeFullscreen: (BOOL)fs
 {
     if (!win) return;
@@ -3971,7 +3849,6 @@ static NSColor *puntaWebAccentColor(void)
     closedTabURLs = [[NSMutableArray alloc] init];
     suggestItems = [[NSMutableArray alloc] init];
     gDownloadDelegate = self;
-    gWebMainController = self;
 
     glibPumpTimer = [NSTimer scheduledTimerWithTimeInterval: 0.016
                                                      target: self
@@ -5303,16 +5180,8 @@ int main(int argc, const char **argv)
     const char *swEnv = getenv("PUNTA_WEB_SOFTWARE");
     BOOL forceSW = (swEnv != NULL && strcmp(swEnv, "1") == 0);
     BOOL hasHW = puntaHasHardwareGPU() && !forceSW;
-    /* GStreamer 1.26 + Intel VA-API (renderD129) üzerinde tam ekran giriş/çıkışında
-     * YouTube MSE akışının beyazlaşarak 15 sn takılmaması için:
-     * - playbin3: kesintisiz çözünürlük/akış geçişi
-     * - ALLOW_PLAYBACK_OF_INVISIBLE_VIDEOS: tam ekran/yeniden boyutlandırmada katman
-     *   taşınırken GStreamer MSE hattının boşaltılmasını (flush) önler
-     * - DMABUF_SINK_DISABLED: katman yenilenmesinde video sink'in beyaz ekranda kalmasını
-     *   önler (VA-API donanım çözme ve X11/EGL bileştirme açık kalır). */
+    /* GStreamer 1.26 + Intel VA-API (renderD129) üzerinde canlı MSE çözünürlük/akış geçişi için playbin3 kullan. */
     setenv("WEBKIT_GST_USE_PLAYBIN3", "1", 0);
-    setenv("WEBKIT_GST_ALLOW_PLAYBACK_OF_INVISIBLE_VIDEOS", "1", 0);
-    setenv("WEBKIT_GST_DMABUF_SINK_DISABLED", "1", 0);
     setenv("MALLOC_ARENA_MAX", "2", 1);
     if (puntaSystemRAMMB() <= 768) {
         /* 512-768 MB RAM: ağır DFG/FTL JIT derleyicilerini kapat (sekme başı 40-80 MB kazanç) */
