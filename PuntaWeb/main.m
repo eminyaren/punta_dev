@@ -716,6 +716,7 @@ static void punta_wpe_bridge_destroy(gpointer data)
 - (void) notifyURIChanged;
 - (void) notifyTitleChanged;
 - (void) notifyProgressChanged;
+- (void) _applyDeferredFullscreen: (NSNumber *)num;
 - (void) notifyFullscreenChanged: (BOOL)fs;
 - (void) exitDOMFullscreen;
 - (void) requestNewTabWithURI: (const char *)uri;
@@ -1169,7 +1170,11 @@ static bool on_wpe_fullscreen(void *data, bool enable)
     PuntaWpeBridge *br = (PuntaWpeBridge *)data;
     if (!br || !br->view) return false;
     PuntaWebView *view = br->view;
-    [view notifyFullscreenChanged: enable ? YES : NO];
+    /* WebKit/WPE geri çağrısı içinden re-entrant did_enter/exit_fullscreen ve EGL
+     * boyutlandırması yapmak çökme/donmaya yol açar; bir sonraki runloop turuna ertele. */
+    [view performSelector: @selector(_applyDeferredFullscreen:)
+               withObject: [NSNumber numberWithBool: enable ? YES : NO]
+               afterDelay: 0.0];
     return true;
 }
 
@@ -1436,6 +1441,9 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
 - (void) handleWebProcessTerminated: (WebKitWebProcessTerminationReason)reason
 {
     if (isShutDown) return;
+    if (domFullscreenActive) {
+        [self notifyFullscreenChanged: NO];
+    }
     if (reason == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT || reason == WEBKIT_WEB_PROCESS_CRASHED) {
         ASSIGN(currentTitle, @"Low Memory — Click Reload");
         if (delegate) [delegate webViewDidUpdate: self];
@@ -2090,6 +2098,12 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     if (delegate) [delegate webViewDidUpdate: self];
 }
 
+- (void) _applyDeferredFullscreen: (NSNumber *)num
+{
+    if (isShutDown) return;
+    [self notifyFullscreenChanged: [num boolValue]];
+}
+
 - (void) notifyFullscreenChanged: (BOOL)fs
 {
     if (fs && !tabActive) return;
@@ -2565,6 +2579,10 @@ static void on_js_cursor_done(GObject *src, GAsyncResult *res, gpointer user_dat
 
     unichar ch = [chars characterAtIndex: 0];
     if (ch == NSF5FunctionKey && delegate) { [delegate webViewShortcutAction: @"reload" arg: 0]; return; }
+    if (ch == 0x1b && domFullscreenActive && delegate) {
+        /* ESC her koşulda (sayfa donmuş veya çökmüş olsa bile) tam ekrandan güvenli çıkış sağlar */
+        [delegate webViewShortcutAction: @"exitFullscreen" arg: 0];
+    }
     uint32_t keyval = ch;
 
     if (ch == '\r' || ch == '\n')              keyval = 0xff0d;
@@ -3992,6 +4010,7 @@ static NSColor *puntaWebAccentColor(void)
 {
     if (gWebEGLRestarting) return;
     gWebEGLRestarting = YES;
+    [self _exitHTML5FullscreenNotifyDOM: NO];
 
     NSMutableArray *urls = [NSMutableArray array];
     NSUInteger i;
@@ -4285,6 +4304,7 @@ static NSColor *puntaWebAccentColor(void)
     else if ([actName isEqualToString: @"reopenTab"]) [self actionReopenClosedTab: nil];
     else if ([actName isEqualToString: @"privateTab"]) [self actionNewPrivateTab: nil];
     else if ([actName isEqualToString: @"reload"]) [self actionReload: nil];
+    else if ([actName isEqualToString: @"exitFullscreen"]) [self _exitHTML5FullscreenNotifyDOM: YES];
     else if ([actName isEqualToString: @"nextTab"] && [tabs count] > 1) {
         [self selectTabAtIndex: (activeTabIndex + 1) % [tabs count]];
     } else if ([actName isEqualToString: @"prevTab"] && [tabs count] > 1) {
