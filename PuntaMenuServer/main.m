@@ -3759,6 +3759,12 @@ static int gActiveToastCount = 0;
 - (void) _clearActiveMenu
 {
     [self closeDropdownsFromLevel: 0];
+    [NSObject cancelPreviousPerformRequestsWithTarget: self
+                                             selector: @selector(_applyFallbackFocusedApp:)
+                                               object: nil];
+    [NSObject cancelPreviousPerformRequestsWithTarget: self
+                                             selector: @selector(_requestFocusSyncIfStale:)
+                                               object: nil];
     @try {
         DESTROY(activeClient);
     } @catch (NSException *ex) {
@@ -3788,9 +3794,15 @@ static int gActiveToastCount = 0;
     }
 }
 
-- (void) _applyFallbackFocusedApp: (NSString *)appName
+- (void) _applyFallbackFocusedApp: (NSDictionary *)info
 {
+    NSString *appName = [info objectForKey: @"proc"];
+    NSNumber *pidNum  = [info objectForKey: @"pid"];
     if (!appName || [appName length] == 0) return;
+    if (pidNum && [pidNum intValue] > 0 && kill((pid_t)[pidNum intValue], 0) != 0 && errno == ESRCH) {
+        /* Süreç artık kapanmışsa eski yedek başlığı üst çubuğa yazma */
+        return;
+    }
     if (activeAppName && [activeAppName isEqualToString: appName]) return;
     ASSIGN(activeAppName, appName);
     ASSIGN(currentMenuTree, [NSArray array]);
@@ -3826,7 +3838,7 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
                                              selector: @selector(_applyFallbackFocusedApp:)
                                                object: nil];
     [self performSelector: @selector(_applyFallbackFocusedApp:)
-               withObject: procName
+               withObject: info
                afterDelay: 0.25];
 }
 
