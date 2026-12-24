@@ -1276,6 +1276,13 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
                    name: @"PuntaActivateApp"
                  object: procName];
 
+        /* Dock sağ tuş menüsünden "Yeni Pencere" istendiğinde çalışan uygulamada pencere aç */
+        [[NSDistributedNotificationCenter defaultCenter]
+            addObserver: self
+               selector: @selector(_onDockNewWindow:)
+                   name: @"PuntaNewWindow"
+                 object: procName];
+
         /* PuntaMenuServer sonradan hazır olursa aktif uygulamanın menüsünü yeniden gönder */
         [[NSDistributedNotificationCenter defaultCenter]
             addObserver: self
@@ -1449,15 +1456,21 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
     }
     if (!raised && fallbackWin) {
         [fallbackWin makeKeyAndOrderFront: nil];
-    } else if (!raised && !fallbackWin) {
-        id del = [NSApp delegate];
-        if (del && [del respondsToSelector: @selector(actionNewFinderWindow:)]) {
-            [del performSelector: @selector(actionNewFinderWindow:) withObject: nil];
-        } else if (del && [del respondsToSelector: @selector(actionNewWindow:)]) {
-            [del performSelector: @selector(actionNewWindow:) withObject: nil];
-        } else {
-            [NSApp sendAction: @selector(newDocument:) to: nil from: nil];
-        }
+    }
+    [self exportCurrentMenu];
+}
+
+- (void) _onDockNewWindow: (NSNotification *)notif
+{
+    [NSApp unhide: nil];
+    [NSApp activateIgnoringOtherApps: YES];
+    id del = [NSApp delegate];
+    if (del && [del respondsToSelector: @selector(actionNewFinderWindow:)]) {
+        [del performSelector: @selector(actionNewFinderWindow:) withObject: nil];
+    } else if (del && [del respondsToSelector: @selector(actionNewWindow:)]) {
+        [del performSelector: @selector(actionNewWindow:) withObject: nil];
+    } else {
+        [NSApp sendAction: @selector(newDocument:) to: nil from: nil];
     }
     [self exportCurrentMenu];
 }

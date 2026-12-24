@@ -243,20 +243,22 @@ static NSComparisonResult puntaActCompareRows(id a, id b, void *ctx)
 
     [procs removeAllObjects];
     pid_t selfPid = getpid();
-    NSString *psOut = capAct(@"exec ps -eo pid=,ppid=,user=,pcpu=,rss=,comm= 2>/dev/null");
+    NSString *psOut = capAct(@"exec ps -eo pid=,ppid=,user=,pcpu=,rss=,stat=,comm= 2>/dev/null");
     NSArray *lines = [psOut componentsSeparatedByString: @"\n"];
     NSUInteger i;
     for (i = 0; i < [lines count]; i++) {
         NSString *ln = [[lines objectAtIndex: i] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if ([ln length] == 0) continue;
         NSScanner *sc = [NSScanner scannerWithString: ln];
-        NSString *pid = nil, *ppid = nil, *usr = nil, *cpu = nil, *rss = nil, *cmd = nil;
+        NSString *pid = nil, *ppid = nil, *usr = nil, *cpu = nil, *rss = nil, *stat = nil, *cmd = nil;
         NSCharacterSet *ws = [NSCharacterSet whitespaceCharacterSet];
         if ([sc scanUpToCharactersFromSet: ws intoString: &pid] &&
             [sc scanUpToCharactersFromSet: ws intoString: &ppid] &&
             [sc scanUpToCharactersFromSet: ws intoString: &usr] &&
             [sc scanUpToCharactersFromSet: ws intoString: &cpu] &&
-            [sc scanUpToCharactersFromSet: ws intoString: &rss]) {
+            [sc scanUpToCharactersFromSet: ws intoString: &rss] &&
+            [sc scanUpToCharactersFromSet: ws intoString: &stat]) {
+            if ([stat hasPrefix: @"Z"]) continue;
             NSUInteger loc = [sc scanLocation];
             cmd = (loc < [ln length]) ? [[ln substringFromIndex: loc] stringByTrimmingCharactersInSet: ws] : @"";
             /* Yalnızca Etkinlik Monitörü'nün kendi geçici ps alt sürecini atla */

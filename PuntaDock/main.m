@@ -6,9 +6,33 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/wait.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/Xatom.h>
+
+static void puntaDockLaunchDetached(NSString *target, NSString *extraArg)
+{
+    if (!target || [target length] == 0) return;
+    const char *t = [target UTF8String];
+    const char *e = (extraArg && [extraArg length] > 0) ? [extraArg UTF8String] : NULL;
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        pid_t pid2 = fork();
+        if (pid2 == 0) {
+            if (e) {
+                execl("/usr/bin/openapp", "openapp", t, e, (char *)NULL);
+            } else {
+                execl("/usr/bin/openapp", "openapp", t, (char *)NULL);
+            }
+            _exit(127);
+        }
+        _exit(0);
+    } else if (pid > 0) {
+        waitpid(pid, NULL, 0);
+    }
+}
 
 static NSArray *puntaWindowsForProcName(NSString *procName)
 {
@@ -539,8 +563,13 @@ static DockItem *puntaDockItemFromSender(id obj)
 {
     DockItem *item = puntaDockItemFromSender(obj);
     if (!item) return;
-    [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
-                             arguments: [NSArray arrayWithObject: [item appName]]];
+    if ([item isRunning]) {
+        [[NSDistributedNotificationCenter defaultCenter]
+            postNotificationName: @"PuntaNewWindow"
+                          object: [item procName]];
+    } else {
+        puntaDockLaunchDetached([item appName], nil);
+    }
 }
 
 - (void) onContextTogglePin: (id)obj
@@ -563,8 +592,7 @@ static DockItem *puntaDockItemFromSender(id obj)
     if (system("pgrep -x Lighthouse >/dev/null 2>&1") != 0) {
         NSString *finTarget = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"Lighthouse"];
         if (!finTarget) finTarget = @"/Library/CoreServices/Lighthouse.app";
-        [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
-                                 arguments: [NSArray arrayWithObject: finTarget]];
+        puntaDockLaunchDetached(finTarget, nil);
     }
     [[NSDistributedNotificationCenter defaultCenter]
         postNotificationName: @"PuntaOpenTrash"
@@ -858,8 +886,7 @@ static DockItem *puntaDockItemFromSender(id obj)
                 [[NSWorkspace sharedWorkspace] launchApplication: pName];
             }
         } else {
-            [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
-                                     arguments: [NSArray arrayWithObject: target]];
+            puntaDockLaunchDetached(target, nil);
         }
     }
 
@@ -1207,7 +1234,7 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
     NSMutableSet *seenProcs = [NSMutableSet set];
     BOOL psOk = NO;
     char psCmd[64];
-    snprintf(psCmd, sizeof(psCmd), "ps -u %u -o comm= 2>/dev/null", (unsigned)getuid());
+    snprintf(psCmd, sizeof(psCmd), "ps -u %u -o stat=,comm= 2>/dev/null", (unsigned)getuid());
     FILE *pfp = popen(psCmd, "r");
     if (pfp) {
         char line[256];
@@ -1217,7 +1244,15 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
                 line[--len] = '\0';
             }
             if (len == 0) continue;
-            NSString *app = [NSString stringWithUTF8String: line];
+            char *p = line;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == '\0') continue;
+            /* Zombi (Z) süreçleri çalışıyor sayma */
+            if (*p == 'Z') continue;
+            while (*p && *p != ' ' && *p != '\t') p++;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == '\0') continue;
+            NSString *app = [NSString stringWithUTF8String: p];
             if (!app || [ignoreProcs containsObject: app] || [seenProcs containsObject: app]) continue;
             [seenProcs addObject: app];
 
@@ -1400,8 +1435,7 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
             postNotificationName: @"PuntaOpenSettingsPane"
                           object: @"DesktopUI"];
     } else {
-        [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
-                                 arguments: [NSArray arrayWithObjects: @"Settings", @"DesktopUI", nil]];
+        puntaDockLaunchDetached(@"Settings", @"DesktopUI");
     }
 }
 
