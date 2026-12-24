@@ -1,6 +1,5 @@
 #import <AppKit/AppKit.h>
-#import "../PuntaKit/PuntaKit.h"
-#import "../PuntaKit/PuntaToolbar.h"
+#import "../PuntaKit/PuntaSDK.h"
 
 /* ============================================================================
  * PuntaNotes — Tablı, Satır Numaralı, Sözdizimi Renklendirmeli ve Temalı Editör
@@ -411,6 +410,7 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
 
 - (void) dealloc
 {
+    [[NSDistributedNotificationCenter defaultCenter] removeObserver: self];
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     RELEASE(tabs);
     RELEASE(win);
@@ -838,6 +838,21 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
         [NSNumber numberWithUnsignedInteger: 0], @"selLoc", nil];
     [tabs addObject: nt];
     [self loadTabAtIndex: (NSInteger)([tabs count] - 1)];
+    [NSApp activateIgnoringOtherApps: YES];
+    [win makeKeyAndOrderFront: nil];
+}
+
+- (void) _onRemoteOpenFile: (NSNotification *)n
+{
+    NSString *p = [n object];
+    if ([p isKindOfClass: [NSString class]] && [p length] > 0 &&
+        [[NSFileManager defaultManager] fileExistsAtPath: p]) {
+        [self openFileAtPath: p];
+    } else {
+        [self buildWindow];
+    }
+    [NSApp activateIgnoringOtherApps: YES];
+    [win makeKeyAndOrderFront: nil];
 }
 
 - (void) _onGracefulTerminate: (NSNotification *)n
@@ -854,6 +869,11 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
         addObserver: self
            selector: @selector(_onGracefulTerminate:)
                name: @"PuntaGracefulTerminate"
+             object: nil];
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver: self
+           selector: @selector(_onRemoteOpenFile:)
+               name: @"PuntaNotesOpenFile"
              object: nil];
 
     NSArray *args = [[NSProcessInfo processInfo] arguments];
@@ -1100,6 +1120,12 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
 int main(int argc, const char *argv[])
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSString *argPath = (argc > 1 && argv[1] && argv[1][0] != '-')
+        ? [NSString stringWithUTF8String: argv[1]] : @"";
+    if (!puntaAcquireSingleInstance(@"PuntaNotes", @"PuntaNotesOpenFile", argPath)) {
+        [pool release];
+        return 0;
+    }
     puntaInstallCrashLogger(@"PuntaNotes");
     [NSApplication sharedApplication];
     PuntaNotesApp *app = [[PuntaNotesApp alloc] init];

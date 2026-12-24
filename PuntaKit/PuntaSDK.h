@@ -2,6 +2,8 @@
 #define PUNTA_SDK_H
 
 #import <AppKit/AppKit.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #import "PuntaKit.h"
 #import "PuntaSound.h"
 #import "PuntaTextFit.h"
@@ -90,6 +92,31 @@ static inline void puntaNotify(NSString *title, NSString *message)
                         (title ? PUNTAL(title, title) : @"Punta"), @"title",
                         (message ? PUNTAL(message, message) : @""), @"message",
                         nil]];
+}
+
+/* Single-instance lock: if another instance is already running, forward payload
+ * via NSDistributedNotificationCenter and return NO so the secondary process exits. */
+static inline BOOL puntaAcquireSingleInstance(NSString *appId, NSString *notifName, NSString *payload)
+{
+    if (!appId || [appId length] == 0) return YES;
+    NSString *lockPath = [puntaRuntimeDir() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"%@.lock", appId]];
+    int fd = open([lockPath UTF8String], O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (fd < 0) return YES;
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+        /* Keep fd open for process lifetime; kernel releases flock automatically on exit/crash */
+        return YES;
+    }
+    close(fd);
+    if (notifName && [notifName length] > 0) {
+        [[NSDistributedNotificationCenter defaultCenter]
+            postNotificationName: notifName
+                          object: (payload ? payload : @"")
+                        userInfo: nil
+              deliverImmediately: YES];
+        [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.08]];
+    }
+    return NO;
 }
 
 /* Standard Punta OS app bootstrap helper for main() */
