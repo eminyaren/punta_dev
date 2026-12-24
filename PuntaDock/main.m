@@ -547,16 +547,46 @@ static DockItem *puntaDockItemFromSender(id obj)
     return [obj isKindOfClass: [NSMenuItem class]] ? (DockItem *)[obj representedObject] : (DockItem *)obj;
 }
 
+- (void) _activateDockItem: (DockItem *)item
+{
+    if (!item) return;
+    NSString *pName = [item procName];
+    NSString *target = [item appName];
+
+    /* Gizlenmiş/küçültülmüş veya arka plandaki pencereleri X11/puntawm üzerinden öne getir */
+    NSArray *wins = puntaWindowsForProcName(pName);
+    unsigned long primaryWid = 0;
+    NSUInteger wi;
+    for (wi = 0; wi < [wins count]; wi++) {
+        NSDictionary *wd = [wins objectAtIndex: wi];
+        if ([[wd objectForKey: @"minimized"] boolValue]) {
+            primaryWid = [[wd objectForKey: @"win"] unsignedLongValue];
+            break;
+        }
+    }
+    if (primaryWid == 0 && [wins count] > 0) {
+        primaryWid = [[[wins objectAtIndex: 0] objectForKey: @"win"] unsignedLongValue];
+    }
+    for (wi = 0; wi < [wins count]; wi++) {
+        unsigned long wid = [[[wins objectAtIndex: wi] objectForKey: @"win"] unsignedLongValue];
+        if (wid != 0 && wid != primaryWid) {
+            puntaActivateXWindow(wid);
+        }
+    }
+    if (primaryWid != 0) puntaActivateXWindow(primaryWid);
+
+    [[NSDistributedNotificationCenter defaultCenter]
+        postNotificationName: @"PuntaActivateApp"
+                      object: pName];
+    if (target && ![target hasPrefix: @"/"]) {
+        [[NSWorkspace sharedWorkspace] launchApplication: pName];
+    }
+}
+
 - (void) onContextBringToFront: (id)obj
 {
     DockItem *item = puntaDockItemFromSender(obj);
-    if (!item) return;
-    [[NSDistributedNotificationCenter defaultCenter]
-        postNotificationName: @"PuntaActivateApp"
-                      object: [item procName]];
-    if (![[item appName] hasPrefix: @"/"]) {
-        [[NSWorkspace sharedWorkspace] launchApplication: [item procName]];
-    }
+    [self _activateDockItem: item];
 }
 
 - (void) onContextNewWindow: (id)obj
@@ -856,35 +886,13 @@ static DockItem *puntaDockItemFromSender(id obj)
             if (system("pgrep -x Lighthouse >/dev/null 2>&1") != 0) {
                 NSString *finTarget = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"Lighthouse"];
                 if (!finTarget) finTarget = @"/Library/CoreServices/Lighthouse.app";
-                [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
-                                         arguments: [NSArray arrayWithObject: finTarget]];
+                puntaDockLaunchDetached(finTarget, nil);
             }
             [[NSDistributedNotificationCenter defaultCenter]
                 postNotificationName: @"PuntaOpenTrash"
                               object: nil];
         } else if ([item isRunning]) {
-            /* Gizlenmiş/küçültülmüş pencere varsa X11/puntawm üzerinden geri getir */
-            NSArray *wins = puntaWindowsForProcName(pName);
-            unsigned long targetWid = 0;
-            NSUInteger wi;
-            for (wi = 0; wi < [wins count]; wi++) {
-                NSDictionary *wd = [wins objectAtIndex: wi];
-                if ([[wd objectForKey: @"minimized"] boolValue]) {
-                    targetWid = [[wd objectForKey: @"win"] unsignedLongValue];
-                    break;
-                }
-            }
-            if (targetWid == 0 && [wins count] > 0) {
-                targetWid = [[[wins objectAtIndex: 0] objectForKey: @"win"] unsignedLongValue];
-            }
-            if (targetWid != 0) puntaActivateXWindow(targetWid);
-
-            [[NSDistributedNotificationCenter defaultCenter]
-                postNotificationName: @"PuntaActivateApp"
-                              object: pName];
-            if (![target hasPrefix: @"/"]) {
-                [[NSWorkspace sharedWorkspace] launchApplication: pName];
-            }
+            [self _activateDockItem: item];
         } else {
             puntaDockLaunchDetached(target, nil);
         }

@@ -1417,6 +1417,8 @@ static void puntaSetBacklightPct(int pct)
     NSArray          *currentMenuTree;
     NSString         *pendingAppName;
     NSArray          *pendingMenuTree;
+    NSDictionary     *pendingFocusInfo;
+    Window            currentFocusedXWin;
     NSTimer          *clockTimer;
     NSWindow         *lockWin;
     NSSecureTextField *lockPassField;
@@ -1462,6 +1464,7 @@ static void puntaSetBacklightPct(int pct)
     RELEASE(currentMenuTree);
     RELEASE(pendingAppName);
     RELEASE(pendingMenuTree);
+    RELEASE(pendingFocusInfo);
     RELEASE(barView);
     RELEASE(barWin);
     [super dealloc];
@@ -3577,7 +3580,10 @@ static int gActiveToastCount = 0;
     [self closeDropdownsFromLevel: 0];
 
     [NSObject cancelPreviousPerformRequestsWithTarget: self
-                                             selector: @selector(_applyFallbackFocusedApp:)
+                                             selector: @selector(_applyFallbackFocusedApp)
+                                               object: nil];
+    [NSObject cancelPreviousPerformRequestsWithTarget: self
+                                             selector: @selector(_requestFocusSyncIfStale)
                                                object: nil];
     ASSIGN(activeAppName, pendingAppName);
     ASSIGN(currentMenuTree, pendingMenuTree);
@@ -3760,11 +3766,12 @@ static int gActiveToastCount = 0;
 {
     [self closeDropdownsFromLevel: 0];
     [NSObject cancelPreviousPerformRequestsWithTarget: self
-                                             selector: @selector(_applyFallbackFocusedApp:)
+                                             selector: @selector(_applyFallbackFocusedApp)
                                                object: nil];
     [NSObject cancelPreviousPerformRequestsWithTarget: self
-                                             selector: @selector(_requestFocusSyncIfStale:)
+                                             selector: @selector(_requestFocusSyncIfStale)
                                                object: nil];
+    DESTROY(pendingFocusInfo);
     @try {
         DESTROY(activeClient);
     } @catch (NSException *ex) {
@@ -3794,11 +3801,18 @@ static int gActiveToastCount = 0;
     }
 }
 
-- (void) _applyFallbackFocusedApp: (NSDictionary *)info
+- (void) _applyFallbackFocusedApp
 {
+    NSDictionary *info = pendingFocusInfo;
+    if (!info) return;
     NSString *appName = [info objectForKey: @"proc"];
     NSNumber *pidNum  = [info objectForKey: @"pid"];
+    NSNumber *winNum  = [info objectForKey: @"win"];
     if (!appName || [appName length] == 0) return;
+    if (winNum && (Window)[winNum unsignedLongValue] != currentFocusedXWin) {
+        /* Odak bu arada başka pencereye geçtiyse eski yedek başlığı yazma */
+        return;
+    }
     if (pidNum && [pidNum intValue] > 0 && kill((pid_t)[pidNum intValue], 0) != 0 && errno == ESRCH) {
         /* Süreç artık kapanmışsa eski yedek başlığı üst çubuğa yazma */
         return;
@@ -3820,12 +3834,18 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
     return 0;
 }
 
-- (void) _requestFocusSyncIfStale: (NSDictionary *)info
+- (void) _requestFocusSyncIfStale
 {
+    NSDictionary *info = pendingFocusInfo;
+    if (!info) return;
     NSString *procName = [info objectForKey: @"proc"];
     NSNumber *pidNum   = [info objectForKey: @"pid"];
+    NSNumber *winNum   = [info objectForKey: @"win"];
     if (!procName || [procName length] == 0) return;
-    if (activeAppName && [activeAppName isEqualToString: procName]) return;
+    if (winNum && (Window)[winNum unsignedLongValue] != currentFocusedXWin) return;
+    if (pidNum && [pidNum intValue] > 0 && kill((pid_t)[pidNum intValue], 0) != 0 && errno == ESRCH) return;
+    if (activeAppName && [activeAppName isEqualToString: procName] &&
+        currentMenuTree && [currentMenuTree count] > 0) return;
 
     NSDistributedNotificationCenter *dnc = [NSDistributedNotificationCenter defaultCenter];
     if (pidNum && [pidNum intValue] > 0) {
@@ -3835,10 +3855,10 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
         [dnc postNotificationName: @"PuntaRequestMenuExport" object: procName];
     }
     [NSObject cancelPreviousPerformRequestsWithTarget: self
-                                             selector: @selector(_applyFallbackFocusedApp:)
+                                             selector: @selector(_applyFallbackFocusedApp)
                                                object: nil];
-    [self performSelector: @selector(_applyFallbackFocusedApp:)
-               withObject: info
+    [self performSelector: @selector(_applyFallbackFocusedApp)
+               withObject: nil
                afterDelay: 0.25];
 }
 
@@ -3852,7 +3872,7 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
     static pid_t lastWinPid = 0;
     static Window lastMismatchWin = None;
     static NSString *lastMismatchApp = nil;
-    static NSDictionary *lastReqInfo = nil;
+    static NSTimeInterval lastMismatchTime = 0.0;
 
     if (!focusDpy) {
         focusDpy = XOpenDisplay(NULL);
@@ -3873,6 +3893,7 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
         if (nitems > 0) activeWin = *(Window *)prop;
         XFree(prop);
     }
+    currentFocusedXWin = activeWin;
 
     if (activeWin == None) {
         if (lastWin != None && lastWinPid > 0 && kill(lastWinPid, 0) != 0 && errno == ESRCH) {
@@ -3882,6 +3903,7 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
             ASSIGN(lastWinProc, nil);
             lastMismatchWin = None;
             ASSIGN(lastMismatchApp, nil);
+            lastMismatchTime = 0.0;
             if (activeAppName && deadProc && [activeAppName isEqualToString: deadProc]) {
                 [self _clearActiveMenu];
             }
@@ -3891,24 +3913,28 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
     }
 
     if (activeWin == lastWin) {
-        /* If another app (e.g. Fener closing a window) overwrote the menu bar while
-         * activeWin is still focused in puntawm, re-request the active window's menu! */
+        /* If another app (e.g. Fener closing a window or a closed app) left a stale menu
+         * while activeWin is focused in puntawm, re-request the active window's menu! */
         if (lastWinProc && [lastWinProc length] > 0 &&
             (!activeAppName || ![activeAppName isEqualToString: lastWinProc])) {
+            NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
             if (lastMismatchWin != activeWin || !lastMismatchApp ||
-                ![lastMismatchApp isEqualToString: (activeAppName ?: @"")]) {
+                ![lastMismatchApp isEqualToString: (activeAppName ?: @"")] ||
+                (now - lastMismatchTime) >= 1.5) {
                 lastMismatchWin = activeWin;
                 ASSIGN(lastMismatchApp, (activeAppName ?: @""));
+                lastMismatchTime = now;
                 NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
                     lastWinProc, @"proc",
                     [NSNumber numberWithInt: (int)lastWinPid], @"pid",
+                    [NSNumber numberWithUnsignedLong: (unsigned long)activeWin], @"win",
                     nil];
-                ASSIGN(lastReqInfo, info);
+                ASSIGN(pendingFocusInfo, info);
                 [NSObject cancelPreviousPerformRequestsWithTarget: self
-                                                         selector: @selector(_requestFocusSyncIfStale:)
+                                                         selector: @selector(_requestFocusSyncIfStale)
                                                            object: nil];
-                [self performSelector: @selector(_requestFocusSyncIfStale:)
-                           withObject: lastReqInfo
+                [self performSelector: @selector(_requestFocusSyncIfStale)
+                           withObject: nil
                            afterDelay: 0.12];
             }
         }
@@ -3951,6 +3977,7 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
     ASSIGN(lastWinProc, procName);
     lastMismatchWin = None;
     ASSIGN(lastMismatchApp, nil);
+    lastMismatchTime = 0.0;
     if (!procName || [procName length] == 0) return;
     if ([procName isEqualToString: @"MenuServer"] ||
         [procName isEqualToString: @"Dock"] ||
@@ -3966,13 +3993,14 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
         NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
             procName, @"proc",
             [NSNumber numberWithInt: (int)pid], @"pid",
+            [NSNumber numberWithUnsignedLong: (unsigned long)activeWin], @"win",
             nil];
-        ASSIGN(lastReqInfo, info);
+        ASSIGN(pendingFocusInfo, info);
         [NSObject cancelPreviousPerformRequestsWithTarget: self
-                                                 selector: @selector(_requestFocusSyncIfStale:)
+                                                 selector: @selector(_requestFocusSyncIfStale)
                                                    object: nil];
-        [self performSelector: @selector(_requestFocusSyncIfStale:)
-                   withObject: lastReqInfo
+        [self performSelector: @selector(_requestFocusSyncIfStale)
+                   withObject: nil
                    afterDelay: 0.18];
     }
 }
