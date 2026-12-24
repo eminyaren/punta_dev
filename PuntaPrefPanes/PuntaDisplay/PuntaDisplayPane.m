@@ -909,8 +909,6 @@ static NSString *runCap(NSString *cmd)
     [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xsetroot"
                              arguments: [NSArray arrayWithObjects: @"-solid", hex, nil]];
 
-    runCap(@"command -v xrefresh >/dev/null 2>&1 && xrefresh >/dev/null 2>&1 || true");
-
     [self _scanXrandr];
     [self _publishScreenBoundsFromLayout: outputs];
 

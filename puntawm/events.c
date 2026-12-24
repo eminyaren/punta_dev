@@ -179,6 +179,8 @@ void handle_screen_resize(int nw, int nh) {
         }
         if (nx != c->x || ny != c->y) client_move(c, nx, ny);
     }
+    /* Çözünürlük değişimi sırasında takılı kalabilecek SyncPointer kilidini serbest bırak */
+    XAllowEvents(dpy, AsyncPointer, CurrentTime);
     XFlush(dpy);
 }
 
@@ -486,7 +488,10 @@ void handle_event(XEvent *ev) {
             } else {
                 c = client_from_window(be->window);
             }
-            if (!c) break;
+            if (!c) {
+                XAllowEvents(dpy, ReplayPointer, be->time);
+                break;
+            }
 
             int fw = c->w + 2 * BORDER_WIDTH;
             int fh = c->is_shaded ? TITLEBAR_HEIGHT : (c->h + TITLEBAR_HEIGHT + BORDER_WIDTH);
