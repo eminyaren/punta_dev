@@ -646,9 +646,12 @@ static void punta_wpe_bridge_destroy(gpointer data)
     BOOL pendingFullscreenAck;
     BOOL pendingFullscreenAckState;
     uint64_t fullscreenGen;
+    uint64_t fullscreenAckGen;
     uint64_t diagFramesRecv;
     uint64_t diagEglPresented;
     uint64_t diagFramesAcked;
+    NSTimer *diagFsTimer;
+    int diagFsTicksLeft;
     NSTimer *framePacingTimer;
     BOOL isShutDown;
     BOOL isSleeping;
@@ -1528,6 +1531,10 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
     [self _cancelFramePacingTimer];
     frameCompletePending = NO;
     domFullscreenActive = NO;
+    if (diagFsTimer) {
+        [diagFsTimer invalidate];
+        diagFsTimer = nil;
+    }
     if (curEGLImg && exportable) {
         wpe_view_backend_exportable_fdo_egl_dispatch_release_exported_image(exportable, curEGLImg);
         curEGLImg = NULL;
@@ -2128,6 +2135,7 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
 - (void) _invalidatePendingFullscreen
 {
     fullscreenGen++;
+    fullscreenAckGen++;
     pendingFullscreenEnter = NO;
     pendingFullscreenAck = NO;
     [NSObject cancelPreviousPerformRequestsWithTarget: self];
@@ -2158,11 +2166,44 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     [self notifyFullscreenChanged: [[info objectForKey: @"enable"] boolValue]];
 }
 
+- (void) _diagFsTick: (NSTimer *)t
+{
+    if (isShutDown || diagFsTicksLeft <= 0) {
+        if (diagFsTimer) {
+            [diagFsTimer invalidate];
+            diagFsTimer = nil;
+        }
+        return;
+    }
+    diagFsTicksLeft--;
+    NSRect b = [self bounds];
+    puntaLog(@"PuntaWeb", @"FS tick=%d fs=%d mode=%s size=%dx%d recv=%llu egl=%llu ack=%llu",
+             20 - diagFsTicksLeft,
+             domFullscreenActive ? 1 : 0,
+             (usesEGLExportable && !lastFrameWasShm) ? "egl" : "shm",
+             (int)b.size.width, (int)b.size.height,
+             (unsigned long long)diagFramesRecv,
+             (unsigned long long)diagEglPresented,
+             (unsigned long long)diagFramesAcked);
+    if (diagFsTicksLeft <= 0 && diagFsTimer) {
+        [diagFsTimer invalidate];
+        diagFsTimer = nil;
+    }
+}
+
+- (void) _completePendingFullscreenAckForGen: (NSNumber *)genNum
+{
+    if (isShutDown || !pendingFullscreenAck) return;
+    if (genNum && [genNum unsignedLongLongValue] != fullscreenAckGen) return;
+    [self completePendingFullscreenAck];
+}
+
 - (void) completePendingFullscreenAck
 {
     if (!pendingFullscreenAck || isShutDown) return;
     BOOL fs = pendingFullscreenAckState;
     pendingFullscreenAck = NO;
+    fullscreenAckGen++;
     if (wpeBackend) {
         if (fs) {
             wpe_view_backend_dispatch_did_enter_fullscreen(wpeBackend);
@@ -2172,8 +2213,10 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     }
     if (g_strcmp0(g_getenv("PUNTA_WEB_DIAGNOSTICS"), "1") == 0) {
         NSRect b = [self bounds];
-        puntaLog(@"PuntaWeb", @"FS ack=%d size=%dx%d recv=%llu egl=%llu ack=%llu",
-                 fs ? 1 : 0, (int)b.size.width, (int)b.size.height,
+        puntaLog(@"PuntaWeb", @"FS ack=%d mode=%s size=%dx%d recv=%llu egl=%llu ack=%llu",
+                 fs ? 1 : 0,
+                 (usesEGLExportable && !lastFrameWasShm) ? "egl" : "shm",
+                 (int)b.size.width, (int)b.size.height,
                  (unsigned long long)diagFramesRecv,
                  (unsigned long long)diagEglPresented,
                  (unsigned long long)diagFramesAcked);
@@ -2187,20 +2230,38 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     domFullscreenActive = fs;
     if (g_strcmp0(g_getenv("PUNTA_WEB_DIAGNOSTICS"), "1") == 0) {
         NSRect b = [self bounds];
-        puntaLog(@"PuntaWeb", @"FS req=%d curSize=%dx%d recv=%llu egl=%llu ack=%llu",
-                 fs ? 1 : 0, (int)b.size.width, (int)b.size.height,
+        puntaLog(@"PuntaWeb", @"FS req=%d mode=%s curSize=%dx%d recv=%llu egl=%llu ack=%llu",
+                 fs ? 1 : 0,
+                 (usesEGLExportable && !lastFrameWasShm) ? "egl" : "shm",
+                 (int)b.size.width, (int)b.size.height,
                  (unsigned long long)diagFramesRecv,
                  (unsigned long long)diagEglPresented,
                  (unsigned long long)diagFramesAcked);
+        if (diagFsTimer) {
+            [diagFsTimer invalidate];
+            diagFsTimer = nil;
+        }
+        diagFsTicksLeft = 20;
+        diagFsTimer = [NSTimer scheduledTimerWithTimeInterval: 1.0
+                                                       target: self
+                                                     selector: @selector(_diagFsTick:)
+                                                     userInfo: nil
+                                                      repeats: YES];
     }
     pendingFullscreenAck = YES;
     pendingFullscreenAckState = fs;
+    fullscreenAckGen++;
+    uint64_t thisAckGen = fullscreenAckGen;
     if (delegate && [delegate respondsToSelector: @selector(webView:didChangeFullscreen:)]) {
         [delegate webView: self didChangeFullscreen: fs];
     }
     /* Pencere yöneticisi boyutu kesinleştirince windowDidResize: onayı anında gönderir;
-     * pencere zaten hedef boyuttaysa 150 ms yedek zamanlayıcı devreye girer. */
-    [self performSelector: @selector(completePendingFullscreenAck) withObject: nil afterDelay: 0.15];
+     * pencere zaten hedef boyuttaysa 150 ms yedek zamanlayıcı yalnızca kendi geçişini onaylar. */
+    if (pendingFullscreenAck && fullscreenAckGen == thisAckGen) {
+        [self performSelector: @selector(_completePendingFullscreenAckForGen:)
+                   withObject: [NSNumber numberWithUnsignedLongLong: thisAckGen]
+                   afterDelay: 0.15];
+    }
 }
 
 - (void) exitDOMFullscreen
@@ -4520,11 +4581,17 @@ static NSColor *puntaWebAccentColor(void)
         [self ensureMainWindow];
         return;
     }
-    NSString *webApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"PuntaWeb"];
-    if (!webApp) webApp = @"PuntaWeb";
-    NSString *esc = [webApp stringByReplacingOccurrencesOfString: @"'" withString: @"'\"'\"'"];
-    NSString *cmd = [NSString stringWithFormat: @"openapp '%@' >/dev/null 2>&1 &", esc];
-    system([cmd UTF8String]);
+    NSString *webApp = [[NSBundle mainBundle] bundlePath];
+    if (!webApp || ![webApp hasSuffix: @".app"]) {
+        webApp = [[NSWorkspace sharedWorkspace] fullPathForApplication: @"Web"];
+    }
+    if (!webApp || [webApp length] == 0) webApp = @"/Applications/Web.app";
+    @try {
+        [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
+                                 arguments: [NSArray arrayWithObject: webApp]];
+    } @catch (NSException *ex) {
+        puntaLog(@"PuntaWeb", @"actionNewWindow launch failed for %@: %@", webApp, ex);
+    }
 }
 - (void) actionNewTab: (id)sender        { [self addNewTabWithURL: puntaWebHomeURL() ephemeral: NO]; }
 - (void) actionNewPrivateTab: (id)sender { [self addNewTabWithURL: puntaWebHomeURL() ephemeral: YES]; }

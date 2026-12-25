@@ -1282,6 +1282,11 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
                selector: @selector(_onDockNewWindow:)
                    name: @"PuntaNewWindow"
                  object: procName];
+        [[NSDistributedNotificationCenter defaultCenter]
+            addObserver: self
+               selector: @selector(_onDockNewWindow:)
+                   name: @"PuntaNewWindow"
+                 object: [NSString stringWithFormat: @"%d", (int)getpid()]];
 
         /* PuntaMenuServer sonradan hazır olursa aktif uygulamanın menüsünü yeniden gönder */
         [[NSDistributedNotificationCenter defaultCenter]

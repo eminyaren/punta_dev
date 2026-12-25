@@ -842,17 +842,37 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
     [win makeKeyAndOrderFront: nil];
 }
 
+- (void) _drainPendingOpenRequestsWithFallback: (NSString *)fallbackPath
+{
+    NSArray *queued = puntaDrainSingleInstancePayloads(@"PuntaNotes");
+    NSUInteger i;
+    BOOL handledAny = NO;
+    for (i = 0; i < [queued count]; i++) {
+        NSString *p = [queued objectAtIndex: i];
+        handledAny = YES;
+        if ([p length] > 0 && [[NSFileManager defaultManager] fileExistsAtPath: p]) {
+            [self openFileAtPath: p];
+        } else {
+            [self buildWindow];
+        }
+    }
+    if (!handledAny && fallbackPath != nil) {
+        if ([fallbackPath length] > 0 && [[NSFileManager defaultManager] fileExistsAtPath: fallbackPath]) {
+            [self openFileAtPath: fallbackPath];
+        } else {
+            [self buildWindow];
+        }
+    }
+    if (handledAny || fallbackPath != nil) {
+        [NSApp activateIgnoringOtherApps: YES];
+        [win makeKeyAndOrderFront: nil];
+    }
+}
+
 - (void) _onRemoteOpenFile: (NSNotification *)n
 {
-    NSString *p = [n object];
-    if ([p isKindOfClass: [NSString class]] && [p length] > 0 &&
-        [[NSFileManager defaultManager] fileExistsAtPath: p]) {
-        [self openFileAtPath: p];
-    } else {
-        [self buildWindow];
-    }
-    [NSApp activateIgnoringOtherApps: YES];
-    [win makeKeyAndOrderFront: nil];
+    NSString *p = [[n object] isKindOfClass: [NSString class]] ? (NSString *)[n object] : @"";
+    [self _drainPendingOpenRequestsWithFallback: p];
 }
 
 - (void) _onGracefulTerminate: (NSNotification *)n
@@ -878,11 +898,13 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
 
     NSArray *args = [[NSProcessInfo processInfo] arguments];
     if ([args count] > 1) {
-        NSString *p = [args objectAtIndex: 1];
-        if ([[NSFileManager defaultManager] fileExistsAtPath: p]) {
+        NSString *p = puntaResolveAbsolutePath([args objectAtIndex: 1]);
+        if ([p length] > 0 && [[NSFileManager defaultManager] fileExistsAtPath: p]) {
             [self openFileAtPath: p];
         }
     }
+    /* Soğuk başlangıç sırasında ikinci süreçten gelen istekleri kaybetme */
+    [self _drainPendingOpenRequestsWithFallback: nil];
 }
 
 - (BOOL) application: (NSApplication *)app openFile: (NSString *)filename
@@ -1107,10 +1129,13 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
 
 - (void) actionNewWindow: (id)sender
 {
-    if (win) {
-        [NSApp activateIgnoringOtherApps: YES];
-        [win makeKeyAndOrderFront: nil];
+    if (win && [win isVisible]) {
+        [self onNew: sender];
+    } else {
+        [self buildWindow];
     }
+    [NSApp activateIgnoringOtherApps: YES];
+    [win makeKeyAndOrderFront: nil];
 }
 
 - (BOOL) applicationShouldTerminateAfterLastWindowClosed: (NSApplication *)app { return NO; }
@@ -1120,8 +1145,9 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
 int main(int argc, const char *argv[])
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    NSString *argPath = (argc > 1 && argv[1] && argv[1][0] != '-')
+    NSString *rawArg = (argc > 1 && argv[1] && argv[1][0] != '-')
         ? [NSString stringWithUTF8String: argv[1]] : @"";
+    NSString *argPath = puntaResolveAbsolutePath(rawArg);
     if (!puntaAcquireSingleInstance(@"PuntaNotes", @"PuntaNotesOpenFile", argPath)) {
         [pool release];
         return 0;

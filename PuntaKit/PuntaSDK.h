@@ -94,8 +94,45 @@ static inline void puntaNotify(NSString *title, NSString *message)
                         nil]];
 }
 
-/* Single-instance lock: if another instance is already running, forward payload
- * via NSDistributedNotificationCenter and return NO so the secondary process exits. */
+/* Resolve a possibly relative filesystem path against the caller's cwd. */
+static inline NSString *puntaResolveAbsolutePath(NSString *rawPath)
+{
+    if (!rawPath || [rawPath length] == 0) return @"";
+    if ([rawPath hasPrefix: @"/"]) return [rawPath stringByStandardizingPath];
+    NSString *cwd = [[NSFileManager defaultManager] currentDirectoryPath];
+    if (!cwd || [cwd length] == 0) return rawPath;
+    return [[cwd stringByAppendingPathComponent: rawPath] stringByStandardizingPath];
+}
+
+/* Drain any queued single-instance handoff payloads written while the primary
+ * process was starting up or busy. Returns payloads in FIFO order. */
+static inline NSArray *puntaDrainSingleInstancePayloads(NSString *appId)
+{
+    if (!appId || [appId length] == 0) return [NSArray array];
+    NSString *qDir = [puntaRuntimeDir() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"handoff_%@", appId]];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *entries = [fm directoryContentsAtPath: qDir];
+    if (!entries || [entries count] == 0) return [NSArray array];
+    NSArray *sorted = [entries sortedArrayUsingSelector: @selector(compare:)];
+    NSMutableArray *out = [NSMutableArray array];
+    NSUInteger i;
+    for (i = 0; i < [sorted count]; i++) {
+        NSString *fn = [sorted objectAtIndex: i];
+        if (![fn hasSuffix: @".req"]) continue;
+        NSString *fp = [qDir stringByAppendingPathComponent: fn];
+        NSString *content = [NSString stringWithContentsOfFile: fp
+                                                      encoding: NSUTF8StringEncoding
+                                                         error: NULL];
+        unlink([fp UTF8String]);
+        [out addObject: (content ? content : @"")];
+    }
+    return out;
+}
+
+/* Single-instance lock: if another instance is already running, enqueue payload
+ * atomically in runtime handoff dir, notify via NSDistributedNotificationCenter,
+ * and return NO so the secondary process exits cleanly without losing cold-start opens. */
 static inline BOOL puntaAcquireSingleInstance(NSString *appId, NSString *notifName, NSString *payload)
 {
     if (!appId || [appId length] == 0) return YES;
@@ -108,10 +145,26 @@ static inline BOOL puntaAcquireSingleInstance(NSString *appId, NSString *notifNa
         return YES;
     }
     close(fd);
+
+    NSString *safePayload = payload ? payload : @"";
+    NSString *qDir = [puntaRuntimeDir() stringByAppendingPathComponent:
+        [NSString stringWithFormat: @"handoff_%@", appId]];
+    mkdir([qDir UTF8String], 0700);
+    struct timespec ts;
+    memset(&ts, 0, sizeof(ts));
+    clock_gettime(CLOCK_REALTIME, &ts);
+    NSString *baseName = [NSString stringWithFormat: @"%012ld_%09ld_%d",
+                          (long)ts.tv_sec, (long)ts.tv_nsec, (int)getpid()];
+    NSString *tmpPath = [qDir stringByAppendingPathComponent: [baseName stringByAppendingString: @".tmp"]];
+    NSString *reqPath = [qDir stringByAppendingPathComponent: [baseName stringByAppendingString: @".req"]];
+    if ([safePayload writeToFile: tmpPath atomically: NO encoding: NSUTF8StringEncoding error: NULL]) {
+        rename([tmpPath UTF8String], [reqPath UTF8String]);
+    }
+
     if (notifName && [notifName length] > 0) {
         [[NSDistributedNotificationCenter defaultCenter]
             postNotificationName: notifName
-                          object: (payload ? payload : @"")
+                          object: safePayload
                         userInfo: nil
               deliverImmediately: YES];
         [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.08]];

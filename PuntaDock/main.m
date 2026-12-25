@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -589,14 +591,65 @@ static DockItem *puntaDockItemFromSender(id obj)
     [self _activateDockItem: item];
 }
 
+static pid_t puntaFirstAlivePidForProcName(NSString *procName)
+{
+    if (!procName || [procName length] == 0) return 0;
+    const char *want = [procName UTF8String];
+    uid_t myUid = getuid();
+    DIR *dir = opendir("/proc");
+    if (!dir) return 0;
+    pid_t found = 0;
+    struct dirent *de;
+    while ((de = readdir(dir)) != NULL) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        pid_t pid = (pid_t)atoi(de->d_name);
+        if (pid <= 0) continue;
+        char pbuf[64];
+        snprintf(pbuf, sizeof(pbuf), "/proc/%d", (int)pid);
+        struct stat st;
+        if (stat(pbuf, &st) != 0 || st.st_uid != myUid) continue;
+        snprintf(pbuf, sizeof(pbuf), "/proc/%d/comm", (int)pid);
+        FILE *cf = fopen(pbuf, "r");
+        if (!cf) continue;
+        char cbuf[64] = {0};
+        BOOL match = (fgets(cbuf, sizeof(cbuf), cf) != NULL);
+        fclose(cf);
+        if (!match) continue;
+        size_t len = strlen(cbuf);
+        while (len > 0 && (cbuf[len - 1] == '\n' || cbuf[len - 1] == '\r')) cbuf[--len] = '\0';
+        if (strcmp(cbuf, want) != 0) continue;
+        snprintf(pbuf, sizeof(pbuf), "/proc/%d/stat", (int)pid);
+        FILE *sf = fopen(pbuf, "r");
+        if (sf) {
+            char sbuf[256] = {0};
+            if (fgets(sbuf, sizeof(sbuf), sf)) {
+                char *rp = strrchr(sbuf, ')');
+                if (rp && rp[1] == ' ' && rp[2] == 'Z') {
+                    fclose(sf);
+                    continue;
+                }
+            }
+            fclose(sf);
+        }
+        found = pid;
+        break;
+    }
+    closedir(dir);
+    return found;
+}
+
 - (void) onContextNewWindow: (id)obj
 {
     DockItem *item = puntaDockItemFromSender(obj);
     if (!item) return;
     if ([item isRunning]) {
+        pid_t targetPid = puntaFirstAlivePidForProcName([item procName]);
+        NSString *targetObj = (targetPid > 0)
+            ? [NSString stringWithFormat: @"%d", (int)targetPid]
+            : [item procName];
         [[NSDistributedNotificationCenter defaultCenter]
             postNotificationName: @"PuntaNewWindow"
-                          object: [item procName]];
+                          object: targetObj];
     } else {
         puntaDockLaunchDetached([item appName], nil);
     }
