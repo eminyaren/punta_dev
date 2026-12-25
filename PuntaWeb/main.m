@@ -1746,6 +1746,7 @@ static NSTimeInterval puntaWebMinFrameInterval(void)
         curEGLImg = NULL;
     }
     lastFrameWasShm = YES;
+    diagFramesRecv++;
     if (gWebUseEGL) {
         puntaWebSetEGLWindowVisible(NO);
     }
@@ -1824,6 +1825,7 @@ static NSTimeInterval puntaWebMinFrameInterval(void)
         lastFrameTime = now;
         frameCompletePending = NO;
         wpe_view_backend_exportable_fdo_dispatch_frame_complete(exportable);
+        diagFramesAcked++;
     } else {
         frameCompletePending = YES;
     }
@@ -2177,8 +2179,9 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     }
     diagFsTicksLeft--;
     NSRect b = [self bounds];
-    puntaLog(@"PuntaWeb", @"FS tick=%d fs=%d mode=%s size=%dx%d recv=%llu egl=%llu ack=%llu",
+    puntaLog(@"PuntaWeb", @"FS tick=%d gen=%llu fs=%d mode=%s size=%dx%d recv=%llu egl=%llu ack=%llu",
              20 - diagFsTicksLeft,
+             (unsigned long long)fullscreenAckGen,
              domFullscreenActive ? 1 : 0,
              (usesEGLExportable && !lastFrameWasShm) ? "egl" : "shm",
              (int)b.size.width, (int)b.size.height,
@@ -2198,10 +2201,18 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     [self completePendingFullscreenAck];
 }
 
+- (void) completePendingFullscreenAckForWindowFullSize: (BOOL)isFullSize
+{
+    if (!pendingFullscreenAck || isShutDown) return;
+    if (pendingFullscreenAckState != isFullSize) return;
+    [self completePendingFullscreenAck];
+}
+
 - (void) completePendingFullscreenAck
 {
     if (!pendingFullscreenAck || isShutDown) return;
     BOOL fs = pendingFullscreenAckState;
+    uint64_t ackedGen = fullscreenAckGen;
     pendingFullscreenAck = NO;
     fullscreenAckGen++;
     if (wpeBackend) {
@@ -2213,8 +2224,9 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     }
     if (g_strcmp0(g_getenv("PUNTA_WEB_DIAGNOSTICS"), "1") == 0) {
         NSRect b = [self bounds];
-        puntaLog(@"PuntaWeb", @"FS ack=%d mode=%s size=%dx%d recv=%llu egl=%llu ack=%llu",
+        puntaLog(@"PuntaWeb", @"FS ack=%d gen=%llu mode=%s size=%dx%d recv=%llu egl=%llu ack=%llu",
                  fs ? 1 : 0,
+                 (unsigned long long)ackedGen,
                  (usesEGLExportable && !lastFrameWasShm) ? "egl" : "shm",
                  (int)b.size.width, (int)b.size.height,
                  (unsigned long long)diagFramesRecv,
@@ -2228,10 +2240,15 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
     if (fs && !tabActive) return;
     if (domFullscreenActive == fs) return;
     domFullscreenActive = fs;
+    pendingFullscreenAck = YES;
+    pendingFullscreenAckState = fs;
+    fullscreenAckGen++;
+    uint64_t thisAckGen = fullscreenAckGen;
     if (g_strcmp0(g_getenv("PUNTA_WEB_DIAGNOSTICS"), "1") == 0) {
         NSRect b = [self bounds];
-        puntaLog(@"PuntaWeb", @"FS req=%d mode=%s curSize=%dx%d recv=%llu egl=%llu ack=%llu",
+        puntaLog(@"PuntaWeb", @"FS req=%d gen=%llu mode=%s curSize=%dx%d recv=%llu egl=%llu ack=%llu",
                  fs ? 1 : 0,
+                 (unsigned long long)thisAckGen,
                  (usesEGLExportable && !lastFrameWasShm) ? "egl" : "shm",
                  (int)b.size.width, (int)b.size.height,
                  (unsigned long long)diagFramesRecv,
@@ -2248,10 +2265,6 @@ static void on_js_copy_done(GObject *src, GAsyncResult *res, gpointer user_data)
                                                      userInfo: nil
                                                       repeats: YES];
     }
-    pendingFullscreenAck = YES;
-    pendingFullscreenAckState = fs;
-    fullscreenAckGen++;
-    uint64_t thisAckGen = fullscreenAckGen;
     if (delegate && [delegate respondsToSelector: @selector(webView:didChangeFullscreen:)]) {
         [delegate webView: self didChangeFullscreen: fs];
     }
@@ -4201,7 +4214,10 @@ static NSColor *puntaWebAccentColor(void)
     if ([notif object] == win) {
         [self rebuildBookmarksBar];
         [self _layoutWebContainer];
-        [[self activeWebView] completePendingFullscreenAck];
+        NSRect wf = [win frame];
+        NSRect sf = puntaLiveScreenFrame();
+        BOOL isFullSize = (wf.size.width >= sf.size.width - 8.0 && wf.size.height >= sf.size.height - 8.0);
+        [[self activeWebView] completePendingFullscreenAckForWindowFullSize: isFullSize];
     }
 }
 

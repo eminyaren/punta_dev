@@ -121,11 +121,18 @@ static inline NSArray *puntaDrainSingleInstancePayloads(NSString *appId)
         NSString *fn = [sorted objectAtIndex: i];
         if (![fn hasSuffix: @".req"]) continue;
         NSString *fp = [qDir stringByAppendingPathComponent: fn];
+        NSError *readErr = nil;
         NSString *content = [NSString stringWithContentsOfFile: fp
                                                       encoding: NSUTF8StringEncoding
-                                                         error: NULL];
+                                                         error: &readErr];
+        if (content == nil) {
+            NSString *badPath = [fp stringByAppendingString: @".bad"];
+            rename([fp UTF8String], [badPath UTF8String]);
+            puntaLog(appId, @"Single-instance handoff unreadable (%@), moved to %@", readErr, [badPath lastPathComponent]);
+            continue;
+        }
         unlink([fp UTF8String]);
-        [out addObject: (content ? content : @"")];
+        [out addObject: content];
     }
     return out;
 }
@@ -157,8 +164,14 @@ static inline BOOL puntaAcquireSingleInstance(NSString *appId, NSString *notifNa
                           (long)ts.tv_sec, (long)ts.tv_nsec, (int)getpid()];
     NSString *tmpPath = [qDir stringByAppendingPathComponent: [baseName stringByAppendingString: @".tmp"]];
     NSString *reqPath = [qDir stringByAppendingPathComponent: [baseName stringByAppendingString: @".req"]];
-    if ([safePayload writeToFile: tmpPath atomically: NO encoding: NSUTF8StringEncoding error: NULL]) {
-        rename([tmpPath UTF8String], [reqPath UTF8String]);
+    NSError *writeErr = nil;
+    if ([safePayload writeToFile: tmpPath atomically: NO encoding: NSUTF8StringEncoding error: &writeErr]) {
+        if (rename([tmpPath UTF8String], [reqPath UTF8String]) != 0) {
+            unlink([tmpPath UTF8String]);
+            puntaLog(appId, @"Single-instance handoff rename failed: %s", strerror(errno));
+        }
+    } else {
+        puntaLog(appId, @"Single-instance handoff write failed: %@", writeErr);
     }
 
     if (notifName && [notifName length] > 0) {

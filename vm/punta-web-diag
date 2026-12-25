@@ -35,8 +35,8 @@ mkdir -p "$(dirname "$OUT")" 2>/dev/null || true
         echo "(gst-inspect-1.0 not installed)"
     fi
     echo ""
-    echo "=== ~/Library/Logs/PuntaWeb.log (last 35 lines) ==="
-    tail -n 35 "$HOME/Library/Logs/PuntaWeb.log" 2>/dev/null || echo "(no PuntaWeb.log)"
+    echo "=== ~/Library/Logs/PuntaWeb.log (last 65 lines) ==="
+    tail -n 65 "$HOME/Library/Logs/PuntaWeb.log" 2>/dev/null || echo "(no PuntaWeb.log)"
 } > "$OUT" 2>&1
 
 if [ -t 1 ]; then
