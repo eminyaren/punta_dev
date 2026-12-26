@@ -1350,7 +1350,9 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
     unlink([wpath UTF8String]);
     [[NSDistributedNotificationCenter defaultCenter]
         postNotificationName: @"PuntaAppTerminated"
-                      object: procName];
+                      object: procName
+                    userInfo: nil
+          deliverImmediately: YES];
 }
 
 - (void) _syncWindowRects: (NSNotification *)notif

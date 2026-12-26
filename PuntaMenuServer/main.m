@@ -4019,8 +4019,8 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
             [barWin orderFrontRegardless];
         }
     }
+    [self _syncActiveWindowFocus];
     if (!fsNow) {
-        [self _syncActiveWindowFocus];
         [barView updateClock];
     }
     static int pbTick = 0;
@@ -4110,7 +4110,7 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
             [self _clearActiveMenu];
         }
     }
-    if ([openDropdowns count] == 0 && !(spotWin && [spotWin isVisible])) {
+    if (!fsNow && [openDropdowns count] == 0 && !(spotWin && [spotWin isVisible])) {
         [barWin orderFrontRegardless];
     }
 }
