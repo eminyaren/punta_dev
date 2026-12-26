@@ -368,7 +368,7 @@ static NSString *duMkfsCommand(NSString *fs, NSString *dev, NSString *label)
     double adjFreeMB = [self _adjacentFreeAfterRow: r];
     BOOL isMounted = ([mp length] > 0);
     BOOL isRootDisk = (protectedDisk && [[self _selectedDiskDev] isEqualToString: protectedDisk]);
-    BOOL canFSResize = ([fs isEqualToString: @"ext4"] || [fs isEqualToString: @"ntfs"]);
+    BOOL canFSResize = ([fs isEqualToString: @"ext4"] || [fs isEqualToString: @"ntfs"] || [fs isEqualToString: @"btrfs"]);
 
     [createBtn setEnabled: (isFree && sizeMB >= 128.0 && !isRootDisk)];
     [resizeBtn setEnabled: (!isFree && !isPendingNew && !isMounted && !isRootDisk && canFSResize &&
@@ -801,6 +801,14 @@ static NSString *duMkfsCommand(NSString *fs, NSString *dev, NSString *label)
                 @"partprobe %@ 2>/dev/null || true; udevadm settle 2>/dev/null || sleep 1; "
                 @"printf 'y\\n' | ntfsresize -f %@ >/dev/null",
                 puntaShellQuote(disk), pNum, newEndMB, puntaShellQuote(disk), puntaShellQuote(pDev)];
+        } else if ([fs isEqualToString: @"btrfs"]) {
+            cmd = [NSString stringWithFormat:
+                @"set -e; parted -s %@ unit MiB resizepart %@ %ldMiB; "
+                @"partprobe %@ 2>/dev/null || true; udevadm settle 2>/dev/null || sleep 1; "
+                @"MNT=$(mktemp -d /tmp/punta-btrfs-XXXXXX); "
+                @"trap 'umount \"$MNT\" 2>/dev/null || true; rmdir \"$MNT\" 2>/dev/null || true' EXIT; "
+                @"mount -t btrfs %@ \"$MNT\"; btrfs filesystem resize max \"$MNT\"; sync",
+                puntaShellQuote(disk), pNum, newEndMB, puntaShellQuote(disk), puntaShellQuote(pDev)];
         } else {
             cmd = [NSString stringWithFormat:
                 @"set -e; parted -s %@ unit MiB resizepart %@ %ldMiB; "
@@ -820,6 +828,16 @@ static NSString *duMkfsCommand(NSString *fs, NSString *dev, NSString *label)
                 @"printf 'Yes\\n' | parted ---pretend-input-tty %@ unit MiB resizepart %@ %ldMiB >/dev/null; "
                 @"partprobe %@ 2>/dev/null || true",
                 puntaShellQuote(pDev), newFsMB, puntaShellQuote(pDev), newFsMB, puntaShellQuote(pDev),
+                puntaShellQuote(disk), pNum, newEndMB, puntaShellQuote(disk)];
+        } else if ([fs isEqualToString: @"btrfs"]) {
+            cmd = [NSString stringWithFormat:
+                @"set -e; MNT=$(mktemp -d /tmp/punta-btrfs-XXXXXX); "
+                @"trap 'umount \"$MNT\" 2>/dev/null || true; rmdir \"$MNT\" 2>/dev/null || true' EXIT; "
+                @"mount -t btrfs %@ \"$MNT\"; btrfs filesystem resize %ldM \"$MNT\"; sync; "
+                @"umount \"$MNT\"; rmdir \"$MNT\"; trap - EXIT; "
+                @"printf 'Yes\\n' | parted ---pretend-input-tty %@ unit MiB resizepart %@ %ldMiB >/dev/null; "
+                @"partprobe %@ 2>/dev/null || true",
+                puntaShellQuote(pDev), newFsMB,
                 puntaShellQuote(disk), pNum, newEndMB, puntaShellQuote(disk)];
         } else {
             cmd = [NSString stringWithFormat:

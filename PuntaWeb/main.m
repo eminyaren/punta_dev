@@ -460,7 +460,7 @@ static void puntaWebSyncEGLSurface(NSWindow *nsWin, int x, int y, int w, int h)
             puntaWebDestroyEGLSurface();
             return;
         }
-        eglSwapInterval(gWebEGLDpy, 0);
+        eglSwapInterval(gWebEGLDpy, 1);
         gWebEGLX = x; gWebEGLY = y; gWebEGLW = w; gWebEGLH = h;
     } else {
         if (gWebEGLSurf != EGL_NO_SURFACE && (gWebEGLProg == 0 || gWebEGLTex == 0)) {
@@ -504,6 +504,9 @@ static BOOL puntaWebRenderEGLImage(struct wpe_fdo_egl_exported_image *img)
         glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
     }
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
     glViewport(0, gWebEGLH - drawH, drawW, drawH);
     glUseProgram(gWebEGLProg);
     glActiveTexture(GL_TEXTURE0);
@@ -534,6 +537,9 @@ static BOOL puntaWebRenderEGLImage(struct wpe_fdo_egl_exported_image *img)
         puntaWebDestroyEGLSurface();
         return NO;
     }
+    /* GPU'nun DMABUF/EGLImage okumasini bitirdiginden emin ol; boylece WPEWebProcess
+     * sonraki kareyi ayni tampona yazarken siyah kare/titreme (race) olusmaz. */
+    glFinish();
     gWebEGLConsecErrors = 0;
     return YES;
 }

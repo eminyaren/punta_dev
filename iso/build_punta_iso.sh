@@ -149,7 +149,7 @@ apt-get install -y --no-install-recommends \
     gstreamer1.0-libav gstreamer1.0-gl gstreamer1.0-pulseaudio gstreamer1.0-alsa \
     gstreamer1.0-vaapi gstreamer1.0-tools mesa-va-drivers \
     mpv pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth pulseaudio-utils alsa-utils \
-    udisks2 dosfstools exfatprogs ntfs-3g eject \
+    udisks2 dosfstools exfatprogs ntfs-3g btrfs-progs eject \
     parted gdisk e2fsprogs squashfs-tools rsync efibootmgr grub-efi-amd64-bin grub-pc-bin grub2-common os-prober \
     network-manager wpasupplicant iproute2 iputils-ping sshfs cifs-utils bluez rfkill cups-client \
     sudo polkitd pkexec libpolkit-agent-1-dev locales fontconfig fonts-dejavu-core fonts-liberation fonts-noto-color-emoji \

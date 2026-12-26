@@ -415,6 +415,7 @@ def test_objc_syntax():
         "usr/include/glib-2.0",
         "usr/lib/x86_64-linux-gnu/glib-2.0/include",
         "usr/include/wpe-webkit-2.0",
+        "usr/include/wpe-webkit-2.0/wpe-platform",
         "usr/include/wpe-1.0",
         "usr/include/wpe-fdo-1.0",
         "usr/include/libsoup-3.0",
