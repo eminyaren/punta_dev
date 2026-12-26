@@ -81,7 +81,9 @@ rm -f "$CHROOT_DIR/etc/resolv.conf"
 cp -L /etc/resolv.conf "$CHROOT_DIR/etc/resolv.conf" 2>/dev/null || echo "nameserver 1.1.1.1" > "$CHROOT_DIR/etc/resolv.conf"
 
 cat > "$CHROOT_DIR/etc/apt/sources.list" <<EOF
-deb $DEBIAN_MIRROR $DEBIAN_SUITE main contrib non-free-firmware
+deb $DEBIAN_MIRROR $DEBIAN_SUITE main contrib non-free non-free-firmware
+deb $DEBIAN_MIRROR $DEBIAN_SUITE-updates main contrib non-free non-free-firmware
+deb http://security.debian.org/debian-security $DEBIAN_SUITE-security main contrib non-free non-free-firmware
 EOF
 
 echo "punta" > "$CHROOT_DIR/etc/hostname"
@@ -100,10 +102,32 @@ mount -t sysfs sys "$CHROOT_DIR/sys"
 mount -t tmpfs tmpfs "$CHROOT_DIR/run"
 
 echo ">>> [3/6] Cekirdek, Xorg (VirtualBox/QEMU/PC), GNUstep ve Punta bagimliliklari kuruluyor..."
+LOCAL_DEBS_DIR="$SCRIPT_DIR/local-debs"
+if [ -d "$LOCAL_DEBS_DIR" ] && compgen -G "$LOCAL_DEBS_DIR/*.deb" >/dev/null; then
+    echo ">>> Yerel Punta Web/GStreamer paketleri bulundu ($LOCAL_DEBS_DIR), chroot'a ekleniyor..."
+    mkdir -p "$CHROOT_DIR/tmp/punta-local-debs"
+    cp -f "$LOCAL_DEBS_DIR"/*.deb "$CHROOT_DIR/tmp/punta-local-debs/"
+    if [ -f "$LOCAL_DEBS_DIR/Packages.gz" ]; then
+        cp -f "$LOCAL_DEBS_DIR/Packages.gz" "$CHROOT_DIR/tmp/punta-local-debs/Packages.gz"
+    fi
+    cat > "$CHROOT_DIR/etc/apt/sources.list.d/punta-local-debs.list" <<'EOF'
+deb [trusted=yes] file:/tmp/punta-local-debs ./
+EOF
+    cat > "$CHROOT_DIR/etc/apt/preferences.d/punta-local-debs" <<'EOF'
+Package: *
+Pin: origin ""
+Pin-Priority: 1001
+EOF
+fi
 chroot "$CHROOT_DIR" /bin/bash -euo pipefail -c '
 export DEBIAN_FRONTEND=noninteractive
 export LANG=C.UTF-8
 export LC_ALL=C.UTF-8
+if [ -d /tmp/punta-local-debs ] && [ ! -f /tmp/punta-local-debs/Packages.gz ]; then
+    apt-get update
+    apt-get install -y --no-install-recommends dpkg-dev
+    (cd /tmp/punta-local-debs && dpkg-scanpackages -m . /dev/null 2>/dev/null | gzip -9c > Packages.gz)
+fi
 apt-get update
 apt-get install -y --no-install-recommends \
     linux-image-amd64 live-boot systemd-sysv dbus dbus-x11 udev \
@@ -141,7 +165,9 @@ rsync -a \
     --exclude 'vm/*.qcow2' \
     --exclude 'vm/*.raw' \
     --exclude 'iso/work' \
+    --exclude 'iso/work-web-stack' \
     --exclude 'iso/out' \
+    --exclude 'iso/local-debs' \
     --exclude '.git' \
     "$REPO_ROOT/" "$CHROOT_DIR/tmp/punta-src/"
 
@@ -170,6 +196,9 @@ Punta_USER=punta Punta_AUTOLOGIN=0 bash /tmp/punta-src/vm/install_punta.sh
 
 # Plymouth Punta OS acilis ekrani kurulumu
 bash /tmp/punta-src/plymouth/install_plymouth.sh
+
+# Gecici yerel deb deposunu temizle
+rm -rf /tmp/punta-local-debs /etc/apt/sources.list.d/punta-local-debs.list /etc/apt/preferences.d/punta-local-debs
 
 # NetworkManager ve Bluetooth servisleri acik olsun
 systemctl enable NetworkManager 2>/dev/null || true

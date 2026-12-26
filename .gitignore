@@ -14,7 +14,9 @@ vm/*.qcow2
 vm/*.raw
 vm/.resized
 iso/work/
+iso/work-web-stack/
 iso/out/
+iso/local-debs/
 
 # Editor / OS clutter
 .DS_Store
