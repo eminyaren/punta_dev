@@ -155,6 +155,8 @@ int main(int argc, char **argv) {
              True, GrabModeAsync, GrabModeAsync);
     XGrabKey(dpy, XKeysymToKeycode(dpy, XK_Tab), Mod1Mask, root,
              True, GrabModeAsync, GrabModeAsync);
+    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_F11), Mod1Mask, root,
+             True, GrabModeAsync, GrabModeAsync);
     XGrabKey(dpy, XKeysymToKeycode(dpy, XK_q), Mod1Mask, root,
              True, GrabModeAsync, GrabModeAsync);
     XGrabKey(dpy, XKeysymToKeycode(dpy, XK_h), Mod1Mask, root,

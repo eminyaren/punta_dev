@@ -631,6 +631,10 @@ void handle_event(XEvent *ev) {
                 }
             } else if ((ev->xkey.state & Mod1Mask) && ks == XK_Tab) {
                 show_alttab_hud();
+            } else if ((ev->xkey.state & Mod1Mask) && ks == XK_F11) {
+                if (focused_client != NULL) {
+                    client_set_fullscreen(focused_client, !focused_client->is_fullscreen);
+                }
             } else if ((ev->xkey.state & ControlMask) && (ev->xkey.state & Mod1Mask) &&
                        (ks == XK_Left || ks == XK_Right || ks == XK_Up)) {
                 if (focused_client != NULL) {

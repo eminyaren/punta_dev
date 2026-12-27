@@ -1419,7 +1419,6 @@ static WebKitNetworkSession *getEphemeralNetworkSession(void)
                                                       selector: @selector(_onFramePacingTimer:)
                                                       userInfo: nil
                                                        repeats: NO];
-    [[NSRunLoop currentRunLoop] addTimer: framePacingTimer forMode: NSEventTrackingRunLoopMode];
 }
 
 - (void) _dispatchFrameComplete
@@ -5272,6 +5271,8 @@ static void puntaWebUncaughtException(NSException *ex)
 }
 
 static char gWebPrimaryRenderNode[32] = {0};
+static char gWebPrimaryRenderDev[128] = {0};
+static char gWebPrimaryRenderDrv[64]  = {0};
 
 static BOOL puntaHasHardwareGPU(void)
 {
@@ -5280,6 +5281,8 @@ static BOOL puntaHasHardwareGPU(void)
     BOOL found = NO;
     BOOL foundPreferred = NO;
     gWebPrimaryRenderNode[0] = '\0';
+    gWebPrimaryRenderDev[0]  = '\0';
+    gWebPrimaryRenderDrv[0]  = '\0';
     struct dirent *ent;
     char devpath[128], drvpath[160], linkbuf[256];
     char bestDev[128] = {0}, bestDrv[64] = {0};
@@ -5307,6 +5310,8 @@ static BOOL puntaHasHardwareGPU(void)
     }
     closedir(dir);
     if (found) {
+        snprintf(gWebPrimaryRenderDev, sizeof(gWebPrimaryRenderDev), "%s", bestDev);
+        snprintf(gWebPrimaryRenderDrv, sizeof(gWebPrimaryRenderDrv), "%s", bestDrv);
         puntaLog(@"PuntaWeb", @"Hardware GPU detected: %s (%s)", bestDev, bestDrv);
     }
     return found;
@@ -5347,6 +5352,18 @@ int main(int argc, const char **argv)
          * için 2D sayfa rasterını kararlı Skia CPU (2 iş parçacığı) ile çalıştır. */
         unsetenv("WEBKIT_DISABLE_DMABUF_RENDERER");
         unsetenv("LIBGL_ALWAYS_SOFTWARE");
+        /* Hibrit GPU'larda (orn. nouveau renderD128 + Intel i915 renderD129) WPEWebProcess ve
+         * GStreamer VA'nin bozuk/uyuyan nouveau dugumune degil aktif Intel/AMD dugumune baglanmasini zorla. */
+        if (gWebPrimaryRenderDev[0] != '\0') {
+            setenv("WEBKIT_WEB_RENDER_DEVICE_FILE", gWebPrimaryRenderDev, 0);
+            setenv("WPE_DRM_DEVICE", gWebPrimaryRenderDev, 0);
+            setenv("GST_VAAPI_DRM_DEVICE", gWebPrimaryRenderDev, 0);
+        }
+        if (strcmp(gWebPrimaryRenderDrv, "i915") == 0 || strcmp(gWebPrimaryRenderDrv, "xe") == 0) {
+            setenv("LIBVA_DRIVER_NAME", "iHD", 0);
+        } else if (strcmp(gWebPrimaryRenderDrv, "amdgpu") == 0 || strcmp(gWebPrimaryRenderDrv, "radeon") == 0) {
+            setenv("LIBVA_DRIVER_NAME", "radeonsi", 0);
+        }
         setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", 0);
         setenv("WEBKIT_SKIA_CPU_PAINTING_THREADS", "2", 0);
         setenv("WEBKIT_SKIA_GPU_PAINTING_THREADS", "0", 0);

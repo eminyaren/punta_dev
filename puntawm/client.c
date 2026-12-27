@@ -680,7 +680,14 @@ void client_focus(Client *c) {
             }
         }
         if (desktop_win != None) XLowerWindow(dpy, desktop_win);
-        if (!c->is_fullscreen) {
+        bool hide_prim_bars = false;
+        if (c->is_fullscreen) {
+            int fmx = 0, fmy = 0, fmw = 0, fmh = 0;
+            bool fis_prim = true;
+            get_monitor_for_point(c->x + c->w / 2, c->y + c->h / 2, &fmx, &fmy, &fmw, &fmh, &fis_prim);
+            hide_prim_bars = fis_prim;
+        }
+        if (!hide_prim_bars) {
             if (dock_win != None) XRaiseWindow(dpy, dock_win);
             if (menu_server_win != None) XRaiseWindow(dpy, menu_server_win);
         }
@@ -850,7 +857,11 @@ void client_toggle_maximize(Client *c) {
 static void update_fullscreen_state_file(void) {
     bool any_fs = false;
     for (Client *it = clients; it; it = it->next) {
-        if (it->is_fullscreen) { any_fs = true; break; }
+        if (!it->is_fullscreen) continue;
+        int mx = 0, my = 0, mw = 0, mh = 0;
+        bool is_prim = true;
+        get_monitor_for_point(it->x + it->w / 2, it->y + it->h / 2, &mx, &my, &mw, &mh, &is_prim);
+        if (is_prim) { any_fs = true; break; }
     }
     if (any_fs) {
         if (menu_server_win != None) XUnmapWindow(dpy, menu_server_win);
