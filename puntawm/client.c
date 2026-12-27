@@ -108,8 +108,10 @@ void send_configure_notify(Client *c) {
     ce.display = dpy;
     ce.event = c->win;
     ce.window = c->win;
-    ce.x = c->x + BORDER_WIDTH;
-    ce.y = c->y + TITLEBAR_HEIGHT;
+    int bw = c->is_csd ? 0 : BORDER_WIDTH;
+    int th = c->is_csd ? 0 : TITLEBAR_HEIGHT;
+    ce.x = c->x + bw;
+    ce.y = c->y + th;
     ce.width = c->w;
     ce.height = c->h;
     ce.border_width = 0;
@@ -354,6 +356,7 @@ void client_manage(Window w) {
     }
 
     /* 4. Standart Motif dekorasyon kontrolü (_MOTIF_WM_HINTS) */
+    bool detected_csd = false;
     Atom motif_hints = XInternAtom(dpy, "_MOTIF_WM_HINTS", False);
     if (motif_hints != None) {
         if (XGetWindowProperty(dpy, w, motif_hints, 0, 5, False, AnyPropertyType,
@@ -363,11 +366,25 @@ void client_manage(Window w) {
                 unsigned long *m = (unsigned long *)prop;
                 if ((m[0] & 2) && m[2] == 0) {
                     XFree(prop);
-                    XMapWindow(dpy, w);
-                    return;
+                    /* GNUstep borderless popovers/splash stay unmanaged; Electron/GTK/Qt CSD
+                     * app windows are managed framelessly so move/resize/minimize/maximize work! */
+                    XClassHint ch;
+                    memset(&ch, 0, sizeof(ch));
+                    bool is_gnustep = false;
+                    if (XGetClassHint(dpy, w, &ch)) {
+                        if (ch.res_class && strcmp(ch.res_class, "GNUstep") == 0) is_gnustep = true;
+                        if (ch.res_name) XFree(ch.res_name);
+                        if (ch.res_class) XFree(ch.res_class);
+                    }
+                    if (is_gnustep || wa.width < 200 || wa.height < 120) {
+                        XMapWindow(dpy, w);
+                        return;
+                    }
+                    detected_csd = true;
+                    prop = NULL;
                 }
             }
-            XFree(prop);
+            if (prop) XFree(prop);
         }
     }
 
@@ -404,6 +421,7 @@ void client_manage(Window w) {
     c->is_maximized = false;
     c->is_active = false;
     c->is_dialog = detected_dialog;
+    c->is_csd = detected_csd;
     c->pid = get_client_pid(c->win);
     get_client_app_class(c->win, c->wm_class, sizeof(c->wm_class));
 
@@ -418,9 +436,11 @@ void client_manage(Window w) {
         c->y = -2000;
     }
 
-    /* Çerçeve Penceresi Oluştur */
-    int fw = c->w + 2 * BORDER_WIDTH;
-    int fh = c->h + TITLEBAR_HEIGHT + BORDER_WIDTH;
+    /* Çerçeve Penceresi Oluştur (CSD uygulamalar için 0 kenarlık / 0 başlık çubuğu) */
+    int bw = c->is_csd ? 0 : BORDER_WIDTH;
+    int th = c->is_csd ? 0 : TITLEBAR_HEIGHT;
+    int fw = c->w + 2 * bw;
+    int fh = c->h + th + bw;
 
     XSetWindowAttributes fwa;
     fwa.background_pixel = WhitePixel(dpy, screen);
@@ -442,15 +462,15 @@ void client_manage(Window w) {
     XSelectInput(dpy, c->win, PropertyChangeMask | StructureNotifyMask | FocusChangeMask);
 
     /* İstemci penceresini çerçeve içine al (Reparenting) */
-    XReparentWindow(dpy, c->win, c->frame, BORDER_WIDTH, TITLEBAR_HEIGHT);
+    XReparentWindow(dpy, c->win, c->frame, bw, th);
 
     /* EWMH _NET_FRAME_EXTENTS bildir — GNUstep styleoffsets() beklemelerini ve probe pencerelerini önler */
     if (net_frame_extents != None) {
         unsigned long extents[4] = {
-            BORDER_WIDTH,
-            BORDER_WIDTH,
-            TITLEBAR_HEIGHT,
-            BORDER_WIDTH
+            (unsigned long)bw,
+            (unsigned long)bw,
+            (unsigned long)th,
+            (unsigned long)bw
         };
         XChangeProperty(dpy, c->win, net_frame_extents, XA_CARDINAL, 32,
                         PropModeReplace, (unsigned char *)extents, 4);
@@ -486,17 +506,21 @@ void client_manage(Window w) {
     /* İstemci penceresini çerçeve içine tam oturt */
     XResizeWindow(dpy, c->win, c->w, c->h);
 
-    /* Sağ-alt köşe boyutlandırma tutamacı (InputOnly, her zaman en üstte) */
-    XSetWindowAttributes rwa;
-    rwa.event_mask = ButtonPressMask;
-    rwa.cursor = XCreateFontCursor(dpy, XC_bottom_right_corner);
-    c->resize_win = XCreateWindow(dpy, c->frame,
-                                  fw - GROW_BOX_SIZE, fh - GROW_BOX_SIZE,
-                                  GROW_BOX_SIZE, GROW_BOX_SIZE, 0,
-                                  CopyFromParent, InputOnly,
-                                  CopyFromParent,
-                                  CWEventMask | CWCursor, &rwa);
-    XFreeCursor(dpy, rwa.cursor);
+    /* Sağ-alt köşe boyutlandırma tutamacı (CSD pencereler kendi kenarlarını yönetir) */
+    if (!c->is_csd) {
+        XSetWindowAttributes rwa;
+        rwa.event_mask = ButtonPressMask;
+        rwa.cursor = XCreateFontCursor(dpy, XC_bottom_right_corner);
+        c->resize_win = XCreateWindow(dpy, c->frame,
+                                      fw - GROW_BOX_SIZE, fh - GROW_BOX_SIZE,
+                                      GROW_BOX_SIZE, GROW_BOX_SIZE, 0,
+                                      CopyFromParent, InputOnly,
+                                      CopyFromParent,
+                                      CWEventMask | CWCursor, &rwa);
+        XFreeCursor(dpy, rwa.cursor);
+    } else {
+        c->resize_win = None;
+    }
 
     /* İstemciyi listeye ekle */
     c->next = clients;
@@ -506,7 +530,7 @@ void client_manage(Window w) {
     /* Pencereleri görünür yap */
     XMapWindow(dpy, c->frame);
     XMapWindow(dpy, c->win);
-    XMapRaised(dpy, c->resize_win);
+    if (c->resize_win != None) XMapRaised(dpy, c->resize_win);
 
     /* ICCCM Sentetik ConfigureNotify gönder — içerik çizimi tetiklenir */
     send_configure_notify(c);
@@ -738,8 +762,10 @@ void client_resize(Client *c, int w, int h) {
     c->w = w;
     c->h = h;
 
-    int fw = c->w + 2 * BORDER_WIDTH;
-    int fh = c->h + TITLEBAR_HEIGHT + BORDER_WIDTH;
+    int bw = c->is_csd ? 0 : BORDER_WIDTH;
+    int th = c->is_csd ? 0 : TITLEBAR_HEIGHT;
+    int fw = c->w + 2 * bw;
+    int fh = c->h + th + bw;
 
     XResizeWindow(dpy, c->frame, fw, fh);
     XResizeWindow(dpy, c->win, c->w, c->h);
@@ -782,6 +808,7 @@ void client_close(Client *c) {
     } else {
         XKillClient(dpy, c->win);
     }
+    XFlush(dpy);
 }
 
 void client_iconify(Client *c) {
@@ -834,23 +861,33 @@ void client_toggle_maximize(Client *c) {
     int topbar_h = is_prim ? 24 : 0;
     int dock_h = is_prim ? get_dock_reserved_bottom() : 0;
 
+    int bw = c->is_csd ? 0 : BORDER_WIDTH;
+    int th = c->is_csd ? 0 : TITLEBAR_HEIGHT;
     if (!c->is_maximized) {
         c->save_x = c->x;
         c->save_y = c->y;
         c->save_w = c->w;
         c->save_h = c->h;
 
-        int new_w = mw - 2 * BORDER_WIDTH;
-        int new_h = mh - topbar_h - TITLEBAR_HEIGHT - BORDER_WIDTH - dock_h;
+        int new_w = mw - 2 * bw;
+        int new_h = mh - topbar_h - th - bw - dock_h;
         if (new_h < 120) new_h = 120;
 
         client_move(c, mx, my + topbar_h);
         client_resize(c, new_w, new_h);
         c->is_maximized = true;
+        if (net_wm_state != None) {
+            Atom st[2] = { net_wm_state_max_vert, net_wm_state_max_horz };
+            XChangeProperty(dpy, c->win, net_wm_state, XA_ATOM, 32,
+                            PropModeReplace, (unsigned char *)st, 2);
+        }
     } else {
         client_move(c, c->save_x, c->save_y);
         client_resize(c, c->save_w, c->save_h);
         c->is_maximized = false;
+        if (net_wm_state != None) {
+            XDeleteProperty(dpy, c->win, net_wm_state);
+        }
     }
 }
 
@@ -916,10 +953,12 @@ void client_set_fullscreen(Client *c, bool fs) {
         c->y = c->fs_y;
         c->w = c->fs_w > 150 ? c->fs_w : 640;
         c->h = c->fs_h > 80  ? c->fs_h : 480;
-        int fw = c->w + 2 * BORDER_WIDTH;
-        int fh = c->h + TITLEBAR_HEIGHT + BORDER_WIDTH;
+        int bw = c->is_csd ? 0 : BORDER_WIDTH;
+        int th = c->is_csd ? 0 : TITLEBAR_HEIGHT;
+        int fw = c->w + 2 * bw;
+        int fh = c->h + th + bw;
         XMoveResizeWindow(dpy, c->frame, c->x, c->y, fw, fh);
-        XMoveResizeWindow(dpy, c->win, BORDER_WIDTH, TITLEBAR_HEIGHT, c->w, c->h);
+        XMoveResizeWindow(dpy, c->win, bw, th, c->w, c->h);
         if (c->resize_win != None) {
             XMoveWindow(dpy, c->resize_win, fw - GROW_BOX_SIZE, fh - GROW_BOX_SIZE);
             XMapRaised(dpy, c->resize_win);

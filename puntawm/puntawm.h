@@ -66,6 +66,7 @@ struct Client {
     pid_t pid;
     char wm_class[128];
     bool is_dialog;
+    bool is_csd;
     unsigned long focus_seq;
     Client *next;
 };
@@ -94,7 +95,9 @@ extern Atom net_wm_state;
 extern Atom net_wm_state_fullscreen;
 extern Atom net_wm_state_max_vert;
 extern Atom net_wm_state_max_horz;
+extern Atom net_wm_state_hidden;
 extern Atom net_wm_state_modal;
+extern Atom net_wm_moveresize;
 extern Atom net_number_of_desktops;
 extern Atom net_current_desktop;
 extern Atom net_wm_desktop;

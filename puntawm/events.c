@@ -520,31 +520,36 @@ void handle_event(XEvent *ev) {
             /* Başlık çubuğuna tıklama kontrolü */
             if (on_frame && fy <= TITLEBAR_HEIGHT) {
                 XAllowEvents(dpy, AsyncPointer, be->time);
-                client_focus(c);
+                if (be->button != Button1) {
+                    client_focus(c);
+                    return;
+                }
 
-                /* 1. Sol: Kapatma Butonu (Go-Away Box) */
-                if (fx >= (BUTTON_MARGIN - 2) && fx <= (BUTTON_MARGIN + BUTTON_SIZE + 4)) {
+                /* 1. Sol: Kapatma Butonu (Go-Away Box) — odak yarışı olmadan hemen kapat */
+                if (fx >= 0 && fx <= (BUTTON_MARGIN + BUTTON_SIZE + 6)) {
                     client_close(c);
                     return;
                 }
 
                 /* 1b. Sağdan 3.: Minimize Butonu */
                 int mx = fw - (BUTTON_MARGIN + 3 * BUTTON_SIZE + 12);
-                if (fx >= (mx - 2) && fx <= (mx + BUTTON_SIZE + 2)) {
+                if (fx >= (mx - 3) && fx <= (mx + BUTTON_SIZE + 3)) {
                     client_iconify(c);
                     return;
                 }
 
+                client_focus(c);
+
                 /* 2. Sağ: Büyütme Butonu (Zoom Box) */
                 int zx = fw - (BUTTON_MARGIN + 2 * BUTTON_SIZE + 6);
-                if (fx >= (zx - 2) && fx <= (zx + BUTTON_SIZE + 2)) {
+                if (fx >= (zx - 3) && fx <= (zx + BUTTON_SIZE + 3)) {
                     client_toggle_maximize(c);
                     return;
                 }
 
                 /* 3. En Sağ: WindowShade Butonu */
                 int sx = fw - (BUTTON_MARGIN + BUTTON_SIZE);
-                if (fx >= (sx - 2) && fx <= (sx + BUTTON_SIZE + 2)) {
+                if (fx >= (sx - 3) && fx <= (sx + BUTTON_SIZE + 4)) {
                     client_toggle_shade(c);
                     return;
                 }
@@ -611,6 +616,56 @@ void handle_event(XEvent *ev) {
                                p2 == net_wm_state_max_vert || p2 == net_wm_state_max_horz) {
                         bool want = (action == 1) ? true : (action == 0 ? false : !c->is_maximized);
                         if (want != c->is_maximized) client_toggle_maximize(c);
+                    }
+                }
+            } else if (ev->xclient.message_type == net_wm_moveresize) {
+                Client *c = client_from_window(ev->xclient.window);
+                long dir = ev->xclient.data.l[2];
+                if (c && dir != 11 && !c->is_fullscreen) {
+                    int start_rx = (int)ev->xclient.data.l[0];
+                    int start_ry = (int)ev->xclient.data.l[1];
+                    int orig_x = c->x, orig_y = c->y, orig_w = c->w, orig_h = c->h;
+                    client_focus(c);
+                    XUngrabPointer(dpy, CurrentTime);
+                    if (XGrabPointer(dpy, root, False,
+                                     ButtonReleaseMask | PointerMotionMask,
+                                     GrabModeAsync, GrabModeAsync, None, None,
+                                     CurrentTime) == GrabSuccess) {
+                        XEvent mev;
+                        bool done = false;
+                        while (!done) {
+                            XNextEvent(dpy, &mev);
+                            if (mev.type == MotionNotify) {
+                                while (XCheckMaskEvent(dpy, PointerMotionMask, &mev)) {}
+                                int dx = mev.xmotion.x_root - start_rx;
+                                int dy = mev.xmotion.y_root - start_ry;
+                                if (dir == 8) { /* _NET_WM_MOVERESIZE_MOVE */
+                                    if (c->is_maximized) {
+                                        client_toggle_maximize(c);
+                                        orig_x = mev.xmotion.x_root - c->w / 2;
+                                        orig_y = mev.xmotion.y_root - 16;
+                                        start_rx = mev.xmotion.x_root;
+                                        start_ry = mev.xmotion.y_root;
+                                        dx = 0; dy = 0;
+                                    }
+                                    client_move(c, orig_x + dx, orig_y + dy);
+                                } else {
+                                    int nx = orig_x, ny = orig_y, nw = orig_w, nh = orig_h;
+                                    if (dir == 0 || dir == 6 || dir == 7) { nx = orig_x + dx; nw = orig_w - dx; }
+                                    if (dir == 2 || dir == 3 || dir == 4) { nw = orig_w + dx; }
+                                    if (dir == 0 || dir == 1 || dir == 2) { ny = orig_y + dy; nh = orig_h - dy; }
+                                    if (dir == 4 || dir == 5 || dir == 6) { nh = orig_h + dy; }
+                                    if (nw < 200) { if (nx != orig_x) nx -= (200 - nw); nw = 200; }
+                                    if (nh < 120) { if (ny != orig_y) ny -= (120 - nh); nh = 120; }
+                                    c->is_maximized = false;
+                                    if (nx != c->x || ny != c->y) client_move(c, nx, ny);
+                                    client_resize(c, nw, nh);
+                                }
+                            } else if (mev.type == ButtonRelease) {
+                                done = true;
+                            }
+                        }
+                        XUngrabPointer(dpy, CurrentTime);
                     }
                 }
             } else if (ev->xclient.message_type == net_current_desktop) {

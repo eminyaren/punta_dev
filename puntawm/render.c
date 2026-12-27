@@ -93,7 +93,7 @@ static void draw_rounded_rect(cairo_t *cr, double x, double y, double w, double 
 }
 
 void render_frame(Client *c) {
-    if (!c || !c->frame) return;
+    if (!c || !c->frame || c->is_csd) return;
 
     int fw = c->w + 2 * BORDER_WIDTH;
     int fh = c->is_shaded ? TITLEBAR_HEIGHT : (c->h + TITLEBAR_HEIGHT + BORDER_WIDTH);

@@ -23,7 +23,9 @@ Atom net_wm_state = None;
 Atom net_wm_state_fullscreen = None;
 Atom net_wm_state_max_vert = None;
 Atom net_wm_state_max_horz = None;
+Atom net_wm_state_hidden = None;
 Atom net_wm_state_modal = None;
+Atom net_wm_moveresize = None;
 Atom net_number_of_desktops = None;
 Atom net_current_desktop = None;
 Atom net_wm_desktop = None;
@@ -67,7 +69,9 @@ void setup_atoms(void) {
     net_wm_state_fullscreen = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
     net_wm_state_max_vert = XInternAtom(dpy, "_NET_WM_STATE_MAXIMIZED_VERT", False);
     net_wm_state_max_horz = XInternAtom(dpy, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+    net_wm_state_hidden = XInternAtom(dpy, "_NET_WM_STATE_HIDDEN", False);
     net_wm_state_modal = XInternAtom(dpy, "_NET_WM_STATE_MODAL", False);
+    net_wm_moveresize = XInternAtom(dpy, "_NET_WM_MOVERESIZE", False);
     net_number_of_desktops = XInternAtom(dpy, "_NET_NUMBER_OF_DESKTOPS", False);
     net_current_desktop = XInternAtom(dpy, "_NET_CURRENT_DESKTOP", False);
     net_wm_desktop = XInternAtom(dpy, "_NET_WM_DESKTOP", False);
@@ -80,7 +84,12 @@ void setup_atoms(void) {
         net_wm_name,
         net_frame_extents,
         net_client_list,
+        net_wm_state,
         net_wm_state_fullscreen,
+        net_wm_state_max_vert,
+        net_wm_state_max_horz,
+        net_wm_state_hidden,
+        net_wm_moveresize,
         net_number_of_desktops,
         net_current_desktop,
         net_wm_desktop,
@@ -220,18 +229,23 @@ int main(int argc, char **argv) {
             XNextEvent(dpy, &ev);
             handle_event(&ev);
         }
-        int cur_w = 0, cur_h = 0;
-        get_live_screen_size(&cur_w, &cur_h);
-        if (cur_w > 0 && cur_h > 0 && (cur_w != last_sw || cur_h != last_sh)) {
-            last_sw = cur_w;
-            last_sh = cur_h;
-            handle_screen_resize(cur_w, cur_h);
-        }
+        XFlush(dpy);
+        if (XPending(dpy) > 0) continue;
+
         fd_set fds;
         FD_ZERO(&fds);
         FD_SET(xfd, &fds);
         struct timeval tv = { 0, 300000 };
-        select(xfd + 1, &fds, NULL, NULL, &tv);
+        int sel = select(xfd + 1, &fds, NULL, NULL, &tv);
+        if (sel == 0) {
+            int cur_w = 0, cur_h = 0;
+            get_live_screen_size(&cur_w, &cur_h);
+            if (cur_w > 0 && cur_h > 0 && (cur_w != last_sw || cur_h != last_sh)) {
+                last_sw = cur_w;
+                last_sh = cur_h;
+                handle_screen_resize(cur_w, cur_h);
+            }
+        }
     }
 
     /* Kapanış temizliği */
