@@ -532,14 +532,13 @@ static BOOL puntaWebRenderEGLImage(struct wpe_fdo_egl_exported_image *img)
         puntaWebDestroyEGLSurface();
         return NO;
     }
+    /* Arka tampona iki ucgenin de cizimi tamamen bitmeden X11'e swap yapma */
+    glFinish();
     if (!eglSwapBuffers(gWebEGLDpy, gWebEGLSurf)) {
         puntaLog(@"PuntaWeb", @"eglSwapBuffers failed err=0x%x; resetting EGL surface", (unsigned)eglGetError());
         puntaWebDestroyEGLSurface();
         return NO;
     }
-    /* GPU'nun DMABUF/EGLImage okumasini bitirdiginden emin ol; boylece WPEWebProcess
-     * sonraki kareyi ayni tampona yazarken siyah kare/titreme (race) olusmaz. */
-    glFinish();
     gWebEGLConsecErrors = 0;
     return YES;
 }
@@ -5328,8 +5327,18 @@ int main(int argc, const char **argv)
 
     const char *swEnv = getenv("PUNTA_WEB_SOFTWARE");
     BOOL forceSW = (swEnv != NULL && strcmp(swEnv, "1") == 0);
-    BOOL hasHW = puntaHasHardwareGPU() && !forceSW;
-    /* GStreamer 1.26 + Intel VA-API (renderD129) üzerinde canlı MSE çözünürlük/akış geçişi için playbin3 kullan. */
+    BOOL hasHW = puntaHasHardwareGPU();
+    /* Hibrit GPU'larda (orn. nouveau renderD128 + Intel i915 renderD129) hangi kip secilirse
+     * secilsin libgstva.so'nun bozuk nouveau dugumune dokunup cokmesini onle. */
+    if (gWebPrimaryRenderDev[0] != '\0') {
+        setenv("GST_VAAPI_DRM_DEVICE", gWebPrimaryRenderDev, 0);
+    }
+    if (strcmp(gWebPrimaryRenderDrv, "i915") == 0 || strcmp(gWebPrimaryRenderDrv, "xe") == 0) {
+        setenv("LIBVA_DRIVER_NAME", "iHD", 0);
+    } else if (strcmp(gWebPrimaryRenderDrv, "amdgpu") == 0 || strcmp(gWebPrimaryRenderDrv, "radeon") == 0) {
+        setenv("LIBVA_DRIVER_NAME", "radeonsi", 0);
+    }
+    /* GStreamer 1.28 üzerinde canlı MSE çözünürlük/akış geçişi için playbin3 kullan. */
     setenv("WEBKIT_GST_USE_PLAYBIN3", "1", 0);
     setenv("MALLOC_ARENA_MAX", "2", 1);
     if (puntaSystemRAMMB() <= 768) {
@@ -5337,6 +5346,9 @@ int main(int argc, const char **argv)
         setenv("JSC_useDFGJIT", "0", 1);
         setenv("JSC_useFTLJIT", "0", 1);
     }
+
+    long ncpus = sysconf(_SC_NPROCESSORS_ONLN);
+    const char *skiaThreads = (ncpus >= 4) ? "4" : "2";
 
     wpe_loader_init("libWPEBackend-fdo-1.0.so.1");
     BOOL enableVAAPI = NO;
@@ -5346,37 +5358,27 @@ int main(int argc, const char **argv)
     if (getenv("GST_PLUGIN_FEATURE_RANK") == NULL) {
         gWebSetGstRankEnv = YES;
     }
-    if (hasHW && puntaWebInitEGL()) {
-        /* Gerçek donanım GPU + X11/EGL yüzeyi etkin: sıfır-kopyalı DMABUF + VA-API video çözme.
-         * WPE WebKit 2.48 Skia Ganesh GPU (GrGpu) Intel HD 630 tam ekranda ud2 çökmesi verdiği
-         * için 2D sayfa rasterını kararlı Skia CPU (2 iş parçacığı) ile çalıştır. */
+    if (hasHW && !forceSW && puntaWebInitEGL()) {
+        /* Gerçek donanım GPU + X11/EGL yüzeyi etkin: sıfır-kopyalı DMABUF + VA-API video çözme */
         unsetenv("WEBKIT_DISABLE_DMABUF_RENDERER");
         unsetenv("LIBGL_ALWAYS_SOFTWARE");
-        /* Hibrit GPU'larda (orn. nouveau renderD128 + Intel i915 renderD129) WPEWebProcess ve
-         * GStreamer VA'nin bozuk/uyuyan nouveau dugumune degil aktif Intel/AMD dugumune baglanmasini zorla. */
         if (gWebPrimaryRenderDev[0] != '\0') {
             setenv("WEBKIT_WEB_RENDER_DEVICE_FILE", gWebPrimaryRenderDev, 0);
             setenv("WPE_DRM_DEVICE", gWebPrimaryRenderDev, 0);
-            setenv("GST_VAAPI_DRM_DEVICE", gWebPrimaryRenderDev, 0);
-        }
-        if (strcmp(gWebPrimaryRenderDrv, "i915") == 0 || strcmp(gWebPrimaryRenderDrv, "xe") == 0) {
-            setenv("LIBVA_DRIVER_NAME", "iHD", 0);
-        } else if (strcmp(gWebPrimaryRenderDrv, "amdgpu") == 0 || strcmp(gWebPrimaryRenderDrv, "radeon") == 0) {
-            setenv("LIBVA_DRIVER_NAME", "radeonsi", 0);
         }
         setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", 0);
-        setenv("WEBKIT_SKIA_CPU_PAINTING_THREADS", "2", 0);
+        setenv("WEBKIT_SKIA_CPU_PAINTING_THREADS", skiaThreads, 0);
         setenv("WEBKIT_SKIA_GPU_PAINTING_THREADS", "0", 0);
         enableVAAPI = YES;
     } else {
-        /* Sanal makine (VirtualBox/QEMU) veya EGL kullanılamıyor: optimize wl_shm CPU yolu
-         * (Skia CPU raster + 2 thread sınırı + VA-API varsayılan kapalı) */
+        /* Sanal makine (VirtualBox/QEMU) veya EGL kullanılamıyor: optimize wl_shm CPU yolu */
         setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 1);
+        setenv("WEBKIT_GST_DMABUF_SINK_DISABLED", "1", 0);
         setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", 0);
-        setenv("WEBKIT_SKIA_CPU_PAINTING_THREADS", "2", 0);
+        setenv("WEBKIT_SKIA_CPU_PAINTING_THREADS", skiaThreads, 0);
         setenv("WEBKIT_SKIA_GPU_PAINTING_THREADS", "0", 0);
         setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
-        setenv("LP_NUM_THREADS", "2", 0);
+        setenv("LP_NUM_THREADS", skiaThreads, 0);
         wpe_fdo_initialize_shm();
     }
     /* Donanım video çözme (VA-API) ile EGL sunumunu ayrı test edebilmek için PUNTA_WEB_VAAPI=0/1 desteği */

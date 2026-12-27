@@ -171,7 +171,7 @@ build_source_pkg() {
     refresh_local_repo
 }
 
-echo ">>> [3/4] GStreamer 1.28.x yigini derleniyor..."
+echo ">>> [3/4] GStreamer 1.28.x + WPEBackend-fdo 1.16.1 yigini derleniyor..."
 for gpkg in \
     gstreamer1.0 \
     gst-plugins-base1.0 \
@@ -179,7 +179,8 @@ for gpkg in \
     libnice \
     gst-plugins-bad1.0 \
     gst-plugins-ugly1.0 \
-    gst-libav1.0; do
+    gst-libav1.0 \
+    wpebackend-fdo; do
     build_source_pkg "$gpkg" "$JOBS_GST"
 done
 
