@@ -63,6 +63,13 @@ verify_chroot_unmounted() {
     done
 }
 
+CEF_SDK_DIR="$SCRIPT_DIR/cef-sdk"
+if [ ! -f "$CEF_SDK_DIR/Release/libcef.so" ] || [ ! -d "$CEF_SDK_DIR/include" ]; then
+    echo "HATA: CEF SDK bulunamadi: $CEF_SDK_DIR" >&2
+    echo "Lutfen once su komutu calistirin: bash iso/fetch_cef.sh" >&2
+    exit 1
+fi
+
 echo ">>> [1/6] Calisma dizinleri hazirlaniyor ($WORK_DIR)..."
 cleanup
 verify_chroot_unmounted
@@ -143,7 +150,8 @@ apt-get install -y --no-install-recommends \
     libgnustep-base-dev libgnustep-gui-dev libpreferencepanes-dev \
     edenmath.app projectcenter.app gorm.app \
     libcairo2-dev libx11-dev libxext-dev libxrandr-dev libegl-dev libgles-dev \
-    libwpewebkit-2.0-dev libwpebackend-fdo-1.0-dev libwpe-1.0-dev libwayland-dev \
+    libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 \
+    libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libgbm1 libasound2t64 libpango-1.0-0 \
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
     gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
     gstreamer1.0-libav gstreamer1.0-gl gstreamer1.0-pulseaudio gstreamer1.0-alsa \
@@ -160,16 +168,19 @@ locale-gen
 '
 
 echo ">>> [4/6] Punta OS kaynaklari kopyalaniyor ve derlenip kuruluyor..."
-mkdir -p "$CHROOT_DIR/tmp/punta-src"
+mkdir -p "$CHROOT_DIR/tmp/punta-src" "$CHROOT_DIR/tmp/punta-cef-sdk"
 rsync -a \
     --exclude 'vm/*.qcow2' \
     --exclude 'vm/*.raw' \
     --exclude 'iso/work' \
     --exclude 'iso/work-web-stack' \
+    --exclude 'iso/work-cef-dl' \
+    --exclude 'iso/cef-sdk' \
     --exclude 'iso/out' \
     --exclude 'iso/local-debs' \
     --exclude '.git' \
     "$REPO_ROOT/" "$CHROOT_DIR/tmp/punta-src/"
+rsync -a "$CEF_SDK_DIR/" "$CHROOT_DIR/tmp/punta-cef-sdk/"
 
 chroot "$CHROOT_DIR" /bin/bash -euo pipefail -c '
 export DEBIAN_FRONTEND=noninteractive
@@ -212,7 +223,7 @@ mkdir -p /var/lib/dbus
 ln -sfn /etc/machine-id /var/lib/dbus/machine-id
 
 # Imaj boyutunu kucultmek icin kaynak ve apt onbellegi temizligi
-rm -rf /tmp/punta-src
+rm -rf /tmp/punta-src /tmp/punta-cef-sdk
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 '

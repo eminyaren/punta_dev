@@ -1,20 +1,14 @@
 include $(GNUSTEP_MAKEFILES)/common.make
 
 APP_NAME = Web
-Web_OBJC_FILES = main.m
+Web_OBJC_FILES = main.m PuntaCEFBridge.m
 Web_RESOURCE_FILES = WebInfo.plist PuntaWeb.tiff
 
-WPE_CFLAGS = $(shell pkg-config --cflags wpe-webkit-2.0) \
-             $(shell pkg-config --cflags wpebackend-fdo-1.0) \
-             $(shell pkg-config --cflags wpe-1.0) \
-             $(shell pkg-config --cflags wayland-server 2>/dev/null)
+CEF_DIR ?= $(firstword $(wildcard /tmp/punta-cef-sdk ../iso/cef-sdk /Applications/Web.app/Resources/cef))
 
-WPE_LIBS   = $(shell pkg-config --libs wpe-webkit-2.0) \
-             $(shell pkg-config --libs wpebackend-fdo-1.0) \
-             $(shell pkg-config --libs wpe-1.0) \
-             $(shell pkg-config --libs wayland-server 2>/dev/null)
-
-ADDITIONAL_OBJCFLAGS += -O3 $(WPE_CFLAGS)
-ADDITIONAL_GUI_LIBS  += $(WPE_LIBS) -lEGL -lGLESv2 -lX11 -lXext -lm
+ADDITIONAL_OBJCFLAGS += -O3 -I$(CEF_DIR)
+ADDITIONAL_GUI_LIBS  += -L$(CEF_DIR)/Release -L$(CEF_DIR) -lcef \
+                        -Wl,-rpath,'$$ORIGIN/Resources/cef' \
+                        -lX11 -lXext -lm
 
 include $(GNUSTEP_MAKEFILES)/application.make

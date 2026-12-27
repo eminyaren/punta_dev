@@ -15,8 +15,10 @@ vm/*.raw
 vm/.resized
 iso/work/
 iso/work-web-stack/
+iso/work-cef-dl/
 iso/out/
 iso/local-debs/
+iso/cef-sdk/
 
 # Editor / OS clutter
 .DS_Store

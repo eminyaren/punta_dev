@@ -111,6 +111,26 @@ for pair in PuntaWeb:Web PuntaActivity:Activity PuntaNotes:Notes PuntaTerminal:T
         echo "HATA: $app derlenemedi veya /Applications/$app.app/$app kurulamadi!" >&2
         exit 1
     fi
+    if [ "$app" = "Web" ]; then
+        CEF_SRC=""
+        for cand in /tmp/punta-cef-sdk "$SRC_ROOT/iso/cef-sdk"; do
+            if [ -f "$cand/Release/libcef.so" ]; then
+                CEF_SRC="$cand"
+                break
+            fi
+        done
+        if [ -z "$CEF_SRC" ]; then
+            echo "HATA: CEF SDK bulunamadi (/tmp/punta-cef-sdk veya $SRC_ROOT/iso/cef-sdk)!" >&2
+            exit 1
+        fi
+        mkdir -p "/Applications/Web.app/Resources/cef"
+        cp -a "$CEF_SRC/Release/"* "/Applications/Web.app/Resources/cef/"
+        cp -a "$CEF_SRC/Resources/"* "/Applications/Web.app/Resources/cef/"
+        if [ -f "/Applications/Web.app/Resources/cef/chrome-sandbox" ]; then
+            chown root:root "/Applications/Web.app/Resources/cef/chrome-sandbox" 2>/dev/null || true
+            chmod 4755 "/Applications/Web.app/Resources/cef/chrome-sandbox" 2>/dev/null || true
+        fi
+    fi
     rm -rf "/Applications/$src_dir.app" \
            "/usr/local/lib/GNUstep/Applications/$src_dir.app" \
            "/usr/local/lib/GNUstep/Applications/$app.app" 2>/dev/null || true

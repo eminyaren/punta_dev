@@ -424,6 +424,9 @@ def test_objc_syntax():
         "usr/include/polkit-1",
     ]
     sys_incs = [f"-I{gs_inc}", f"-I{gcc_inc}"]
+    cef_sdk = os.path.join(ROOT, "iso/cef-sdk")
+    if os.path.isdir(os.path.join(cef_sdk, "include")):
+        sys_incs.append(f"-I{cef_sdk}")
     for r in extra_inc_rel:
         p = os.path.join(chroot, r)
         if os.path.isdir(p):
@@ -927,39 +930,36 @@ def test_regressions():
     wm_main = open(os.path.join(ROOT, "puntawm/main.c"), errors="replace").read()
     wm_ev = open(os.path.join(ROOT, "puntawm/events.c"), errors="replace").read()
     web_m = open(os.path.join(ROOT, "PuntaWeb/main.m"), errors="replace").read()
+    cef_m = open(os.path.join(ROOT, "PuntaWeb/PuntaCEFBridge.m"), errors="replace").read()
     wp_m = open(os.path.join(ROOT, "PuntaPrefPanes/PuntaWallpaper/PuntaWallpaperPane.m"), errors="replace").read()
     dt_m = open(os.path.join(ROOT, "PuntaPrefPanes/PuntaDateTime/PuntaDateTimePane.m"), errors="replace").read()
     inst_m = open(os.path.join(ROOT, "PuntaInstaller/main.m"), errors="replace").read()
     if (
         "XRRSelectInput" in wm_main and "RROutputChangeNotifyMask" in wm_main and "XRRUpdateConfiguration" in wm_ev
-        and "if (newBuf != NULL && newRep != nil)" in web_m
         and "st_mtim.tv_nsec" in wp_m and "gWpCacheGen" in wp_m and "rename([tmpDst UTF8String], [dst UTF8String])" in wp_m
         and "/usr/share/zoneinfo/zone.tab" in dt_m and "/usr/share/zoneinfo/zone1970.tab" in dt_m
         and '@"/dev/fd"' in inst_m and "6442450944ULL" in inst_m
     ):
-        ok("Audit #25/#26 guards pass (puntawm RandR, Web SHM OOM, atomic Wallpaper import & ns/gen cache, DateTime zone union, Installer 6144 MiB)")
+        ok("Audit #25/#26 guards pass (puntawm RandR, atomic Wallpaper import & ns/gen cache, DateTime zone union, Installer 6144 MiB)")
     else:
         fail("One or more Audit #25/#26 regression guards failed")
 
-    # PuntaWeb EGL 1:1 resize, 60 FPS pacing, WPE DOM fullscreen & tab lifecycle guards
+    # PuntaWeb CEF Pure-C / Pure-X11 Alloy embedding & fullscreen/tab lifecycle guards
     if (
-        "wpe_view_backend_set_fullscreen_handler" in web_m
-        and "wpe_view_backend_dispatch_did_enter_fullscreen" in web_m
-        and "wpe_view_backend_dispatch_did_exit_fullscreen" in web_m
+        "puntaCEFBootstrap" in web_m
+        and "puntaCEFInitialize" in web_m
+        and "puntaCEFDoMessageLoopWork" in web_m
+        and "puntaCEFShutdown" in web_m
+        and "syncHostWindow:" in web_m
         and "fullscreenTab" in web_m
         and "_exitHTML5Fullscreen" in web_m
-        and "fullscreenGen" in web_m
-        and "_queueFullscreenChange:" in web_m
-        and "_invalidatePendingFullscreen" in web_m
-        and "wpe_fdo_egl_exported_image_get_width" in web_m
-        and "wpe_fdo_egl_exported_image_get_height" in web_m
-        and "CWBackPixmap" in web_m
-        and "NorthWestGravity" in web_m
-        and "NSTimeInterval minFrame = 1.0 / 60.0;" in web_m
+        and "CEF_RUNTIME_STYLE_ALLOY" in cef_m
+        and "cef_api_hash(CEF_API_VERSION, 0)" in cef_m
+        and "parent_window" in cef_m
     ):
-        ok("PuntaWeb wires WPE fullscreen handler + tab lifecycle, 1:1 EGL resize, no-flash X11 gravity & 60 FPS EGL pacing")
+        ok("PuntaWeb wires CEF 150 Pure-C/X11 Alloy backend, early subprocess bootstrap, fullscreen & tab lifecycle")
     else:
-        fail("PuntaWeb missing WPE fullscreen handler, 1:1 EGL resize, no-flash gravity, or 60 FPS EGL pacing")
+        fail("PuntaWeb missing CEF 150 Pure-C/X11 Alloy backend wiring or fullscreen/tab lifecycle")
 
     # puntawm interactive move/resize MotionNotify coalescing & throttling guard
     if wm_ev.count("XCheckMaskEvent(dpy, PointerMotionMask") >= 2 and "has_pending_resize" in wm_ev:
