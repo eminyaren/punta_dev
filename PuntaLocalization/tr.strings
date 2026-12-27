@@ -962,4 +962,6 @@
   "DockTrash" = "Çöp";
   "Open Terminal Here" = "Burada Terminal Aç";
   "Private Tab" = "Gizli Sekme";
+  "Pause / Resume" = "Duraklat / Devam Et";
+  "Interrupted" = "Kesildi";
 }

@@ -187,6 +187,8 @@ static unsigned int puntaSystemRAMMB(void)
     }
 }
 
+- (BOOL) acceptsFirstMouse: (NSEvent *)ev { return YES; }
+
 - (void) mouseDown: (NSEvent *)ev
 {
     NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
@@ -568,17 +570,38 @@ static NSColor *puntaWebAccentColor(void)
             NSString *fn = [d objectForKey: @"filename"] ?: @"download";
             NSString *st = [d objectForKey: @"status"] ?: @"";
             double prog  = [[d objectForKey: @"progress"] doubleValue];
+            long long recB = [[d objectForKey: @"receivedBytes"] longLongValue];
+            long long totB = [[d objectForKey: @"totalBytes"] longLongValue];
+            long long spdB = [[d objectForKey: @"speed"] longLongValue];
             BOOL isActive = ([st isEqualToString: @"Downloading"] || [st isEqualToString: @"Starting"]);
-            BOOL isPaused = [st isEqualToString: @"Paused"];
+            BOOL isPaused = ([st isEqualToString: @"Paused"] || [st isEqualToString: @"Interrupted"]);
 
             NSString *dispFn = puntaTruncateMiddle(fn, b.size.width - 108.0, fnA);
             [dispFn drawAtPoint: NSMakePoint(12, ry + 6) withAttributes: fnA];
 
             NSString *stDisp = st;
-            if (isActive) stDisp = [NSString stringWithFormat: PUNTAL(@"DownloadingPctFmt", @"Downloading — %d%%"), (int)(prog * 100.0)];
-            else if (isPaused) stDisp = [NSString stringWithFormat: PUNTAL(@"PausedPctFmt", @"Paused — %d%%"), (int)(prog * 100.0)];
-            else if ([st isEqualToString: @"Completed"]) stDisp = PUNTAL(@"Completed", @"Completed");
-            else if ([st isEqualToString: @"Cancelled"]) stDisp = PUNTAL(@"Cancelled", @"Cancelled");
+            if (isActive) {
+                NSString *base = [NSString stringWithFormat: PUNTAL(@"DownloadingPctFmt", @"Downloading — %d%%"), (int)(prog * 100.0)];
+                if (totB > 0) {
+                    NSString *spdStr = (spdB >= 1048576)
+                        ? [NSString stringWithFormat: @"%.1f MB/s", (double)spdB / 1048576.0]
+                        : [NSString stringWithFormat: @"%.0f KB/s", (double)spdB / 1024.0];
+                    stDisp = [NSString stringWithFormat: @"%@ (%.1f/%.1f MB • %@)", base,
+                              (double)recB / 1048576.0, (double)totB / 1048576.0, spdStr];
+                } else if (recB > 0) {
+                    stDisp = [NSString stringWithFormat: @"%@ (%.1f MB)", base, (double)recB / 1048576.0];
+                } else {
+                    stDisp = base;
+                }
+            } else if ([st isEqualToString: @"Paused"]) {
+                stDisp = [NSString stringWithFormat: PUNTAL(@"PausedPctFmt", @"Paused — %d%%"), (int)(prog * 100.0)];
+            } else if ([st isEqualToString: @"Interrupted"]) {
+                stDisp = PUNTAL(@"Interrupted", @"Interrupted");
+            } else if ([st isEqualToString: @"Completed"]) {
+                stDisp = PUNTAL(@"Completed", @"Completed");
+            } else if ([st isEqualToString: @"Cancelled"]) {
+                stDisp = PUNTAL(@"Cancelled", @"Cancelled");
+            }
             stDisp = puntaTruncateMiddle(stDisp, b.size.width - 108.0, stA);
             [stDisp drawAtPoint: NSMakePoint(12, ry + 23) withAttributes: stA];
 
@@ -687,7 +710,7 @@ static NSColor *puntaWebAccentColor(void)
             NSDictionary *d = [dls objectAtIndex: (NSUInteger)row];
             NSString *st = [d objectForKey: @"status"] ?: @"";
             BOOL isActive = ([st isEqualToString: @"Downloading"] || [st isEqualToString: @"Starting"]);
-            BOOL isPaused = [st isEqualToString: @"Paused"];
+            BOOL isPaused = ([st isEqualToString: @"Paused"] || [st isEqualToString: @"Interrupted"]);
             if (pt.x >= b.size.width - 32.0) {
                 if (delegate && [delegate respondsToSelector: @selector(popoverRevealDownloadAtIndex:)]) {
                     [delegate performSelector: @selector(popoverRevealDownloadAtIndex:) withObject: [NSNumber numberWithInteger: row]];
@@ -709,6 +732,18 @@ static NSColor *puntaWebAccentColor(void)
 /* ============================================================================
  * Ana Tarayıcı Denetleyicisi (Sekmeler + Yer İmleri + Geçmiş + İndirmeler + Bul + Gizlilik)
  * ============================================================================ */
+@interface PuntaFirstClickButton : NSButton
+@end
+@implementation PuntaFirstClickButton
+- (BOOL) acceptsFirstMouse: (NSEvent *)ev { return YES; }
+@end
+
+@interface PuntaFirstClickTextField : NSTextField
+@end
+@implementation PuntaFirstClickTextField
+- (BOOL) acceptsFirstMouse: (NSEvent *)ev { return YES; }
+@end
+
 @interface PuntaWebController : NSObject <PuntaWebViewDelegate, PuntaTabBarDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate>
 {
     NSWindow       *win;
@@ -727,6 +762,7 @@ static NSColor *puntaWebAccentColor(void)
     BOOL            findBarVisible;
     NSView         *webContainer;
     NSMutableArray *tabs;
+    NSMutableArray *detachedDownloadTabs;
     NSUInteger      activeTabIndex;
     NSMutableArray *closedTabURLs;
 
@@ -855,7 +891,7 @@ static NSColor *puntaWebAccentColor(void)
         CGFloat bw = 20.0 + [t sizeWithAttributes: [NSDictionary dictionaryWithObject: [NSFont systemFontOfSize: 10.5] forKey: NSFontAttributeName]].width;
         if (bw < 52.0) bw = 52.0;
         if (bx + bw > maxW) break;
-        NSButton *btn = [[[NSButton alloc] initWithFrame: NSMakeRect(bx, 2.0, bw, 20.0)] autorelease];
+        PuntaFirstClickButton *btn = [[[PuntaFirstClickButton alloc] initWithFrame: NSMakeRect(bx, 2.0, bw, 20.0)] autorelease];
         [btn setTitle: t];
         [btn setFont: [NSFont systemFontOfSize: 10.5]];
         [btn setTag: (NSInteger)i];
@@ -1035,8 +1071,13 @@ static NSColor *puntaWebAccentColor(void)
 
     NSString *uri = [wv currentURI];
     NSString *title = [wv currentTitle];
-    if (uri && [uri length] > 0) {
-        [urlField setStringValue: uri];
+    if (urlField) {
+        NSString *dispURI = (uri && [uri length] > 0) ? uri : @"";
+        if (![[urlField stringValue] isEqualToString: dispURI]) {
+            [urlField setStringValue: dispURI];
+        }
+        [urlField setNeedsDisplay: YES];
+        [urlField displayIfNeeded];
     }
     if (secBtn) {
         if ([uri hasPrefix: @"https://"]) {
@@ -1101,6 +1142,47 @@ static NSColor *puntaWebAccentColor(void)
     [self addNewTabWithURL: url ephemeral: NO];
 }
 
+- (void) _detachTabForBackgroundDownload: (PuntaWebView *)wv
+{
+    if (!wv) return;
+    [wv setTabActive: NO];
+    [wv setHidden: YES];
+    [wv setDelegate: nil];
+    [wv findFinish];
+    [wv removeFromSuperview];
+    if (![detachedDownloadTabs containsObject: wv]) {
+        [detachedDownloadTabs addObject: wv];
+    }
+}
+
+- (void) _cleanupFinishedDetachedDownloadTabs
+{
+    if (!detachedDownloadTabs || [detachedDownloadTabs count] == 0) return;
+    NSInteger i;
+    for (i = (NSInteger)[detachedDownloadTabs count] - 1; i >= 0; i--) {
+        PuntaWebView *wv = [detachedDownloadTabs objectAtIndex: (NSUInteger)i];
+        if (![wv hasActiveDownload]) {
+            [wv shutdown];
+            [detachedDownloadTabs removeObjectAtIndex: (NSUInteger)i];
+        }
+    }
+}
+
+- (void) webViewDidStartDownloadFromBlankTab: (PuntaWebView *)wv
+{
+    if (!wv || [tabs count] <= 1) return;
+    NSUInteger idx = [tabs indexOfObject: wv];
+    if (idx == NSNotFound) return;
+    [self _detachTabForBackgroundDownload: wv];
+    [tabs removeObjectAtIndex: idx];
+    if (idx < activeTabIndex && activeTabIndex > 0) {
+        activeTabIndex--;
+    } else if (activeTabIndex >= [tabs count]) {
+        activeTabIndex = [tabs count] - 1;
+    }
+    [self selectTabAtIndex: activeTabIndex];
+}
+
 - (void) closeTabAtIndex: (NSUInteger)idx
 {
     if ([tabs count] <= 1 || idx >= [tabs count]) return;
@@ -1116,10 +1198,15 @@ static NSColor *puntaWebAccentColor(void)
     if ([win firstResponder] == wv) {
         [win makeFirstResponder: nil];
     }
-    [wv setDelegate: nil];
-    [wv findFinish];
-    [wv removeFromSuperview];
-    [wv shutdown];
+    if ([wv hasActiveDownload]) {
+        /* Keep browser alive in background so active/paused downloads are NEVER cancelled on tab close */
+        [self _detachTabForBackgroundDownload: wv];
+    } else {
+        [wv setDelegate: nil];
+        [wv findFinish];
+        [wv removeFromSuperview];
+        [wv shutdown];
+    }
     [tabs removeObjectAtIndex: idx];
 
     if (idx < activeTabIndex && activeTabIndex > 0) {
@@ -1206,7 +1293,16 @@ static NSColor *puntaWebAccentColor(void)
         int ey = (int)(HEADER_HEIGHT + (findBarVisible ? FINDBAR_HEIGHT : 0.0));
         int ew = (int)[webContainer bounds].size.width;
         int eh = (int)[webContainer bounds].size.height;
-        [[self activeWebView] syncHostWindow: win x: ex y: ey w: ew h: eh];
+        /* Sync inactive tabs first (kept lowered) so they never peek out on resize/findBar,
+         * then sync active tab last so it stays raised on top! */
+        NSUInteger ti;
+        PuntaWebView *actWV = [self activeWebView];
+        for (ti = 0; ti < [tabs count]; ti++) {
+            PuntaWebView *tw = [tabs objectAtIndex: ti];
+            if (tw == actWV || [tw isSleeping]) continue;
+            [tw syncHostWindow: win x: ex y: ey w: ew h: eh];
+        }
+        [actWV syncHostWindow: win x: ex y: ey w: ew h: eh];
     }
 }
 
@@ -1239,6 +1335,7 @@ static NSColor *puntaWebAccentColor(void)
 - (void) applicationDidFinishLaunching: (NSNotification *)notif
 {
     tabs = [[NSMutableArray alloc] init];
+    detachedDownloadTabs = [[NSMutableArray alloc] init];
     closedTabURLs = [[NSMutableArray alloc] init];
     suggestItems = [[NSMutableArray alloc] init];
     puntaCEFSetDownloadObserver(self, @selector(webViewDownloadsUpdated));
@@ -1322,7 +1419,7 @@ static NSColor *puntaWebAccentColor(void)
     [secBtn setAutoresizingMask: NSViewMinYMargin];
 
     /* Adres Çubuğu */
-    urlField = [[NSTextField alloc] initWithFrame: NSMakeRect(180.0, ty + 1.0, w - 306.0, 24.0)];
+    urlField = [[PuntaFirstClickTextField alloc] initWithFrame: NSMakeRect(180.0, ty + 1.0, w - 306.0, 24.0)];
     [urlField setStringValue: HOME_URL];
     [urlField setTarget: self];
     [urlField setAction: @selector(actionGo:)];
@@ -1366,7 +1463,7 @@ static NSColor *puntaWebAccentColor(void)
 
     NSTextField *flbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(10.0, 5.0, 38.0, 18.0)] autorelease];
     [flbl setStringValue: PUNTAL(@"Find:", @"Find:")]; [flbl setBezeled: NO]; [flbl setDrawsBackground: NO]; [flbl setEditable: NO];
-    findField = [[NSTextField alloc] initWithFrame: NSMakeRect(50.0, 3.0, 220.0, 22.0)];
+    findField = [[PuntaFirstClickTextField alloc] initWithFrame: NSMakeRect(50.0, 3.0, 220.0, 22.0)];
     [findField setTarget: self]; [findField setAction: @selector(actionFindNext:)];
     [findField setDelegate: self];
 
@@ -1592,20 +1689,21 @@ static NSColor *puntaWebAccentColor(void)
     NSMutableDictionary *d = [dls objectAtIndex: (NSUInteger)r];
     NSString *st = [d objectForKey: @"status"] ?: @"";
     if ([st isEqualToString: @"Downloading"] || [st isEqualToString: @"Starting"]) {
-        puntaCEFCancelDownloadAtIndex((NSUInteger)r);
-        [d setObject: @"Paused" forKey: @"status"];
-        [self _syncDownloadIndicator];
-        if (downloadsTable) [downloadsTable reloadData];
-    } else if ([st isEqualToString: @"Paused"]) {
-        NSString *u = [d objectForKey: @"url"];
-        PuntaWebView *wv = [self activeWebView];
-        if (u && [u length] > 0 && wv) {
-            [dls removeObjectAtIndex: (NSUInteger)r];
-            [wv downloadURI: u];
-            [self _syncDownloadIndicator];
-            if (downloadsTable) [downloadsTable reloadData];
+        puntaCEFPauseDownloadAtIndex((NSUInteger)r);
+    } else if ([st isEqualToString: @"Paused"] || [st isEqualToString: @"Interrupted"]) {
+        if ([d objectForKey: @"cefCancelPtr"]) {
+            puntaCEFResumeDownloadAtIndex((NSUInteger)r);
+        } else {
+            NSString *u = [d objectForKey: @"url"];
+            PuntaWebView *wv = [self activeWebView];
+            if (u && [u length] > 0 && wv) {
+                [dls removeObjectAtIndex: (NSUInteger)r];
+                [wv downloadURI: u];
+            }
         }
     }
+    [self _syncDownloadIndicator];
+    if (downloadsTable) [downloadsTable reloadData];
 }
 
 - (void) windowDidResignKey: (NSNotification *)note
@@ -1622,8 +1720,16 @@ static NSColor *puntaWebAccentColor(void)
 
 - (void) webViewDownloadsUpdated
 {
+    static NSUInteger lastDlCount = 0;
+    [self _cleanupFinishedDetachedDownloadTabs];
     [self _syncDownloadIndicator];
     if (downloadsTable) [downloadsTable reloadData];
+    NSMutableArray *dls = puntaCEFDownloadsList();
+    NSUInteger curCnt = dls ? [dls count] : 0;
+    if (curCnt > lastDlCount && win && (!dlPopoverWin || ![dlPopoverWin isVisible])) {
+        [self actionToggleDownloadsPopover: nil];
+    }
+    lastDlCount = curCnt;
 }
 
 - (void) webView: (PuntaWebView *)wv didUpdateFindMatches: (int)count
@@ -2237,14 +2343,24 @@ static NSColor *puntaWebAccentColor(void)
 
         NSButton *openBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(10, 10, 120, 26)] autorelease];
         [openBtn setTitle: PUNTAL(@"Open Folder", @"Open Folder")]; [openBtn setTarget: self]; [openBtn setAction: @selector(actionRevealDownloadsDir:)];
-        NSButton *canBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(138, 10, 120, 26)] autorelease];
+        NSButton *prBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(138, 10, 148, 26)] autorelease];
+        [prBtn setTitle: PUNTAL(@"Pause / Resume", @"Pause / Resume")]; [prBtn setTarget: self]; [prBtn setAction: @selector(actionPauseResumeDownload:)];
+        NSButton *canBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(294, 10, 124, 26)] autorelease];
         [canBtn setTitle: PUNTAL(@"Cancel Selected", @"Cancel Selected")]; [canBtn setTarget: self]; [canBtn setAction: @selector(actionCancelDownload:)];
-        [cv addSubview: sv]; [cv addSubview: openBtn]; [cv addSubview: canBtn];
+        [cv addSubview: sv]; [cv addSubview: openBtn]; [cv addSubview: prBtn]; [cv addSubview: canBtn];
     }
     if (downloadsTable) [downloadsTable reloadData];
     [NSApp activateIgnoringOtherApps: YES];
     [downloadsWin makeKeyAndOrderFront: nil];
     [downloadsWin orderFrontRegardless];
+}
+
+- (void) actionPauseResumeDownload: (id)sender
+{
+    NSInteger r = downloadsTable ? [downloadsTable selectedRow] : -1;
+    if (r >= 0) {
+        [self popoverPauseResumeDownloadAtIndex: [NSNumber numberWithInteger: r]];
+    }
 }
 
 - (void) actionRevealDownloadsDir: (id)sender
@@ -2489,6 +2605,10 @@ static NSColor *puntaWebAccentColor(void)
         [[tabs objectAtIndex: ti] shutdown];
     }
     [tabs removeAllObjects];
+    for (ti = 0; ti < [detachedDownloadTabs count]; ti++) {
+        [[detachedDownloadTabs objectAtIndex: ti] shutdown];
+    }
+    [detachedDownloadTabs removeAllObjects];
     puntaCEFCancelAllDownloads();
     puntaCEFShutdown();
 }

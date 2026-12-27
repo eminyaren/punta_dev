@@ -1084,6 +1084,11 @@ static pid_t puntaFirstAlivePidForProcName(NSString *procName)
     NSInteger       lastHoverIdx;
     CGFloat         liveScreenW;
     CGFloat         liveScreenH;
+    CGFloat         liveScreenOriginX;
+    CGFloat         liveScreenOriginY;
+    BOOL            cachedShowLabels;
+    CGFloat         pendingLiveIconSz;
+    BOOL            liveResizeScheduled;
     BOOL            isAutoHidden;
 }
 @end
@@ -1408,6 +1413,11 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
     CGFloat dockH = iconSz + (showLbls ? 28.0 : 18.0);
 
     NSRect sr = puntaLiveScreenFrame();
+    liveScreenOriginX = sr.origin.x;
+    liveScreenOriginY = sr.origin.y;
+    liveScreenW = sr.size.width;
+    liveScreenH = sr.size.height;
+    cachedShowLabels = showLbls;
     CGFloat sw = sr.size.width;
     CGFloat dockW = (DOCK_PADDING_X * 2.0) + ([dockItems count] * itemW);
     if (dockW > sw - 20.0 && [dockItems count] > 0) {
@@ -1527,6 +1537,12 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
         addObserver: self
            selector: @selector(_onDockSettingsChanged:)
                name: @"PuntaDockSettingsChanged"
+             object: nil];
+
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver: self
+           selector: @selector(_onDockLiveResize:)
+               name: @"PuntaDockLiveResize"
              object: nil];
 
     [[NSDistributedNotificationCenter defaultCenter]
@@ -1709,6 +1725,43 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
     [dockView setItems: dockItems];
     [self applyDockLayout];
     [self updateRunningState];
+}
+
+- (void) _flushLiveResize
+{
+    liveResizeScheduled = NO;
+    CGFloat iconSz = pendingLiveIconSz;
+    if (iconSz < 24.0 || iconSz > 72.0 || !dockWin || !dockView) return;
+    BOOL showLbls = cachedShowLabels;
+    CGFloat sw = (liveScreenW > 300.0) ? liveScreenW : puntaLiveScreenFrame().size.width;
+    CGFloat itemW = iconSz + 26.0;
+    CGFloat dockH = iconSz + (showLbls ? 28.0 : 18.0);
+    CGFloat dockW = (DOCK_PADDING_X * 2.0) + ([dockItems count] * itemW);
+    if (dockW > sw - 20.0 && [dockItems count] > 0) {
+        itemW = floor((sw - 20.0 - (DOCK_PADDING_X * 2.0)) / (CGFloat)[dockItems count]);
+        if (itemW < 34.0) itemW = 34.0;
+        if (iconSz > itemW - 18.0) iconSz = MAX(20.0, itemW - 18.0);
+        dockH = iconSz + (showLbls ? 28.0 : 18.0);
+        dockW = (DOCK_PADDING_X * 2.0) + ([dockItems count] * itemW);
+        if (dockW > sw - 20.0) dockW = sw - 20.0;
+    }
+    CGFloat dockX = liveScreenOriginX + floor((sw - dockW) / 2.0);
+    CGFloat dockY = liveScreenOriginY + DOCK_MARGIN_Y;
+    [dockWin setFrame: NSMakeRect(dockX, dockY, dockW, dockH) display: YES];
+    [dockView setFrame: NSMakeRect(0.0, 0.0, dockW, dockH)];
+    [dockView setIconSize: iconSz itemWidth: itemW showLabels: showLbls];
+}
+
+- (void) _onDockLiveResize: (NSNotification *)notif
+{
+    NSString *obj = [notif object];
+    int sz = obj ? [obj intValue] : 0;
+    if (sz < 24 || sz > 72) return;
+    pendingLiveIconSz = (CGFloat)sz;
+    if (!liveResizeScheduled) {
+        liveResizeScheduled = YES;
+        [self performSelector: @selector(_flushLiveResize) withObject: nil afterDelay: 0.0];
+    }
 }
 
 - (void) _onDockSettingsChanged: (NSNotification *)notif

@@ -962,4 +962,6 @@
   "DockTrash" = "Trash";
   "Open Terminal Here" = "Open Terminal Here";
   "Private Tab" = "Private Tab";
+  "Pause / Resume" = "Pause / Resume";
+  "Interrupted" = "Interrupted";
 }

@@ -14,6 +14,7 @@
 - (void) webView: (PuntaWebView *)wv didChangeFullscreen: (BOOL)fs;
 @optional
 - (void) webViewDidUpdateDownloads;
+- (void) webViewDidStartDownloadFromBlankTab: (PuntaWebView *)wv;
 @end
 
 /* Call at the very top of main(), BEFORE [NSApplication sharedApplication].
@@ -35,6 +36,8 @@ void puntaCEFClearBrowsingData(void);
 
 /* Shared downloads array (NSMutableDictionary entries compatible with PuntaWeb UI) */
 NSMutableArray *puntaCEFDownloadsList(void);
+void puntaCEFPauseDownloadAtIndex(NSUInteger idx);
+void puntaCEFResumeDownloadAtIndex(NSUInteger idx);
 void puntaCEFCancelDownloadAtIndex(NSUInteger idx);
 void puntaCEFCancelAllDownloads(void);
 void puntaCEFSetDownloadObserver(id target, SEL sel);
@@ -81,6 +84,7 @@ void puntaWebSetWindowFullscreen(NSWindow *nsWin, BOOL enable);
 - (NSTimeInterval) lastActiveTime;
 - (void) shutdown;
 - (BOOL) isShutDown;
+- (BOOL) hasActiveDownload;
 - (BOOL) isPrivate;
 - (BOOL) hasTLSError;
 - (BOOL) isMuted;

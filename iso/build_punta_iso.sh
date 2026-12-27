@@ -238,7 +238,7 @@ cleanup
 verify_chroot_unmounted
 
 mksquashfs "$CHROOT_DIR" "$STAGE_DIR/live/filesystem.squashfs" \
-    -comp xz -b 1M -noappend -e boot
+    -comp zstd -b 1M -noappend -e boot
 
 # Çalışan Punta OS içinde CD/USB takıldığında doğrudan yükseltme/onarım/kurulum için ISO köküne Installer.app ekle
 if [ -d "$CHROOT_DIR/Applications/Installer.app" ]; then

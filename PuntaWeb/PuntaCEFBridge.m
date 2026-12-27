@@ -191,6 +191,32 @@ static void puntaCEFNotifyDownloadsChanged(void)
     }
 }
 
+void puntaCEFPauseDownloadAtIndex(NSUInteger idx)
+{
+    NSMutableArray *list = puntaCEFDownloadsList();
+    if (idx >= [list count]) return;
+    NSMutableDictionary *d = [list objectAtIndex: idx];
+    cef_download_item_callback_t *cb = (cef_download_item_callback_t *)[[d objectForKey: @"cefCancelPtr"] pointerValue];
+    if (cb && cb->pause) {
+        cb->pause(cb);
+    }
+    [d setObject: @"Paused" forKey: @"status"];
+    puntaCEFNotifyDownloadsChanged();
+}
+
+void puntaCEFResumeDownloadAtIndex(NSUInteger idx)
+{
+    NSMutableArray *list = puntaCEFDownloadsList();
+    if (idx >= [list count]) return;
+    NSMutableDictionary *d = [list objectAtIndex: idx];
+    cef_download_item_callback_t *cb = (cef_download_item_callback_t *)[[d objectForKey: @"cefCancelPtr"] pointerValue];
+    if (cb && cb->resume) {
+        cb->resume(cb);
+        [d setObject: @"Downloading" forKey: @"status"];
+        puntaCEFNotifyDownloadsChanged();
+    }
+}
+
 void puntaCEFCancelDownloadAtIndex(NSUInteger idx)
 {
     NSMutableArray *list = puntaCEFDownloadsList();
@@ -287,6 +313,10 @@ static void CEF_CALLBACK app_on_before_cmd_line(
         puntaCefStrFromC("ignore-gpu-blocklist", &k);
         cl->append_switch(cl, &k);
         cef_string_clear(&k);
+
+        puntaCefStrFromC("enable-gpu-rasterization", &k);
+        cl->append_switch(cl, &k);
+        cef_string_clear(&k);
     } else {
         /* VirtualBox / QEMU without real hardware DRI GPU: avoid broken VA-API/GL GPU process */
         puntaCefStrFromC("disable-gpu", &k);
@@ -298,6 +328,8 @@ static void CEF_CALLBACK app_on_before_cmd_line(
         "no-first-run",
         "disable-sync",
         "disable-gpu-sandbox",
+        "disable-component-update",
+        "disable-background-networking",
         NULL
     };
     int i;
@@ -314,6 +346,8 @@ static BOOL gCefPumpPending = NO;
 
 @interface PuntaCefPumpHelper : NSObject
 - (void) pumpNow;
+- (void) destroyContainerNum: (NSNumber *)num;
+- (void) setPopupTitleDict: (NSDictionary *)info;
 @end
 
 @implementation PuntaCefPumpHelper
@@ -324,6 +358,41 @@ static BOOL gCefPumpPending = NO;
     gCefInPump = YES;
     cef_do_message_loop_work();
     gCefInPump = NO;
+}
+
+- (void) destroyContainerNum: (NSNumber *)num
+{
+    unsigned long cw = [num unsignedLongValue];
+    if (cw == 0) return;
+    Display *dpy = puntaCefXDisplay();
+    if (!dpy) return;
+    gCefXErr = 0;
+    XErrorHandler prev = XSetErrorHandler(puntaCefXErrHandler);
+    XDestroyWindow(dpy, (Window)cw);
+    XFlush(dpy);
+    XSetErrorHandler(prev);
+}
+
+- (void) setPopupTitleDict: (NSDictionary *)info
+{
+    unsigned long xw = [[info objectForKey: @"xwin"] unsignedLongValue];
+    NSString *title = [info objectForKey: @"title"];
+    if (xw == 0 || !title || [title length] == 0) return;
+    Display *dpy = puntaCefXDisplay();
+    if (!dpy) return;
+    const char *u8 = [title UTF8String];
+    if (!u8) return;
+    gCefXErr = 0;
+    XErrorHandler prev = XSetErrorHandler(puntaCefXErrHandler);
+    XStoreName(dpy, (Window)xw, u8);
+    Atom netName = XInternAtom(dpy, "_NET_WM_NAME", False);
+    Atom utf8 = XInternAtom(dpy, "UTF8_STRING", False);
+    if (netName != None && utf8 != None) {
+        XChangeProperty(dpy, (Window)xw, netName, utf8, 8, PropModeReplace,
+                        (const unsigned char *)u8, (int)strlen(u8));
+    }
+    XFlush(dpy);
+    XSetErrorHandler(prev);
 }
 @end
 
@@ -488,7 +557,16 @@ typedef struct PuntaCefClient {
     cef_download_handler_t download;
     volatile int refcount;
     PuntaWebView *view; /* non-owning; cleared in shutdown/dealloc */
+    unsigned long pendingDestroyContainer; /* destroyed on main thread AFTER on_before_close */
 } PuntaCefClient;
+
+static void puntaCefScheduleContainerDestroy(unsigned long cw)
+{
+    if (cw == 0 || !gCefPumpHelper) return;
+    [gCefPumpHelper performSelectorOnMainThread: @selector(destroyContainerNum:)
+                                     withObject: [NSNumber numberWithUnsignedLong: cw]
+                                  waitUntilDone: NO];
+}
 
 static void CEF_CALLBACK pcc_add_ref(cef_base_ref_counted_t *base)
 {
@@ -499,6 +577,11 @@ static int CEF_CALLBACK pcc_release(cef_base_ref_counted_t *base)
 {
     PuntaCefClient *c = (PuntaCefClient *)base;
     if (__sync_sub_and_fetch(&c->refcount, 1) == 0) {
+        if (c->pendingDestroyContainer != 0) {
+            unsigned long cw = c->pendingDestroyContainer;
+            c->pendingDestroyContainer = 0;
+            puntaCefScheduleContainerDestroy(cw);
+        }
         free(c);
         return 1;
     }
@@ -543,7 +626,176 @@ DEFINE_SUBHANDLER_REF(dl, download)
 - (void) _cefFindResultCountNum: (NSNumber *)num;
 - (void) _cefConsoleMessage: (NSString *)msg;
 - (void) _cefSourceReceivedDict: (NSDictionary *)info;
+- (void) _cefDidStartDownloadFromBlankTab;
 @end
+
+/* --- Dedicated Lightweight Client for Native OAuth / window.opener Popups --- */
+typedef struct PuntaPopupCefClient {
+    cef_client_t client;
+    cef_life_span_handler_t life_span;
+    cef_display_handler_t display;
+    volatile int refcount;
+} PuntaPopupCefClient;
+
+static void CEF_CALLBACK pop_add_ref(cef_base_ref_counted_t *base)
+{
+    __sync_add_and_fetch(&((PuntaPopupCefClient *)base)->refcount, 1);
+}
+static int CEF_CALLBACK pop_release(cef_base_ref_counted_t *base)
+{
+    PuntaPopupCefClient *c = (PuntaPopupCefClient *)base;
+    if (__sync_sub_and_fetch(&c->refcount, 1) == 0) {
+        free(c);
+        return 1;
+    }
+    return 0;
+}
+static int CEF_CALLBACK pop_has_one(cef_base_ref_counted_t *base)
+{
+    return (__sync_fetch_and_add(&((PuntaPopupCefClient *)base)->refcount, 0) == 1) ? 1 : 0;
+}
+static int CEF_CALLBACK pop_has_any(cef_base_ref_counted_t *base)
+{
+    return (__sync_fetch_and_add(&((PuntaPopupCefClient *)base)->refcount, 0) > 0) ? 1 : 0;
+}
+
+static PuntaPopupCefClient *pop_ls_parent(void *sub)
+{
+    return (PuntaPopupCefClient *)((char *)sub - offsetof(PuntaPopupCefClient, life_span));
+}
+static void CEF_CALLBACK pop_ls_add_ref(cef_base_ref_counted_t *b) { pop_add_ref(&pop_ls_parent(b)->client.base); }
+static int  CEF_CALLBACK pop_ls_release(cef_base_ref_counted_t *b) { return pop_release(&pop_ls_parent(b)->client.base); }
+static int  CEF_CALLBACK pop_ls_has_one(cef_base_ref_counted_t *b) { return pop_has_one(&pop_ls_parent(b)->client.base); }
+static int  CEF_CALLBACK pop_ls_has_any(cef_base_ref_counted_t *b) { return pop_has_any(&pop_ls_parent(b)->client.base); }
+
+static PuntaPopupCefClient *pop_dp_parent(void *sub)
+{
+    return (PuntaPopupCefClient *)((char *)sub - offsetof(PuntaPopupCefClient, display));
+}
+static void CEF_CALLBACK pop_dp_add_ref(cef_base_ref_counted_t *b) { pop_add_ref(&pop_dp_parent(b)->client.base); }
+static int  CEF_CALLBACK pop_dp_release(cef_base_ref_counted_t *b) { return pop_release(&pop_dp_parent(b)->client.base); }
+static int  CEF_CALLBACK pop_dp_has_one(cef_base_ref_counted_t *b) { return pop_has_one(&pop_dp_parent(b)->client.base); }
+static int  CEF_CALLBACK pop_dp_has_any(cef_base_ref_counted_t *b) { return pop_has_any(&pop_dp_parent(b)->client.base); }
+
+static PuntaPopupCefClient *puntaCreatePopupCefClient(void);
+
+static int CEF_CALLBACK pop_on_before_popup(
+    cef_life_span_handler_t *self,
+    cef_browser_t *browser,
+    cef_frame_t *frame,
+    int popup_id,
+    const cef_string_t *target_url,
+    const cef_string_t *target_frame_name,
+    cef_window_open_disposition_t target_disposition,
+    int user_gesture,
+    const cef_popup_features_t *popupFeatures,
+    cef_window_info_t *windowInfo,
+    cef_client_t **client,
+    cef_browser_settings_t *settings,
+    cef_dictionary_value_t **extra_info,
+    int *no_javascript_access)
+{
+    (void)self; (void)browser; (void)frame; (void)popup_id; (void)target_url;
+    (void)target_frame_name; (void)target_disposition; (void)user_gesture;
+    (void)settings; (void)extra_info; (void)no_javascript_access;
+    if (windowInfo) {
+        windowInfo->parent_window = 0;
+        windowInfo->runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+        windowInfo->bounds.width  = (popupFeatures && popupFeatures->widthSet  && popupFeatures->width  >= 240) ? popupFeatures->width  : 560;
+        windowInfo->bounds.height = (popupFeatures && popupFeatures->heightSet && popupFeatures->height >= 240) ? popupFeatures->height : 680;
+    }
+    if (client) {
+        PuntaPopupCefClient *pc = puntaCreatePopupCefClient();
+        *client = &pc->client;
+    }
+    return 0;
+}
+
+static void CEF_CALLBACK pop_on_title_change(cef_display_handler_t *self, cef_browser_t *browser,
+                                             const cef_string_t *title)
+{
+    (void)self;
+    if (!browser || !title || !gCefPumpHelper) return;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    cef_browser_host_t *host = browser->get_host(browser);
+    if (host) {
+        unsigned long xw = (unsigned long)host->get_window_handle(host);
+        host->base.release(&host->base);
+        NSString *t = puntaNSFromCefStr(title);
+        if (xw != 0 && [t length] > 0) {
+            NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
+                [NSNumber numberWithUnsignedLong: xw], @"xwin",
+                t, @"title",
+                nil];
+            [gCefPumpHelper performSelectorOnMainThread: @selector(setPopupTitleDict:)
+                                             withObject: info
+                                          waitUntilDone: NO];
+        }
+    }
+    [pool release];
+}
+
+static cef_life_span_handler_t *CEF_CALLBACK pop_get_life_span(cef_client_t *s)
+{
+    PuntaPopupCefClient *c = (PuntaPopupCefClient *)s;
+    pop_add_ref(&c->client.base);
+    return &c->life_span;
+}
+static cef_display_handler_t *CEF_CALLBACK pop_get_display(cef_client_t *s)
+{
+    PuntaPopupCefClient *c = (PuntaPopupCefClient *)s;
+    pop_add_ref(&c->client.base);
+    return &c->display;
+}
+
+static PuntaPopupCefClient *puntaCreatePopupCefClient(void)
+{
+    PuntaPopupCefClient *c = (PuntaPopupCefClient *)calloc(1, sizeof(PuntaPopupCefClient));
+    c->refcount = 1;
+    c->client.base.size = sizeof(cef_client_t);
+    c->client.base.add_ref = pop_add_ref;
+    c->client.base.release = pop_release;
+    c->client.base.has_one_ref = pop_has_one;
+    c->client.base.has_at_least_one_ref = pop_has_any;
+    c->client.get_life_span_handler = pop_get_life_span;
+    c->client.get_display_handler   = pop_get_display;
+
+    c->life_span.base.size = sizeof(cef_life_span_handler_t);
+    c->life_span.base.add_ref = pop_ls_add_ref;
+    c->life_span.base.release = pop_ls_release;
+    c->life_span.base.has_one_ref = pop_ls_has_one;
+    c->life_span.base.has_at_least_one_ref = pop_ls_has_any;
+    c->life_span.on_before_popup = pop_on_before_popup;
+
+    c->display.base.size = sizeof(cef_display_handler_t);
+    c->display.base.add_ref = pop_dp_add_ref;
+    c->display.base.release = pop_dp_release;
+    c->display.base.has_one_ref = pop_dp_has_one;
+    c->display.base.has_at_least_one_ref = pop_dp_has_any;
+    c->display.on_title_change = pop_on_title_change;
+    return c;
+}
+
+static BOOL puntaCefURLNeedsOpenerPopup(NSString *u)
+{
+    if (!u || [u length] == 0) return NO;
+    NSString *lo = [u lowercaseString];
+    if ([lo rangeOfString: @"accounts.google."].location != NSNotFound ||
+        [lo rangeOfString: @"oauth"].location != NSNotFound ||
+        [lo rangeOfString: @"openid"].location != NSNotFound ||
+        [lo rangeOfString: @"login.microsoftonline."].location != NSNotFound ||
+        [lo rangeOfString: @"login.live."].location != NSNotFound ||
+        [lo rangeOfString: @"appleid.apple."].location != NSNotFound ||
+        [lo rangeOfString: @"github.com/login"].location != NSNotFound ||
+        [lo rangeOfString: @"auth0.com"].location != NSNotFound ||
+        [lo rangeOfString: @"okta.com"].location != NSNotFound ||
+        [lo rangeOfString: @"facebook.com/v"].location != NSNotFound ||
+        [lo rangeOfString: @"facebook.com/dialog/"].location != NSNotFound ||
+        [lo rangeOfString: @"__/auth/handler"].location != NSNotFound) {
+        return YES;
+    }
+    return NO;
+}
 
 /* --- LifeSpan Handler --- */
 static int CEF_CALLBACK ls_on_before_popup(
@@ -563,20 +815,39 @@ static int CEF_CALLBACK ls_on_before_popup(
     int *no_javascript_access)
 {
     (void)browser; (void)frame; (void)popup_id; (void)target_frame_name;
-    (void)target_disposition; (void)user_gesture; (void)popupFeatures;
-    (void)windowInfo; (void)client; (void)settings; (void)extra_info; (void)no_javascript_access;
+    (void)user_gesture; (void)settings; (void)extra_info;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     PuntaCefClient *pc = ls_parent(self);
-    if (pc->view && target_url && target_url->length > 0) {
-        NSString *u = puntaNSFromCefStr(target_url);
-        if ([u length] > 0) {
-            [pc->view performSelectorOnMainThread: @selector(_cefOpenPopupURL:)
-                                       withObject: [[u copy] autorelease]
-                                    waitUntilDone: NO];
+    NSString *u = (target_url && target_url->length > 0) ? puntaNSFromCefStr(target_url) : @"";
+    BOOL jsAccessAllowed = (!no_javascript_access || *no_javascript_access == 0);
+    BOOL wantNativePopup = (target_disposition == CEF_WOD_NEW_POPUP) ||
+                           (popupFeatures && popupFeatures->isPopup != 0) ||
+                           (jsAccessAllowed && puntaCefURLNeedsOpenerPopup(u));
+    if (wantNativePopup) {
+        /* Preserve window.opener, postMessage(), cookies & window.close() for OAuth / Sign-In popups */
+        if (windowInfo) {
+            windowInfo->parent_window = 0;
+            windowInfo->runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+            int pw = (popupFeatures && popupFeatures->widthSet  && popupFeatures->width  >= 240) ? popupFeatures->width  : 560;
+            int ph = (popupFeatures && popupFeatures->heightSet && popupFeatures->height >= 240) ? popupFeatures->height : 680;
+            windowInfo->bounds.width = pw;
+            windowInfo->bounds.height = ph;
+            puntaCefStrFromC("Sign In — Web", &windowInfo->window_name);
         }
+        if (client) {
+            PuntaPopupCefClient *pop = puntaCreatePopupCefClient();
+            *client = &pop->client;
+        }
+        [pool release];
+        return 0; /* Allow genuine CEF popup with intact window.opener */
+    }
+    if (pc->view && [u length] > 0) {
+        [pc->view performSelectorOnMainThread: @selector(_cefOpenPopupURL:)
+                                   withObject: [[u copy] autorelease]
+                                waitUntilDone: NO];
     }
     [pool release];
-    return 1; /* Cancel native popup; open in Punta tab instead */
+    return 1; /* Normal target=_blank link: open in PuntaWeb tab */
 }
 
 static void CEF_CALLBACK ls_on_after_created(cef_life_span_handler_t *self, cef_browser_t *browser)
@@ -597,6 +868,11 @@ static void CEF_CALLBACK ls_on_before_close(cef_life_span_handler_t *self, cef_b
     (void)browser;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     PuntaCefClient *pc = ls_parent(self);
+    if (pc->pendingDestroyContainer != 0) {
+        unsigned long cw = pc->pendingDestroyContainer;
+        pc->pendingDestroyContainer = 0;
+        puntaCefScheduleContainerDestroy(cw);
+    }
     if (pc->view) {
         [pc->view performSelectorOnMainThread: @selector(_cefBeforeCloseMain)
                                    withObject: nil
@@ -726,8 +1002,9 @@ static int CEF_CALLBACK dl_on_before_download(cef_download_handler_t *self, cef_
                                               cef_download_item_t *item, const cef_string_t *suggested_name,
                                               cef_before_download_callback_t *callback)
 {
-    (void)self; (void)browser;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    PuntaCefClient *pc = dl_parent(self);
+    int brId = browser ? browser->get_identifier(browser) : 0;
     NSString *fname = puntaNSFromCefStr(suggested_name);
     if ([fname length] == 0) fname = @"download";
     NSString *dir = gCefDownloadDir ? gCefDownloadDir : [NSHomeDirectory() stringByAppendingPathComponent: @"Downloads"];
@@ -743,16 +1020,37 @@ static int CEF_CALLBACK dl_on_before_download(cef_download_handler_t *self, cef_
         dest = [dir stringByAppendingPathComponent: alt];
     }
     uint32_t dlId = item ? item->get_id(item) : 0;
+    NSString *dlURL = @"";
+    if (item && item->get_url) {
+        cef_string_userfree_t u = item->get_url(item);
+        if (u) {
+            dlURL = puntaNSFromCefStr(u);
+            cef_string_userfree_free(u);
+        }
+    }
     NSMutableArray *list = puntaCEFDownloadsList();
     NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithObjectsAndKeys:
         [NSNumber numberWithUnsignedInt: dlId], @"cefId",
-        [dest lastPathComponent], @"name",
-        dest, @"dest",
-        @"Downloading...", @"status",
+        [NSNumber numberWithInt: brId], @"ownerBrowserId",
+        [dest lastPathComponent], @"filename",
+        dest, @"path",
+        dlURL, @"url",
+        @"Downloading", @"status",
         [NSNumber numberWithDouble: 0.0], @"progress",
+        [NSNumber numberWithLongLong: 0], @"receivedBytes",
+        [NSNumber numberWithLongLong: 0], @"totalBytes",
+        [NSNumber numberWithLongLong: 0], @"speed",
         nil];
     [list insertObject: entry atIndex: 0];
     puntaCEFNotifyDownloadsChanged();
+
+    /* If this download was triggered inside a newly-opened blank popup tab, hide/detach
+     * the blank tab from the tab bar while keeping its browser alive in the background. */
+    if (pc && pc->view) {
+        [pc->view performSelectorOnMainThread: @selector(_cefDidStartDownloadFromBlankTab)
+                                   withObject: nil
+                                waitUntilDone: NO];
+    }
 
     cef_string_t cdest;
     puntaCefStrFromNS(dest, &cdest);
@@ -781,17 +1079,49 @@ static void CEF_CALLBACK dl_on_download_updated(cef_download_handler_t *self, ce
     }
     if (!entry) { [pool release]; return; }
 
+    if (item->get_full_path) {
+        cef_string_userfree_t fp = item->get_full_path(item);
+        if (fp) {
+            NSString *fullPath = puntaNSFromCefStr(fp);
+            cef_string_userfree_free(fp);
+            if ([fullPath length] > 0) {
+                [entry setObject: fullPath forKey: @"path"];
+                [entry setObject: [fullPath lastPathComponent] forKey: @"filename"];
+            }
+        }
+    }
+    int64_t rec = item->get_received_bytes ? item->get_received_bytes(item) : 0;
+    int64_t tot = item->get_total_bytes ? item->get_total_bytes(item) : 0;
+    int64_t spd = item->get_current_speed ? item->get_current_speed(item) : 0;
+    [entry setObject: [NSNumber numberWithLongLong: rec] forKey: @"receivedBytes"];
+    [entry setObject: [NSNumber numberWithLongLong: tot] forKey: @"totalBytes"];
+    [entry setObject: [NSNumber numberWithLongLong: spd] forKey: @"speed"];
+
     int pct = item->get_percent_complete(item);
-    if (pct >= 0) [entry setObject: [NSNumber numberWithDouble: (double)pct / 100.0] forKey: @"progress"];
+    if (pct >= 0) {
+        [entry setObject: [NSNumber numberWithDouble: (double)pct / 100.0] forKey: @"progress"];
+    } else if (tot > 0 && rec >= 0) {
+        [entry setObject: [NSNumber numberWithDouble: (double)rec / (double)tot] forKey: @"progress"];
+    }
 
     cef_download_item_callback_t *oldCb = (cef_download_item_callback_t *)[[entry objectForKey: @"cefCancelPtr"] pointerValue];
     if (item->is_complete(item)) {
         [entry setObject: @"Completed" forKey: @"status"];
         [entry setObject: [NSNumber numberWithDouble: 1.0] forKey: @"progress"];
+        [entry setObject: [NSNumber numberWithLongLong: 0] forKey: @"speed"];
         if (oldCb) { oldCb->base.release(&oldCb->base); [entry removeObjectForKey: @"cefCancelPtr"]; }
     } else if (item->is_canceled(item)) {
         [entry setObject: @"Cancelled" forKey: @"status"];
+        [entry setObject: [NSNumber numberWithLongLong: 0] forKey: @"speed"];
         if (oldCb) { oldCb->base.release(&oldCb->base); [entry removeObjectForKey: @"cefCancelPtr"]; }
+    } else if (item->is_interrupted && item->is_interrupted(item)) {
+        [entry setObject: @"Interrupted" forKey: @"status"];
+        [entry setObject: [NSNumber numberWithLongLong: 0] forKey: @"speed"];
+        if (callback) {
+            if (oldCb) oldCb->base.release(&oldCb->base);
+            callback->base.add_ref(&callback->base);
+            [entry setObject: [NSValue valueWithPointer: callback] forKey: @"cefCancelPtr"];
+        }
     } else if (callback) {
         if (oldCb) oldCb->base.release(&oldCb->base);
         callback->base.add_ref(&callback->base);
@@ -983,9 +1313,11 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
             XSetWindowAttributes swa;
             swa.bit_gravity = NorthWestGravity;
             XChangeWindowAttributes(dpy, cw, CWBitGravity, &swa);
+            XMapWindow(dpy, cw);
             if (tabActive) {
-                XMapWindow(dpy, cw);
                 XRaiseWindow(dpy, cw);
+            } else {
+                XLowerWindow(dpy, cw);
             }
             XSync(dpy, False);
             containerXWin = (unsigned long)cw;
@@ -1047,11 +1379,11 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
     XErrorHandler prev = XSetErrorHandler(puntaCefXErrHandler);
     if (containerXWin != 0) {
         XMoveResizeWindow(dpy, (Window)containerXWin, lastX, lastY, (unsigned int)lastW, (unsigned int)lastH);
+        XMapWindow(dpy, (Window)containerXWin);
         if (tabActive) {
-            XMapWindow(dpy, (Window)containerXWin);
             XRaiseWindow(dpy, (Window)containerXWin);
         } else {
-            XUnmapWindow(dpy, (Window)containerXWin);
+            XLowerWindow(dpy, (Window)containerXWin);
         }
     }
     if (browserXWin != 0) {
@@ -1095,11 +1427,12 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
             XSendEvent(dpy, (Window)browserXWin, False, StructureNotifyMask, (XEvent *)&cev);
         }
 
+        /* Keep browserXWin always mapped inside containerXWin (visibility is controlled by
+         * raising/lowering containerXWin). Never XUnmapWindow(browserXWin), which causes Mesa
+         * eglSwapBuffers parent-size errors, GPU process crashes, and YouTube A/V pause desync! */
+        XMapWindow(dpy, (Window)browserXWin);
         if (tabActive) {
-            XMapWindow(dpy, (Window)browserXWin);
             XRaiseWindow(dpy, (Window)browserXWin);
-        } else {
-            XUnmapWindow(dpy, (Window)browserXWin);
         }
     }
     XFlush(dpy);
@@ -1143,7 +1476,16 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
         }
     }
     [self _applyX11Geometry];
-    if (active) [self focusBrowser];
+    if (active) {
+        [self focusBrowser];
+    } else if (cefBrowser && !isShutDown) {
+        cef_browser_t *br = (cef_browser_t *)cefBrowser;
+        cef_browser_host_t *host = br->get_host(br);
+        if (host) {
+            host->set_focus(host, 0);
+            host->base.release(&host->base);
+        }
+    }
 }
 
 - (void) focusBrowser
@@ -1179,6 +1521,25 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
 - (BOOL) isSleeping { return isSleeping; }
 - (NSTimeInterval) lastActiveTime { return lastActiveTime; }
 - (BOOL) isShutDown { return isShutDown; }
+- (BOOL) hasActiveDownload
+{
+    if (!cefBrowser || isShutDown) return NO;
+    cef_browser_t *br = (cef_browser_t *)cefBrowser;
+    int myId = br->get_identifier(br);
+    NSMutableArray *list = puntaCEFDownloadsList();
+    NSUInteger i;
+    for (i = 0; i < [list count]; i++) {
+        NSDictionary *d = [list objectAtIndex: i];
+        if ([[d objectForKey: @"ownerBrowserId"] intValue] == myId) {
+            NSString *st = [d objectForKey: @"status"] ?: @"";
+            if ([st isEqualToString: @"Downloading"] || [st isEqualToString: @"Starting"] ||
+                [st isEqualToString: @"Paused"] || [st isEqualToString: @"Interrupted"]) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
 - (BOOL) isPrivate { return isPrivate; }
 - (BOOL) hasTLSError { return hasTLSError; }
 - (NSString *) currentTitle { return currentTitle; }
@@ -1190,9 +1551,24 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
 {
     if (isShutDown) return;
     isShutDown = YES;
+    BOOL deferContainerDestroy = (cefBrowser != NULL && cefClient != NULL && containerXWin != 0);
     if (cefClient) {
         PuntaCefClient *pc = (PuntaCefClient *)cefClient;
         pc->view = nil;
+        if (deferContainerDestroy) {
+            /* Lower behind active tab immediately, but keep containerXWin mapped & alive until
+             * ls_on_before_close so Chromium's GPU/EGL surface is never destroyed mid-swap! */
+            Display *dpy = puntaCefXDisplay();
+            if (dpy) {
+                gCefXErr = 0;
+                XErrorHandler prev = XSetErrorHandler(puntaCefXErrHandler);
+                XLowerWindow(dpy, (Window)containerXWin);
+                XFlush(dpy);
+                XSetErrorHandler(prev);
+            }
+            pc->pendingDestroyContainer = containerXWin;
+            containerXWin = 0;
+        }
         pcc_release(&pc->client.base);
         cefClient = NULL;
     }
@@ -1342,6 +1718,15 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
     NSString *act  = [info objectForKey: @"action"] ?: @"";
     if (delegate && [delegate respondsToSelector: @selector(webView:didFinishSourceHTML:action:)]) {
         [delegate webView: self didFinishSourceHTML: html action: act];
+    }
+}
+
+- (void) _cefDidStartDownloadFromBlankTab
+{
+    if (isShutDown) return;
+    BOOL isBlank = (!currentURI || [currentURI length] == 0 || [currentURI isEqualToString: @"about:blank"]);
+    if (isBlank && delegate && [delegate respondsToSelector: @selector(webViewDidStartDownloadFromBlankTab:)]) {
+        [delegate webViewDidStartDownloadFromBlankTab: self];
     }
 }
 

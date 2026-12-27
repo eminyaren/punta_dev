@@ -26,6 +26,7 @@ static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
     NSTextField   *sizeLabel;
     NSPopUpButton *dblPopup;
     int            lastDockSize;
+    NSTimeInterval lastLiveSendTime;
 }
 @end
 
@@ -198,16 +199,40 @@ static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
         postNotificationName: @"PuntaBarSettingsChanged" object: nil];
 }
 
+- (void) _applyPendingDockSize
+{
+    int sz = lastDockSize;
+    writeDomainVal(@"Dock", @"DockIconSize", [NSNumber numberWithInt: sz]);
+    [[NSDistributedNotificationCenter defaultCenter]
+        postNotificationName: @"PuntaDockSettingsChanged"
+                      object: [NSString stringWithFormat: @"%d", sz]];
+}
+
 - (void) onDockSizeSlider: (id)sender
 {
     int sz = [sizeSlider intValue];
     [sizeLabel setStringValue: [NSString stringWithFormat: PUNTAL(@"DockIconSizeFmt", @"Dock Icon Size: %d px"), sz]];
     if (sz == lastDockSize) return;
     lastDockSize = sz;
-    writeDomainVal(@"Dock", @"DockIconSize", [NSNumber numberWithInt: sz]);
-    [[NSDistributedNotificationCenter defaultCenter]
-        postNotificationName: @"PuntaDockSettingsChanged"
-                      object: [NSString stringWithFormat: @"%d", sz]];
+
+    /* Real-time zero-disk-I/O live preview to Dock (throttled to ~60 FPS) */
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - lastLiveSendTime >= 0.016) {
+        lastLiveSendTime = now;
+        [[NSDistributedNotificationCenter defaultCenter]
+            postNotificationName: @"PuntaDockLiveResize"
+                          object: [NSString stringWithFormat: @"%d", sz]
+                        userInfo: nil
+              deliverImmediately: YES];
+    }
+
+    /* Persist to disk & update runtime layout files once drag settles */
+    [NSObject cancelPreviousPerformRequestsWithTarget: self
+                                             selector: @selector(_applyPendingDockSize)
+                                               object: nil];
+    [self performSelector: @selector(_applyPendingDockSize)
+               withObject: nil
+               afterDelay: 0.15];
 }
 
 - (void) onDockAutoHide: (id)sender
