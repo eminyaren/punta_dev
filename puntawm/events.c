@@ -371,7 +371,26 @@ void handle_event(XEvent *ev) {
         case MapRequest: {
             Window w = ev->xmaprequest.window;
             if (!client_from_window(w)) {
-                client_manage(w);
+                /* PuntaWeb CEF embedded browser windows are created on root and immediately
+                 * reparented into PuntaWeb's containerXWin; do not decorate them as top-level. */
+                char *wname = NULL;
+                bool is_cef_embed = false;
+                if (XFetchName(dpy, w, &wname) && wname) {
+                    if (strcmp(wname, "PuntaCEFEmbed") == 0) is_cef_embed = true;
+                    XFree(wname);
+                }
+                if (!is_cef_embed && net_wm_name && utf8_string) {
+                    Atom at = None; int af = 0; unsigned long ni = 0, ba = 0;
+                    unsigned char *prop = NULL;
+                    if (XGetWindowProperty(dpy, w, net_wm_name, 0, 64, False, utf8_string,
+                                           &at, &af, &ni, &ba, &prop) == Success && prop) {
+                        if (strcmp((char *)prop, "PuntaCEFEmbed") == 0) is_cef_embed = true;
+                        XFree(prop);
+                    }
+                }
+                if (!is_cef_embed) {
+                    client_manage(w);
+                }
             }
             break;
         }

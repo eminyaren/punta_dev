@@ -40,11 +40,6 @@ static NSString *puntaWebPrefsDir(void)
     return puntaUserLibraryDir(@"Preferences");
 }
 
-static NSString *puntaWebStorageDir(void)
-{
-    return puntaUserLibraryDir(@"Preferences/PuntaWebData");
-}
-
 static NSString *puntaWebCacheDir(void)
 {
     return puntaUserLibraryDir(@"Caches/PuntaWeb");
@@ -942,10 +937,6 @@ static NSColor *puntaWebAccentColor(void)
     /* Web */
     NSMenuItem *appItem = [mainMenu addItemWithTitle: @"Web" action: NULL keyEquivalent: @""];
     NSMenu *appMenu = [[[NSMenu alloc] initWithTitle: @"Web"] autorelease];
-    NSMenuItem *infoItem = [appMenu addItemWithTitle: @"Info" action: NULL keyEquivalent: @""];
-    NSMenu *infoMenu = [[[NSMenu alloc] initWithTitle: @"Info"] autorelease];
-    [infoMenu addItemWithTitle: PUNTAL(@"Info Panel...", @"Info Panel...") action: @selector(actionAbout:) keyEquivalent: @""];
-    [appMenu setSubmenu: infoMenu forItem: infoItem];
 
     NSMenuItem *engItem = [appMenu addItemWithTitle: PUNTAL(@"Search Engine", @"Search Engine") action: NULL keyEquivalent: @""];
     searchEngineMenu = [[NSMenu alloc] initWithTitle: PUNTAL(@"Search Engine", @"Search Engine")];
@@ -1252,7 +1243,7 @@ static NSColor *puntaWebAccentColor(void)
     suggestItems = [[NSMutableArray alloc] init];
     puntaCEFSetDownloadObserver(self, @selector(webViewDownloadsUpdated));
 
-    cefPumpTimer = [NSTimer scheduledTimerWithTimeInterval: 0.010
+    cefPumpTimer = [NSTimer scheduledTimerWithTimeInterval: 0.033
                                                     target: self
                                                   selector: @selector(_pumpCEF:)
                                                   userInfo: nil
@@ -1418,6 +1409,12 @@ static NSColor *puntaWebAccentColor(void)
 
     [self rebuildBookmarksBar];
     [win makeKeyAndOrderFront: nil];
+    [self performSelector: @selector(_openInitialTabsAfterMap) withObject: nil afterDelay: 0.05];
+}
+
+- (void) _openInitialTabsAfterMap
+{
+    if (!win || [tabs count] > 0) return;
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSArray *recTabs = [ud arrayForKey: @"PuntaWebRecoveryTabs"];
     NSInteger recAct = [ud integerForKey: @"PuntaWebRecoveryActive"];
@@ -1813,7 +1810,12 @@ static NSColor *puntaWebAccentColor(void)
 - (void) actionGo: (id)sender
 {
     if (suggestWin) [suggestWin orderOut: nil];
-    [[self activeWebView] loadURLString: [urlField stringValue]];
+    PuntaWebView *wv = [self activeWebView];
+    [wv loadURLString: [urlField stringValue]];
+    if (win && wv) {
+        [win makeFirstResponder: wv];
+        [wv focusBrowser];
+    }
 }
 - (void) actionBack: (id)sender       { [[self activeWebView] goBack]; }
 - (void) actionForward: (id)sender    { [[self activeWebView] goForward]; }

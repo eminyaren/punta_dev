@@ -50,6 +50,7 @@ void puntaWebSetWindowFullscreen(NSWindow *nsWin, BOOL enable);
     void *cefClient;      /* PuntaCefClient* (refcounted C struct) */
     void *cefBrowser;     /* cef_browser_t* (owned ref) */
     unsigned long hostXWin;
+    unsigned long containerXWin;
     unsigned long browserXWin;
     int lastX, lastY, lastW, lastH;
     BOOL tabActive;
