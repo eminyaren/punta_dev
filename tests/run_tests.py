@@ -961,11 +961,11 @@ def test_regressions():
     else:
         fail("PuntaWeb missing CEF 150 Pure-C/X11 Alloy backend wiring or fullscreen/tab lifecycle")
 
-    # puntawm interactive move/resize MotionNotify coalescing & throttling guard
-    if wm_ev.count("XCheckMaskEvent(dpy, PointerMotionMask") >= 2 and "has_pending_resize" in wm_ev:
-        ok("puntawm coalesces MotionNotify events and throttles interactive resize with final release flush")
+    # puntawm interactive move/resize head-of-queue MotionNotify coalescing & throttling guard
+    if "XPeekEvent(dpy, &next_ev)" in wm_ev and "has_pending_resize" in wm_ev and "finish_moveresize" in wm_ev:
+        ok("puntawm coalesces MotionNotify events safely at head-of-queue and throttles interactive resize with final release flush")
     else:
-        fail("puntawm missing MotionNotify coalescing or resize throttling")
+        fail("puntawm missing safe head-of-queue MotionNotify coalescing or resize throttling")
 
     # MenuServer fullscreen auto-lock, exact battery Charging match & indicator redraw guard
     ms_m = open(os.path.join(ROOT, "PuntaMenuServer/main.m"), errors="replace").read()

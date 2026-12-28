@@ -105,24 +105,29 @@ for pair in PuntaWeb:Web PuntaActivity:Activity PuntaNotes:Notes PuntaTerminal:T
     echo "  -> [Applications] $app ($src_dir)"
     cd "$SRC_ROOT/$src_dir"
     make clean
-    make
-    make GNUSTEP_INSTALLATION_DOMAIN=LOCAL GNUSTEP_LOCAL_APPS=/Applications install
-    if [ ! -x "/Applications/$app.app/$app" ]; then
-        echo "HATA: $app derlenemedi veya /Applications/$app.app/$app kurulamadi!" >&2
-        exit 1
-    fi
+    CEF_MAKE_ARGS=""
+    CEF_SRC=""
     if [ "$app" = "Web" ]; then
-        CEF_SRC=""
-        for cand in /tmp/punta-cef-sdk "$SRC_ROOT/iso/cef-sdk"; do
-            if [ -f "$cand/Release/libcef.so" ]; then
+        for cand in "${CEF_DIR:-}" /tmp/punta-cef-sdk "$SRC_ROOT/iso/cef-sdk"; do
+            [ -n "$cand" ] || continue
+            if [ -f "$cand/include/cef_api_hash.h" ] && [ -f "$cand/Release/libcef.so" ] && [ -f "$cand/Resources/icudtl.dat" ]; then
                 CEF_SRC="$cand"
                 break
             fi
         done
         if [ -z "$CEF_SRC" ]; then
-            echo "HATA: CEF SDK bulunamadi (/tmp/punta-cef-sdk veya $SRC_ROOT/iso/cef-sdk)!" >&2
+            echo "HATA: Tam CEF SDK bulunamadi (include/cef_api_hash.h + Release/libcef.so + Resources/icudtl.dat)!" >&2
             exit 1
         fi
+        CEF_MAKE_ARGS="CEF_DIR=$CEF_SRC"
+    fi
+    make $CEF_MAKE_ARGS
+    make $CEF_MAKE_ARGS GNUSTEP_INSTALLATION_DOMAIN=LOCAL GNUSTEP_LOCAL_APPS=/Applications install
+    if [ ! -x "/Applications/$app.app/$app" ]; then
+        echo "HATA: $app derlenemedi veya /Applications/$app.app/$app kurulamadi!" >&2
+        exit 1
+    fi
+    if [ "$app" = "Web" ]; then
         mkdir -p "/Applications/Web.app/Resources/cef"
         cp -a "$CEF_SRC/Release/"* "/Applications/Web.app/Resources/cef/"
         cp -a "$CEF_SRC/Resources/"* "/Applications/Web.app/Resources/cef/"

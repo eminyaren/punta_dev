@@ -316,11 +316,12 @@ void client_manage(Window w) {
         if (XGetWindowProperty(dpy, w, gnustep_attr, 0, 9, False, AnyPropertyType,
                                &actual_type, &actual_format, &nitems,
                                &bytes_after, &prop) == Success && prop) {
-            if (nitems >= 2) {
+            if (actual_type != None && actual_format == 32 && nitems >= 2) {
                 unsigned long *gs = (unsigned long *)prop;
                 unsigned long style = gs[1]; /* window_style */
                 long gs_level = (nitems >= 3) ? (long)gs[2] : 0;
                 XFree(prop);
+                prop = NULL;
                 if (gs_level >= 3) {
                     detected_dialog = true; /* NSFloatingWindowLevel / modal panel */
                 }
@@ -370,10 +371,11 @@ void client_manage(Window w) {
         if (XGetWindowProperty(dpy, w, motif_hints, 0, 5, False, AnyPropertyType,
                                &actual_type, &actual_format, &nitems,
                                &bytes_after, &prop) == Success && prop) {
-            if (nitems >= 3) {
+            if (actual_type != None && actual_format == 32 && nitems >= 3) {
                 unsigned long *m = (unsigned long *)prop;
                 if ((m[0] & 2) && m[2] == 0) {
                     XFree(prop);
+                    prop = NULL;
                     /* GNUstep borderless popovers/splash stay unmanaged; Electron/GTK/Qt CSD
                      * app windows are managed framelessly so move/resize/minimize/maximize work! */
                     XClassHint ch;
@@ -415,6 +417,7 @@ void client_manage(Window w) {
     }
 
     Client *c = calloc(1, sizeof(Client));
+    if (!c) return;
     c->win = w;
     if (wa.x < -200 || wa.y < -200) {
         c->x = wa.x;

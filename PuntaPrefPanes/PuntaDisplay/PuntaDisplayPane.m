@@ -806,9 +806,9 @@ static NSString *runCap(NSString *cmd)
     }
 }
 
-- (void) _applyLayout: (NSArray *)layout
+- (BOOL) _applyLayout: (NSArray *)layout
 {
-    if (!layout || [layout count] == 0) return;
+    if (!layout || [layout count] == 0) return NO;
 
     NSMutableArray *args = [NSMutableArray array];
     NSMutableArray *fallbackArgs = [NSMutableArray array];
@@ -856,16 +856,33 @@ static NSString *runCap(NSString *cmd)
             [fallbackArgs addObject: @"--primary"];
         }
     }
-    if ([args count] == 0) return;
+    if ([args count] == 0) return NO;
 
-    NSTask *xr = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xrandr" arguments: args];
-    [xr waitUntilExit];
-    if ([xr terminationStatus] != 0 && hasRate) {
-        NSTask *xr2 = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xrandr" arguments: fallbackArgs];
-        [xr2 waitUntilExit];
+    BOOL appliedOk = NO;
+    @try {
+        NSTask *xr = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xrandr" arguments: args];
+        [xr waitUntilExit];
+        if ([xr terminationStatus] == 0) {
+            appliedOk = YES;
+        } else if (hasRate) {
+            NSTask *xr2 = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xrandr" arguments: fallbackArgs];
+            [xr2 waitUntilExit];
+            if ([xr2 terminationStatus] == 0) {
+                appliedOk = YES;
+            }
+        }
+    } @catch (NSException *ex) {
+        appliedOk = NO;
     }
 
-    [self _publishScreenBoundsFromLayout: layout];
+    /* Always re-query actual active XRandR geometry; only publish verified hardware state */
+    [self _scanXrandr];
+    if (appliedOk) {
+        [self _publishScreenBoundsFromLayout: outputs];
+        return YES;
+    }
+    [self _syncControlsForSelection];
+    return NO;
 }
 
 - (void) _saveFullLayout: (NSArray *)layout
@@ -943,9 +960,10 @@ static NSString *runCap(NSString *cmd)
 
 - (void) onArrangementDragged: (id)sender
 {
-    [self _applyLayout: outputs];
-    [self _saveFullLayout: outputs];
-    [self performSelector: @selector(_finishResChange:) withObject: @"arrange" afterDelay: 0.30];
+    if ([self _applyLayout: outputs]) {
+        [self _saveFullLayout: outputs];
+        [self performSelector: @selector(_finishResChange:) withObject: @"arrange" afterDelay: 0.30];
+    }
 }
 
 - (void) onRefresh: (id)sender
@@ -967,9 +985,10 @@ static NSString *runCap(NSString *cmd)
         [d setObject: [NSNumber numberWithInt: 0] forKey: @"y"];
         curX += w;
     }
-    [self _applyLayout: outputs];
-    [self _saveFullLayout: outputs];
-    [self performSelector: @selector(_finishResChange:) withObject: @"extend" afterDelay: 0.30];
+    if ([self _applyLayout: outputs]) {
+        [self _saveFullLayout: outputs];
+        [self performSelector: @selector(_finishResChange:) withObject: @"extend" afterDelay: 0.30];
+    }
 }
 
 - (void) onArrangeMirror: (id)sender
@@ -981,9 +1000,10 @@ static NSString *runCap(NSString *cmd)
         [d setObject: [NSNumber numberWithInt: 0] forKey: @"x"];
         [d setObject: [NSNumber numberWithInt: 0] forKey: @"y"];
     }
-    [self _applyLayout: outputs];
-    [self _saveFullLayout: outputs];
-    [self performSelector: @selector(_finishResChange:) withObject: @"mirror" afterDelay: 0.30];
+    if ([self _applyLayout: outputs]) {
+        [self _saveFullLayout: outputs];
+        [self performSelector: @selector(_finishResChange:) withObject: @"mirror" afterDelay: 0.30];
+    }
 }
 
 - (void) onSetPrimary: (id)sender
@@ -994,9 +1014,10 @@ static NSString *runCap(NSString *cmd)
         NSMutableDictionary *d = [outputs objectAtIndex: i];
         [d setObject: [NSNumber numberWithBool: ((NSInteger)i == selectedIndex)] forKey: @"primary"];
     }
-    [self _applyLayout: outputs];
-    [self _saveFullLayout: outputs];
-    [self performSelector: @selector(_finishResChange:) withObject: @"primary" afterDelay: 0.30];
+    if ([self _applyLayout: outputs]) {
+        [self _saveFullLayout: outputs];
+        [self performSelector: @selector(_finishResChange:) withObject: @"primary" afterDelay: 0.30];
+    }
 }
 
 - (void) _closeConfirmPanel
@@ -1138,7 +1159,10 @@ static NSString *runCap(NSString *cmd)
     [curOut setObject: rot forKey: @"rotate"];
     [curOut setObject: rateVal forKey: @"rate"];
 
-    [self _applyLayout: outputs];
+    if (![self _applyLayout: outputs]) {
+        /* Both primary and fallback xrandr failed: keep last working saved config intact */
+        return;
+    }
     [self performSelector: @selector(_finishResChange:) withObject: mode afterDelay: 0.35];
 
     if (![mode isEqualToString: curMode] || ![rot isEqualToString: curRot]) {

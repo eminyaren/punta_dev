@@ -121,14 +121,24 @@ static inline NSArray *puntaDrainSingleInstancePayloads(NSString *appId)
         NSString *fn = [sorted objectAtIndex: i];
         if (![fn hasSuffix: @".req"]) continue;
         NSString *fp = [qDir stringByAppendingPathComponent: fn];
-        NSError *readErr = nil;
-        NSString *content = [NSString stringWithContentsOfFile: fp
-                                                      encoding: NSUTF8StringEncoding
-                                                         error: &readErr];
+        NSData *rawData = [NSData dataWithContentsOfFile: fp];
+        if (rawData == nil) {
+            NSString *badPath = [fp stringByAppendingString: @".bad"];
+            rename([fp UTF8String], [badPath UTF8String]);
+            puntaLog(appId, @"Single-instance handoff unreadable, moved to %@", [badPath lastPathComponent]);
+            continue;
+        }
+        NSString *content = nil;
+        if ([rawData length] == 0) {
+            content = @"";
+        } else {
+            content = [[[NSString alloc] initWithData: rawData encoding: NSUTF8StringEncoding] autorelease];
+        }
         if (content == nil) {
             NSString *badPath = [fp stringByAppendingString: @".bad"];
             rename([fp UTF8String], [badPath UTF8String]);
-            puntaLog(appId, @"Single-instance handoff unreadable (%@), moved to %@", readErr, [badPath lastPathComponent]);
+            puntaLog(appId, @"Single-instance handoff invalid UTF-8 (%lu bytes), moved to %@",
+                     (unsigned long)[rawData length], [badPath lastPathComponent]);
             continue;
         }
         unlink([fp UTF8String]);

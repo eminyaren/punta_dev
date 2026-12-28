@@ -340,6 +340,7 @@ static void CEF_CALLBACK app_on_before_cmd_line(
 
 /* Helper for dispatching X11 & download updates onto GNUstep main runloop */
 static volatile int gCefLiveClients = 0;
+static volatile int gCefShuttingDown = 0;
 
 @interface PuntaCefPumpHelper : NSObject
 - (void) destroyContainerNum: (NSNumber *)num;
@@ -561,19 +562,24 @@ void puntaCEFDoMessageLoopWork(void)
 void puntaCEFShutdown(void)
 {
     if (!gCefInitialized) return;
+    if (__sync_lock_test_and_set(&gCefShuttingDown, 1) != 0) return;
     if (gCefIncognitoCtx) {
         gCefIncognitoCtx->base.base.release(&gCefIncognitoCtx->base.base);
         gCefIncognitoCtx = NULL;
     }
     puntaCEFCancelAllDownloads();
     gCefInitialized = NO;
-    /* Wait for all closing CEF browser clients to finish on_before_close before cef_shutdown() */
-    int waitedMs = 0;
-    while (__sync_fetch_and_add(&gCefLiveClients, 0) > 0 && waitedMs < 2000) {
-        usleep(20000);
-        waitedMs += 20;
+    /* Pump main runloop (never sleep-block) while waiting for all CEF clients to complete on_before_close */
+    NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 3.0;
+    while (__sync_fetch_and_add(&gCefLiveClients, 0) > 0 &&
+           [NSDate timeIntervalSinceReferenceDate] < deadline) {
+        [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.025]];
     }
-    usleep(50000);
+    int remaining = __sync_fetch_and_add(&gCefLiveClients, 0);
+    if (remaining > 0) {
+        NSLog(@"PuntaWeb CEF: shutdown timeout with %d live client(s); skipping premature cef_shutdown", remaining);
+        return;
+    }
     cef_shutdown();
 }
 
@@ -765,6 +771,7 @@ static int CEF_CALLBACK pop_on_before_popup(
     }
     if (client) {
         PuntaPopupCefClient *pc = puntaCreatePopupCefClient();
+        if (!pc) return 1;
         *client = &pc->client;
     }
     return 0;
@@ -810,6 +817,7 @@ static cef_display_handler_t *CEF_CALLBACK pop_get_display(cef_client_t *s)
 static PuntaPopupCefClient *puntaCreatePopupCefClient(void)
 {
     PuntaPopupCefClient *c = (PuntaPopupCefClient *)calloc(1, sizeof(PuntaPopupCefClient));
+    if (!c) return NULL;
     c->refcount = 1;
     c->client.base.size = sizeof(cef_client_t);
     c->client.base.add_ref = pop_add_ref;
@@ -896,6 +904,10 @@ static int CEF_CALLBACK ls_on_before_popup(
         }
         if (client) {
             PuntaPopupCefClient *pop = puntaCreatePopupCefClient();
+            if (!pop) {
+                [pool release];
+                return 1;
+            }
             *client = &pop->client;
         }
         [pool release];
@@ -922,6 +934,13 @@ static void CEF_CALLBACK ls_on_after_created(cef_life_span_handler_t *self, cef_
                                 withObject: [NSValue valueWithPointer: browser]
                              waitUntilDone: NO];
             [v release];
+        } else {
+            /* View already shut down before browser finished creating: close immediately on CEF UI thread */
+            cef_browser_host_t *host = browser->get_host(browser);
+            if (host) {
+                host->close_browser(host, 1);
+                host->base.release(&host->base);
+            }
         }
     }
     [pool release];
@@ -1193,6 +1212,7 @@ static cef_download_handler_t * CEF_CALLBACK cl_get_download(cef_client_t *s)
 static PuntaCefClient *puntaCreateCefClient(PuntaWebView *view)
 {
     PuntaCefClient *c = (PuntaCefClient *)calloc(1, sizeof(PuntaCefClient));
+    if (!c) return NULL;
     c->refcount = 1;
     __sync_add_and_fetch(&gCefLiveClients, 1);
     pthread_mutex_init(&c->viewLock, NULL);
@@ -1337,7 +1357,8 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
 
 - (void) _createCEFBrowserIfNeeded
 {
-    if (!gCefInitialized || isShutDown || cefBrowser || cefClient || hostXWin == 0) return;
+    if (!gCefInitialized || __sync_fetch_and_add(&gCefShuttingDown, 0) != 0 ||
+        isShutDown || cefBrowser || cefClient || hostXWin == 0) return;
     int w = (lastW > 32) ? lastW : 820;
     int h = (lastH > 32) ? lastH : 500;
 
@@ -1363,6 +1384,7 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
         }
     }
     PuntaCefClient *pc = puntaCreateCefClient(self);
+    if (!pc) return;
     cefClient = pc;
 
     cef_window_info_t wi;
@@ -1401,11 +1423,23 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
         if (reqCtx) reqCtx->base.base.add_ref(&reqCtx->base.base);
     }
 
-    /* CEF takes one ref on client */
+    /* CEF takes one ref on client if creation succeeds */
     pcc_add_ref(&pc->client.base);
-    cef_browser_host_create_browser(&wi, &pc->client, &curl, &bs, NULL, reqCtx);
+    int created = cef_browser_host_create_browser(&wi, &pc->client, &curl, &bs, NULL, reqCtx);
     cef_string_clear(&wi.window_name);
     cef_string_clear(&curl);
+    if (!created) {
+        NSLog(@"PuntaWeb CEF: cef_browser_host_create_browser failed for URL %@", initURL);
+        if (initURL && ![initURL isEqualToString: @"about:blank"]) {
+            ASSIGN(pendingURL, initURL);
+        }
+        pthread_mutex_lock(&pc->viewLock);
+        pc->view = nil;
+        pthread_mutex_unlock(&pc->viewLock);
+        /* Release both our ref and the extra ref intended for CEF if still held */
+        pcc_release(&pc->client.base);
+        cefClient = NULL;
+    }
 }
 
 - (void) _applyX11Geometry
@@ -1583,7 +1617,7 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
 {
     if (isShutDown) return;
     isShutDown = YES;
-    BOOL deferContainerDestroy = (cefBrowser != NULL && cefClient != NULL && containerXWin != 0);
+    BOOL deferContainerDestroy = (cefClient != NULL && containerXWin != 0);
     if (cefClient) {
         PuntaCefClient *pc = (PuntaCefClient *)cefClient;
         pthread_mutex_lock(&pc->viewLock);
@@ -1631,6 +1665,11 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
     cef_browser_t *browser = (cef_browser_t *)[box pointerValue];
     if (!browser) return;
     if (isShutDown) {
+        cef_browser_host_t *host = browser->get_host(browser);
+        if (host) {
+            host->close_browser(host, 1);
+            host->base.release(&host->base);
+        }
         browser->base.release(&browser->base);
         return;
     }
@@ -1920,6 +1959,10 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
     cef_frame_t *fr = br->get_main_frame(br);
     if (!fr) return;
     PuntaSourceVisitor *sv = (PuntaSourceVisitor *)calloc(1, sizeof(PuntaSourceVisitor));
+    if (!sv) {
+        fr->base.release(&fr->base);
+        return;
+    }
     sv->refcount = 1;
     sv->view = [self retain];
     sv->action = [act copy];

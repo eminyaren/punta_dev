@@ -62,22 +62,40 @@ static inline void puntaLog(NSString *appName, NSString *fmt, ...)
 
 static NSString *gPuntaCrashAppName = nil;
 static char gPuntaCrashLogPath[1024] = "/tmp/punta_crash.log";
+static int gPuntaCrashFd = -1;
 
+/* Strictly async-signal-safe crash handler (no malloc/backtrace/open/snprintf inside signal context) */
 static void puntaSignalCrashHandler(int sig)
 {
-    int fd = open(gPuntaCrashLogPath, O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (fd >= 0) {
-        const char *hdr = (sig == SIGSEGV) ? "\n=== CRASH SIGSEGV ===\n"
-                        : (sig == SIGABRT) ? "\n=== CRASH SIGABRT ===\n"
-                        : (sig == SIGBUS)  ? "\n=== CRASH SIGBUS ===\n"
-                        : "\n=== CRASH SIGNAL ===\n";
-        ssize_t unused = write(fd, hdr, strlen(hdr));
-        (void)unused;
-        void *frames[48];
-        int n = backtrace(frames, 48);
-        backtrace_symbols_fd(frames, n, fd);
-        close(fd);
+    int fd = (gPuntaCrashFd >= 0) ? gPuntaCrashFd : STDERR_FILENO;
+    const char *hdr = (sig == SIGSEGV) ? "\n=== CRASH SIGSEGV pid="
+                    : (sig == SIGABRT) ? "\n=== CRASH SIGABRT pid="
+                    : (sig == SIGBUS)  ? "\n=== CRASH SIGBUS pid="
+                    : (sig == SIGILL)  ? "\n=== CRASH SIGILL pid="
+                    : (sig == SIGFPE)  ? "\n=== CRASH SIGFPE pid="
+                    : "\n=== CRASH SIGNAL pid=";
+    size_t hlen = 0;
+    while (hdr[hlen] != '\0') hlen++;
+    ssize_t u = write(fd, hdr, hlen);
+    (void)u;
+
+    /* Format PID using async-signal-safe digits only */
+    pid_t p = getpid();
+    char pbuf[24];
+    int pi = 0;
+    unsigned long v = (p > 0) ? (unsigned long)p : 0UL;
+    if (v == 0) {
+        pbuf[pi++] = '0';
+    } else {
+        char rev[24];
+        int ri = 0;
+        while (v > 0 && ri < 22) { rev[ri++] = (char)('0' + (v % 10UL)); v /= 10UL; }
+        while (ri > 0) pbuf[pi++] = rev[--ri];
     }
+    pbuf[pi++] = '\n';
+    u = write(fd, pbuf, (size_t)pi);
+    (void)u;
+
     signal(sig, SIG_DFL);
     raise(sig);
 }
@@ -98,10 +116,10 @@ static inline void puntaInstallCrashLogger(NSString *appName)
     NSString *lp = [puntaLogsDir() stringByAppendingPathComponent:
         [NSString stringWithFormat: @"%@.log", (appName ? appName : @"Punta")]];
     snprintf(gPuntaCrashLogPath, sizeof(gPuntaCrashLogPath), "%s", [lp UTF8String]);
-    /* Preload libgcc_s.so.1 outside signal context so backtrace() inside signal handler never dlopen/malloc deadlocks */
-    {
-        void *preloadFrames[1];
-        (void)backtrace(preloadFrames, 1);
+    int nfd = open(gPuntaCrashLogPath, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    if (nfd >= 0) {
+        if (gPuntaCrashFd >= 0) close(gPuntaCrashFd);
+        gPuntaCrashFd = nfd;
     }
     NSSetUncaughtExceptionHandler(puntaKitUncaughtExceptionHandler);
     signal(SIGPIPE, SIG_IGN);

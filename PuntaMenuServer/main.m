@@ -1415,6 +1415,7 @@ static void puntaSetBacklightPct(int pct)
     id<PuntaMenuClientProtocol> activeClient;
     NSString         *activeAppName;
     NSArray          *currentMenuTree;
+    id<PuntaMenuClientProtocol> pendingClient;
     NSString         *pendingAppName;
     NSArray          *pendingMenuTree;
     NSDictionary     *pendingFocusInfo;
@@ -1462,6 +1463,7 @@ static void puntaSetBacklightPct(int pct)
     RELEASE(activeClient);
     RELEASE(activeAppName);
     RELEASE(currentMenuTree);
+    RELEASE(pendingClient);
     RELEASE(pendingAppName);
     RELEASE(pendingMenuTree);
     RELEASE(pendingFocusInfo);
@@ -3661,7 +3663,27 @@ static int gActiveToastCount = 0;
 - (void) _applyPendingMenu
 {
     if (!pendingMenuTree) return;
-    if (activeAppName && pendingAppName &&
+    /* Verify pendingClient is still alive before publishing so dead/closing apps never overwrite active menu */
+    if (pendingClient != nil) {
+        BOOL alive = YES;
+        @try {
+            if ([pendingClient isProxy]) {
+                NSConnection *c = [(NSDistantObject *)pendingClient connectionForProxy];
+                if (![c isValid]) alive = NO;
+            }
+        } @catch (NSException *ex) {
+            alive = NO;
+        }
+        if (!alive) {
+            DESTROY(pendingClient);
+            DESTROY(pendingAppName);
+            DESTROY(pendingMenuTree);
+            return;
+        }
+    }
+    BOOL sameClient = (activeClient == pendingClient) ||
+                      (activeClient != nil && pendingClient != nil && [activeClient isEqual: pendingClient]);
+    if (sameClient && activeAppName && pendingAppName &&
         [activeAppName isEqualToString: pendingAppName] &&
         currentMenuTree && [currentMenuTree isEqual: pendingMenuTree]) {
         return;
@@ -3674,6 +3696,8 @@ static int gActiveToastCount = 0;
     [NSObject cancelPreviousPerformRequestsWithTarget: self
                                              selector: @selector(_requestFocusSyncIfStale)
                                                object: nil];
+    /* Publish client, app name, and menu tree together atomically */
+    ASSIGN(activeClient, pendingClient);
     ASSIGN(activeAppName, pendingAppName);
     ASSIGN(currentMenuTree, pendingMenuTree);
 
@@ -3698,10 +3722,10 @@ static int gActiveToastCount = 0;
             [c setRequestTimeout: 0.5];
             [c setReplyTimeout: 0.5];
         }
-        ASSIGN(activeClient, client);
+        ASSIGN(pendingClient, client);
     } @catch (NSException *ex) {
         puntaLog(@"PuntaMenuServer", @"setActiveAppName client error: %@", ex);
-        activeClient = nil;
+        DESTROY(pendingClient);
     }
     ASSIGN(pendingAppName, appName);
     ASSIGN(pendingMenuTree, menuTree);
@@ -3867,6 +3891,10 @@ static int gActiveToastCount = 0;
     }
     DESTROY(activeAppName);
     DESTROY(currentMenuTree);
+    [NSObject cancelPreviousPerformRequestsWithTarget: self
+                                             selector: @selector(_applyPendingMenu)
+                                               object: nil];
+    DESTROY(pendingClient);
     DESTROY(pendingAppName);
     DESTROY(pendingMenuTree);
     [barView setTopTitles: [NSArray array]];
@@ -4152,6 +4180,36 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
             idleSecs = 0;
         }
     }
+    /* 1. Dedicated atomic lock flag (never dropped even if shortcut queue was saturated) */
+    NSString *lockReqPath = [puntaRuntimeDir() stringByAppendingPathComponent: @"lock_requested"];
+    if (access([lockReqPath UTF8String], F_OK) == 0) {
+        unlink([lockReqPath UTF8String]);
+        [self showLockScreen];
+    }
+
+    /* 2. Ordered atomic shortcut queue (FIFO, zero overwrite between rapid keys) */
+    NSString *qDir = [puntaRuntimeDir() stringByAppendingPathComponent: @"shortcut_q"];
+    NSArray *qFiles = [[NSFileManager defaultManager] directoryContentsAtPath: qDir];
+    if (qFiles && [qFiles count] > 0) {
+        NSArray *sorted = [qFiles sortedArrayUsingSelector: @selector(compare:)];
+        NSUInteger qi;
+        for (qi = 0; qi < [sorted count]; qi++) {
+            NSString *fn = [sorted objectAtIndex: qi];
+            if (![fn hasSuffix: @".sc"] || [fn hasPrefix: @"."]) continue;
+            NSString *full = [qDir stringByAppendingPathComponent: fn];
+            FILE *sfp = fopen([full UTF8String], "r");
+            char kch = '\0';
+            if (sfp) {
+                char kbuf[8] = {0};
+                if (fgets(kbuf, sizeof(kbuf), sfp) != NULL) kch = kbuf[0];
+                fclose(sfp);
+            }
+            unlink([full UTF8String]);
+            if (kch != '\0') [self _dispatchShortcutChar: kch];
+        }
+    }
+
+    /* 3. Legacy single-file fallback for backward compatibility */
     NSString *spath = [puntaRuntimeDir() stringByAppendingPathComponent: @"shortcut"];
     FILE *sfp = fopen([spath UTF8String], "r");
     if (sfp) {
@@ -4159,35 +4217,7 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
         if (fgets(kbuf, sizeof(kbuf), sfp) == NULL) kbuf[0] = '\0';
         fclose(sfp);
         unlink([spath UTF8String]);
-        if (kbuf[0] != '\0') {
-            if (kbuf[0] == 'L') {
-                [self showLockScreen];
-            } else if (kbuf[0] == 'S') {
-                [self toggleSpotlight];
-            } else if (kbuf[0] == 'P') {
-                [self performSelector: @selector(startRegionScreenshot) withObject: nil afterDelay: 0.05];
-            } else if (kbuf[0] == 'F') {
-                [self performSelector: @selector(takeScreenshotToDesktop) withObject: nil afterDelay: 0.05];
-            } else if (kbuf[0] == '+' || kbuf[0] == '-' || kbuf[0] == 'M') {
-                if (kbuf[0] == 'M') {
-                    BOOL m = ![barView isMuted];
-                    [barView setMuted: m];
-                    [self _applySystemMute: m];
-                    [self showToastTitle: @"Audio" message: (m ? @"Muted" : @"Unmuted")];
-                } else {
-                    int step = (kbuf[0] == '+') ? 5 : -5;
-                    int nv = (volSlider ? [volSlider intValue] : 75) + step;
-                    if (nv < 0) nv = 0;
-                    if (nv > 100) nv = 100;
-                    if (volSlider) [volSlider setIntValue: nv];
-                    [self _applySystemVolume: nv];
-                    [barView setMuted: NO];
-                    [self showToastTitle: @"Volume" message: [NSString stringWithFormat: @"%d%%", nv]];
-                }
-            } else {
-                [self triggerShortcutKey: [NSString stringWithFormat: @"%c", kbuf[0]]];
-            }
-        }
+        if (kbuf[0] != '\0') [self _dispatchShortcutChar: kbuf[0]];
     }
     if (activeClient != nil) {
         @try {
@@ -4200,6 +4230,37 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
     }
     if (!fsNow && [openDropdowns count] == 0 && !(spotWin && [spotWin isVisible])) {
         [barWin orderFrontRegardless];
+    }
+}
+
+- (void) _dispatchShortcutChar: (char)ch
+{
+    if (ch == 'L') {
+        [self showLockScreen];
+    } else if (ch == 'S') {
+        [self toggleSpotlight];
+    } else if (ch == 'P') {
+        [self performSelector: @selector(startRegionScreenshot) withObject: nil afterDelay: 0.05];
+    } else if (ch == 'F') {
+        [self performSelector: @selector(takeScreenshotToDesktop) withObject: nil afterDelay: 0.05];
+    } else if (ch == '+' || ch == '-' || ch == 'M') {
+        if (ch == 'M') {
+            BOOL m = ![barView isMuted];
+            [barView setMuted: m];
+            [self _applySystemMute: m];
+            [self showToastTitle: @"Audio" message: (m ? @"Muted" : @"Unmuted")];
+        } else {
+            int step = (ch == '+') ? 5 : -5;
+            int nv = (volSlider ? [volSlider intValue] : 75) + step;
+            if (nv < 0) nv = 0;
+            if (nv > 100) nv = 100;
+            if (volSlider) [volSlider setIntValue: nv];
+            [self _applySystemVolume: nv];
+            [barView setMuted: NO];
+            [self showToastTitle: @"Volume" message: [NSString stringWithFormat: @"%d%%", nv]];
+        }
+    } else {
+        [self triggerShortcutKey: [NSString stringWithFormat: @"%c", ch]];
     }
 }
 

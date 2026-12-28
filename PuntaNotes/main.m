@@ -897,8 +897,11 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
              object: nil];
 
     NSArray *args = [[NSProcessInfo processInfo] arguments];
-    if ([args count] > 1) {
-        NSString *p = puntaResolveAbsolutePath([args objectAtIndex: 1]);
+    NSUInteger ai;
+    for (ai = 1; ai < [args count]; ai++) {
+        NSString *raw = [args objectAtIndex: ai];
+        if (!raw || [raw hasPrefix: @"-"]) continue;
+        NSString *p = puntaResolveAbsolutePath(raw);
         if ([p length] > 0 && [[NSFileManager defaultManager] fileExistsAtPath: p]) {
             [self openFileAtPath: p];
         }
@@ -1145,10 +1148,19 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
 int main(int argc, const char *argv[])
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    NSString *rawArg = (argc > 1 && argv[1] && argv[1][0] != '-')
-        ? [NSString stringWithUTF8String: argv[1]] : @"";
-    NSString *argPath = puntaResolveAbsolutePath(rawArg);
-    if (!puntaAcquireSingleInstance(@"PuntaNotes", @"PuntaNotesOpenFile", argPath)) {
+    NSMutableArray *argPaths = [NSMutableArray array];
+    int i;
+    for (i = 1; i < argc; i++) {
+        if (!argv[i] || argv[i][0] == '-') continue;
+        NSString *p = puntaResolveAbsolutePath([NSString stringWithUTF8String: argv[i]]);
+        if ([p length] > 0) [argPaths addObject: p];
+    }
+    NSString *firstPath = ([argPaths count] > 0) ? [argPaths objectAtIndex: 0] : @"";
+    if (!puntaAcquireSingleInstance(@"PuntaNotes", @"PuntaNotesOpenFile", firstPath)) {
+        NSUInteger k;
+        for (k = 1; k < [argPaths count]; k++) {
+            puntaAcquireSingleInstance(@"PuntaNotes", @"PuntaNotesOpenFile", [argPaths objectAtIndex: k]);
+        }
         [pool release];
         return 0;
     }

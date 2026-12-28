@@ -1318,11 +1318,6 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
                    selector: @selector(_onGlobalDropFiles:)
                        name: @"PuntaGlobalDropFiles"
                      object: [NSString stringWithFormat: @"%d", (int)getpid()]];
-            [[NSDistributedNotificationCenter defaultCenter]
-                addObserver: self
-                   selector: @selector(_onGlobalDropFiles:)
-                       name: @"PuntaGlobalDropFiles"
-                     object: [[NSProcessInfo processInfo] processName]];
         }
     }
 }

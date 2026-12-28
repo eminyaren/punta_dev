@@ -1,6 +1,50 @@
 #include "puntawm.h"
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <time.h>
 #include <X11/XF86keysym.h>
+
+static void enqueue_shortcut_cmd(char ch) {
+    static unsigned long seq = 0;
+    seq++;
+
+    /* Lock requests ALSO set a dedicated atomic flag so lock can NEVER be lost or dropped */
+    if (ch == 'L') {
+        char ltmp[280], ldst[256];
+        punta_runtime_path(ldst, sizeof(ldst), "lock_requested");
+        snprintf(ltmp, sizeof(ltmp), "%s.tmp.%d.%lu", ldst, (int)getpid(), seq);
+        int lfd = open(ltmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (lfd >= 0) {
+            ssize_t u = write(lfd, "L\n", 2);
+            (void)u;
+            close(lfd);
+            rename(ltmp, ldst);
+        }
+    }
+
+    char qdir[256];
+    punta_runtime_path(qdir, sizeof(qdir), "shortcut_q");
+    mkdir(qdir, 0700);
+
+    struct timespec ts;
+    memset(&ts, 0, sizeof(ts));
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+
+    char tmp[360], dst[360];
+    snprintf(tmp, sizeof(tmp), "%s/.tmp.%d.%lu", qdir, (int)getpid(), seq);
+    snprintf(dst, sizeof(dst), "%s/%010ld_%09ld_%06lu_%d.sc",
+             qdir, (long)ts.tv_sec, (long)ts.tv_nsec, seq, (int)getpid());
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd >= 0) {
+        char buf[2] = { ch, '\n' };
+        ssize_t u = write(fd, buf, 2);
+        (void)u;
+        close(fd);
+        if (rename(tmp, dst) != 0) {
+            unlink(tmp);
+        }
+    }
+}
 
 typedef struct {
     int x, y, w, h;
@@ -218,49 +262,105 @@ void handle_screen_resize(int nw, int nh) {
     XFlush(dpy);
 }
 
-static void handle_interactive_move(Client *c, int start_x, int start_y) {
-    XGrabPointer(dpy, root, False,
-                 ButtonReleaseMask | PointerMotionMask,
-                 GrabModeAsync, GrabModeAsync,
-                 None, None, CurrentTime);
+typedef enum {
+    MR_NONE = 0,
+    MR_CLASSIC_MOVE,
+    MR_CLASSIC_RESIZE,
+    MR_EWMH_MOVERESIZE
+} MoveResizeMode;
 
-    int orig_x = c->x;
-    int orig_y = c->y;
-    int release_x = start_x;
-    int release_y = start_y;
-    XEvent ev;
+typedef struct {
+    MoveResizeMode mode;
+    Window target_win;
+    long dir;
+    int start_rx, start_ry;
+    int orig_x, orig_y, orig_w, orig_h;
+    int last_rx, last_ry;
+    Time last_resize_time;
+    int pending_w, pending_h;
+    bool has_pending_resize;
+} MoveResizeState;
 
-    while (1) {
-        XMaskEvent(dpy, ButtonReleaseMask | PointerMotionMask, &ev);
-        if (ev.type == MotionNotify) {
-            while (XCheckMaskEvent(dpy, PointerMotionMask, &ev)) {}
-            int dx = ev.xmotion.x_root - start_x;
-            int dy = ev.xmotion.y_root - start_y;
-            client_move(c, orig_x + dx, orig_y + dy);
-        } else if (ev.type == ButtonRelease) {
-            release_x = ev.xbutton.x_root;
-            release_y = ev.xbutton.y_root;
-            break;
-        }
-    }
+static MoveResizeState mr_state = { .mode = MR_NONE };
 
+static void finish_moveresize(bool apply_commit) {
+    if (mr_state.mode == MR_NONE) return;
+    MoveResizeState st = mr_state;
+    mr_state.mode = MR_NONE;
+    mr_state.target_win = None;
+    mr_state.has_pending_resize = false;
     XUngrabPointer(dpy, CurrentTime);
 
-    int mx = 0, my = 0, mw = 0, mh = 0;
-    bool is_prim = true;
-    get_monitor_for_point(release_x, release_y, &mx, &my, &mw, &mh, &is_prim);
-    int bar_h = is_prim ? 24 : 0;
-    int bw = c->is_csd ? 0 : BORDER_WIDTH;
-    int th = c->is_csd ? 0 : TITLEBAR_HEIGHT;
-    if (release_x <= mx + 3) {
-        client_move(c, mx, my + bar_h);
-        client_resize(c, mw / 2 - 2 * bw, mh - bar_h - th - bw);
-    } else if (release_x >= mx + mw - 4) {
-        client_move(c, mx + mw / 2, my + bar_h);
-        client_resize(c, mw - mw / 2 - 2 * bw, mh - bar_h - th - bw);
-    } else if (release_y <= my + bar_h + 2) {
-        if (!c->is_maximized) client_toggle_maximize(c);
+    if (!apply_commit) return;
+    Client *c = client_from_window(st.target_win);
+    if (!c) return;
+
+    if (st.mode == MR_CLASSIC_RESIZE) {
+        if (st.has_pending_resize) {
+            client_resize(c, st.pending_w, st.pending_h);
+        }
+    } else if (st.mode == MR_CLASSIC_MOVE) {
+        int mx = 0, my = 0, mw = 0, mh = 0;
+        bool is_prim = true;
+        get_monitor_for_point(st.last_rx, st.last_ry, &mx, &my, &mw, &mh, &is_prim);
+        int bar_h = is_prim ? 24 : 0;
+        int bw = c->is_csd ? 0 : BORDER_WIDTH;
+        int th = c->is_csd ? 0 : TITLEBAR_HEIGHT;
+        if (st.last_rx <= mx + 3) {
+            client_move(c, mx, my + bar_h);
+            client_resize(c, mw / 2 - 2 * bw, mh - bar_h - th - bw);
+        } else if (st.last_rx >= mx + mw - 4) {
+            client_move(c, mx + mw / 2, my + bar_h);
+            client_resize(c, mw - mw / 2 - 2 * bw, mh - bar_h - th - bw);
+        } else if (st.last_ry <= my + bar_h + 2) {
+            if (!c->is_maximized) client_toggle_maximize(c);
+        }
     }
+}
+
+static bool start_moveresize(MoveResizeMode mode, Client *c, long dir, int start_rx, int start_ry) {
+    if (mr_state.mode != MR_NONE) return false;
+    if (!c || c->is_fullscreen) return false;
+    if (mode == MR_CLASSIC_RESIZE && c->is_shaded) return false;
+
+    if (XGrabPointer(dpy, root, False,
+                     ButtonReleaseMask | PointerMotionMask,
+                     GrabModeAsync, GrabModeAsync,
+                     None, None, CurrentTime) != GrabSuccess) {
+        /* Grab rejected (e.g. another client holds pointer): do NOT ungrab or block */
+        return false;
+    }
+
+    /* Verify a mouse button is still physically held (guards against async release race) */
+    Window qroot = None, qchild = None;
+    int qrx = 0, qry = 0, qwx = 0, qwy = 0;
+    unsigned int qmask = 0;
+    if (!XQueryPointer(dpy, root, &qroot, &qchild, &qrx, &qry, &qwx, &qwy, &qmask) ||
+        (qmask & (Button1Mask | Button2Mask | Button3Mask)) == 0) {
+        XUngrabPointer(dpy, CurrentTime);
+        return false;
+    }
+
+    mr_state.mode = mode;
+    mr_state.target_win = c->win;
+    mr_state.dir = dir;
+    mr_state.start_rx = start_rx;
+    mr_state.start_ry = start_ry;
+    mr_state.orig_x = c->x;
+    mr_state.orig_y = c->y;
+    mr_state.orig_w = c->w;
+    mr_state.orig_h = c->h;
+    mr_state.last_rx = start_rx;
+    mr_state.last_ry = start_ry;
+    mr_state.last_resize_time = 0;
+    mr_state.pending_w = c->w;
+    mr_state.pending_h = c->h;
+    mr_state.has_pending_resize = false;
+    return true;
+}
+
+static void handle_interactive_move(Client *c, int start_x, int start_y) {
+    start_moveresize(MR_CLASSIC_MOVE, c, 8, start_x, start_y);
 }
 
 static void show_alttab_hud(void) {
@@ -351,54 +451,14 @@ static void show_alttab_hud(void) {
 }
 
 static void handle_interactive_resize(Client *c, int start_x, int start_y) {
-    if (c->is_shaded) return;
-
-    XGrabPointer(dpy, root, False,
-                 ButtonReleaseMask | PointerMotionMask,
-                 GrabModeAsync, GrabModeAsync,
-                 None, None, CurrentTime);
-
-    int orig_w = c->w;
-    int orig_h = c->h;
-    XEvent ev;
-
-    Time last_resize_time = 0;
-    int pending_w = orig_w;
-    int pending_h = orig_h;
-    bool has_pending_resize = false;
-
-    while (1) {
-        XMaskEvent(dpy, ButtonReleaseMask | PointerMotionMask, &ev);
-        if (ev.type == MotionNotify) {
-            while (XCheckMaskEvent(dpy, PointerMotionMask, &ev)) {}
-            int dx = ev.xmotion.x_root - start_x;
-            int dy = ev.xmotion.y_root - start_y;
-            pending_w = orig_w + dx;
-            pending_h = orig_h + dy;
-            if (last_resize_time == 0 || (ev.xmotion.time - last_resize_time) >= 28) {
-                last_resize_time = ev.xmotion.time;
-                has_pending_resize = false;
-                client_resize(c, pending_w, pending_h);
-            } else {
-                has_pending_resize = true;
-            }
-        } else if (ev.type == ButtonRelease) {
-            if (has_pending_resize) {
-                client_resize(c, pending_w, pending_h);
-            }
-            break;
-        }
-    }
-
-    XUngrabPointer(dpy, CurrentTime);
+    start_moveresize(MR_CLASSIC_RESIZE, c, 4, start_x, start_y);
 }
-
-static bool in_moveresize_grab = false;
 
 void handle_event(XEvent *ev) {
     if (randr_event_base >= 0 &&
         (ev->type == randr_event_base + RRScreenChangeNotify ||
          ev->type == randr_event_base + RRNotify)) {
+        if (mr_state.mode != MR_NONE) finish_moveresize(false);
         XRRUpdateConfiguration(ev);
         int sw = 0, sh = 0;
         get_live_screen_size(&sw, &sh);
@@ -435,8 +495,85 @@ void handle_event(XEvent *ev) {
             break;
         }
 
+        case MotionNotify: {
+            if (mr_state.mode == MR_NONE) break;
+            /* Coalesce ONLY contiguous head-of-queue MotionNotify events (never skip past ButtonRelease!) */
+            XEvent next_ev;
+            while (XPending(dpy) > 0) {
+                XPeekEvent(dpy, &next_ev);
+                if (next_ev.type == MotionNotify) {
+                    XNextEvent(dpy, ev);
+                } else {
+                    break;
+                }
+            }
+            Client *c = client_from_window(mr_state.target_win);
+            if (!c) {
+                finish_moveresize(false);
+                break;
+            }
+            mr_state.last_rx = ev->xmotion.x_root;
+            mr_state.last_ry = ev->xmotion.y_root;
+            int dx = ev->xmotion.x_root - mr_state.start_rx;
+            int dy = ev->xmotion.y_root - mr_state.start_ry;
+            if (mr_state.mode == MR_CLASSIC_MOVE) {
+                client_move(c, mr_state.orig_x + dx, mr_state.orig_y + dy);
+            } else if (mr_state.mode == MR_CLASSIC_RESIZE) {
+                mr_state.pending_w = mr_state.orig_w + dx;
+                mr_state.pending_h = mr_state.orig_h + dy;
+                if (mr_state.last_resize_time == 0 ||
+                    (ev->xmotion.time - mr_state.last_resize_time) >= 28) {
+                    mr_state.last_resize_time = ev->xmotion.time;
+                    mr_state.has_pending_resize = false;
+                    client_resize(c, mr_state.pending_w, mr_state.pending_h);
+                } else {
+                    mr_state.has_pending_resize = true;
+                }
+            } else if (mr_state.mode == MR_EWMH_MOVERESIZE) {
+                if (mr_state.dir == 8) {
+                    if (c->is_maximized) {
+                        client_toggle_maximize(c);
+                        mr_state.orig_x = ev->xmotion.x_root - c->w / 2;
+                        mr_state.orig_y = ev->xmotion.y_root - 16;
+                        mr_state.orig_w = c->w;
+                        mr_state.orig_h = c->h;
+                        mr_state.start_rx = ev->xmotion.x_root;
+                        mr_state.start_ry = ev->xmotion.y_root;
+                        dx = 0; dy = 0;
+                    }
+                    client_move(c, mr_state.orig_x + dx, mr_state.orig_y + dy);
+                } else {
+                    int nx = mr_state.orig_x, ny = mr_state.orig_y;
+                    int nw = mr_state.orig_w, nh = mr_state.orig_h;
+                    long dir = mr_state.dir;
+                    if (dir == 0 || dir == 6 || dir == 7) { nx = mr_state.orig_x + dx; nw = mr_state.orig_w - dx; }
+                    if (dir == 2 || dir == 3 || dir == 4) { nw = mr_state.orig_w + dx; }
+                    if (dir == 0 || dir == 1 || dir == 2) { ny = mr_state.orig_y + dy; nh = mr_state.orig_h - dy; }
+                    if (dir == 4 || dir == 5 || dir == 6) { nh = mr_state.orig_h + dy; }
+                    if (nw < 200) { if (nx != mr_state.orig_x) nx -= (200 - nw); nw = 200; }
+                    if (nh < 120) { if (ny != mr_state.orig_y) ny -= (120 - nh); nh = 120; }
+                    c->is_maximized = false;
+                    if (nx != c->x || ny != c->y) client_move(c, nx, ny);
+                    client_resize(c, nw, nh);
+                }
+            }
+            break;
+        }
+
+        case ButtonRelease: {
+            if (mr_state.mode != MR_NONE) {
+                mr_state.last_rx = ev->xbutton.x_root;
+                mr_state.last_ry = ev->xbutton.y_root;
+                finish_moveresize(true);
+            }
+            break;
+        }
+
         case DestroyNotify: {
             Window dw = ev->xdestroywindow.window;
+            if (mr_state.mode != MR_NONE && dw == mr_state.target_win) {
+                finish_moveresize(false);
+            }
             if (dw == dock_win) dock_win = None;
             if (dw == menu_server_win) menu_server_win = None;
             if (dw == desktop_win) desktop_win = None;
@@ -448,7 +585,11 @@ void handle_event(XEvent *ev) {
         }
 
         case UnmapNotify: {
-            Client *c = client_from_window(ev->xunmap.window);
+            Window uw = ev->xunmap.window;
+            if (mr_state.mode != MR_NONE && uw == mr_state.target_win) {
+                finish_moveresize(false);
+            }
+            Client *c = client_from_window(uw);
             if (c && !c->is_shaded && !c->is_minimized) {
                 client_unmanage(c, true);
             }
@@ -532,7 +673,7 @@ void handle_event(XEvent *ev) {
         }
 
         case ButtonPress: {
-            if (in_moveresize_grab) break;
+            if (mr_state.mode != MR_NONE) break;
             XButtonEvent *be = &ev->xbutton;
             Client *rc = client_from_resize_win(be->window);
             if (rc) {
@@ -666,79 +807,22 @@ void handle_event(XEvent *ev) {
                     }
                 }
             } else if (ev->xclient.message_type == net_wm_moveresize) {
-                if (in_moveresize_grab) break;
                 Window target_win = ev->xclient.window;
-                Client *c = client_from_window(target_win);
                 long dir = ev->xclient.data.l[2];
-                /* Only accept pointer-driven moveresize directions 0..8 (reject keyboard 9/10 and cancel 11) */
-                if (c && dir >= 0 && dir <= 8 && !c->is_fullscreen) {
-                    int start_rx = (int)ev->xclient.data.l[0];
-                    int start_ry = (int)ev->xclient.data.l[1];
-                    int orig_x = c->x, orig_y = c->y, orig_w = c->w, orig_h = c->h;
-                    client_focus(c);
-                    XUngrabPointer(dpy, CurrentTime);
-                    if (XGrabPointer(dpy, root, False,
-                                     ButtonReleaseMask | PointerMotionMask,
-                                     GrabModeAsync, GrabModeAsync, None, None,
-                                     CurrentTime) == GrabSuccess) {
-                        /* Guard against async race where mouse button was already released */
-                        Window qroot = None, qchild = None;
-                        int qrx = 0, qry = 0, qwx = 0, qwy = 0;
-                        unsigned int qmask = 0;
-                        bool btn_held = (XQueryPointer(dpy, root, &qroot, &qchild,
-                                                       &qrx, &qry, &qwx, &qwy, &qmask) &&
-                                         (qmask & (Button1Mask | Button2Mask | Button3Mask)) != 0);
-                        XEvent mev;
-                        bool done = !btn_held;
-                        in_moveresize_grab = true;
-                        while (!done && running) {
-                            XNextEvent(dpy, &mev);
-                            if (mev.type == MotionNotify) {
-                                while (XCheckMaskEvent(dpy, PointerMotionMask, &mev)) {}
-                                c = client_from_window(target_win);
-                                if (!c) { done = true; break; }
-                                int dx = mev.xmotion.x_root - start_rx;
-                                int dy = mev.xmotion.y_root - start_ry;
-                                if (dir == 8) { /* _NET_WM_MOVERESIZE_MOVE */
-                                    if (c->is_maximized) {
-                                        client_toggle_maximize(c);
-                                        orig_x = mev.xmotion.x_root - c->w / 2;
-                                        orig_y = mev.xmotion.y_root - 16;
-                                        orig_w = c->w;
-                                        orig_h = c->h;
-                                        start_rx = mev.xmotion.x_root;
-                                        start_ry = mev.xmotion.y_root;
-                                        dx = 0; dy = 0;
-                                    }
-                                    client_move(c, orig_x + dx, orig_y + dy);
-                                } else {
-                                    int nx = orig_x, ny = orig_y, nw = orig_w, nh = orig_h;
-                                    if (dir == 0 || dir == 6 || dir == 7) { nx = orig_x + dx; nw = orig_w - dx; }
-                                    if (dir == 2 || dir == 3 || dir == 4) { nw = orig_w + dx; }
-                                    if (dir == 0 || dir == 1 || dir == 2) { ny = orig_y + dy; nh = orig_h - dy; }
-                                    if (dir == 4 || dir == 5 || dir == 6) { nh = orig_h + dy; }
-                                    if (nw < 200) { if (nx != orig_x) nx -= (200 - nw); nw = 200; }
-                                    if (nh < 120) { if (ny != orig_y) ny -= (120 - nh); nh = 120; }
-                                    c->is_maximized = false;
-                                    if (nx != c->x || ny != c->y) client_move(c, nx, ny);
-                                    client_resize(c, nw, nh);
-                                }
-                            } else if (mev.type == ButtonRelease) {
-                                done = true;
-                            } else if (mev.type == ClientMessage &&
-                                       mev.xclient.window == target_win &&
-                                       mev.xclient.message_type == net_wm_moveresize &&
-                                       mev.xclient.data.l[2] == 11) {
-                                done = true;
-                            } else {
-                                /* Never drop non-pointer X11 events (DestroyNotify/MapRequest/Expose) */
-                                handle_event(&mev);
-                                if (!client_from_window(target_win)) done = true;
-                            }
-                        }
-                        in_moveresize_grab = false;
-                        XUngrabPointer(dpy, CurrentTime);
+                if (dir == 11) {
+                    if (mr_state.mode != MR_NONE && target_win == mr_state.target_win) {
+                        finish_moveresize(false);
                     }
+                    break;
+                }
+                if (mr_state.mode != MR_NONE) break;
+                Client *c = client_from_window(target_win);
+                /* Only accept pointer-driven moveresize directions 0..8 (reject keyboard 9/10) */
+                if (c && dir >= 0 && dir <= 8 && !c->is_fullscreen) {
+                    client_focus(c);
+                    start_moveresize(MR_EWMH_MOVERESIZE, c, dir,
+                                     (int)ev->xclient.data.l[0],
+                                     (int)ev->xclient.data.l[1]);
                 }
             } else if (ev->xclient.message_type == net_current_desktop) {
                 switch_desktop((int)ev->xclient.data.l[0]);
@@ -758,7 +842,7 @@ void handle_event(XEvent *ev) {
         }
 
         case KeyPress: {
-            if (in_moveresize_grab) break;
+            if (mr_state.mode != MR_NONE) break;
             char lpath[256];
             const char *xdg = getenv("XDG_RUNTIME_DIR");
             if (xdg && xdg[0] == '/') {
@@ -808,22 +892,14 @@ void handle_event(XEvent *ev) {
                 switch_desktop((int)(ks - XK_1));
             } else if ((ev->xkey.state & ControlMask) && (ev->xkey.state & Mod1Mask) &&
                        (ks == XK_l || ks == XK_L)) {
-                char spath[256]; punta_runtime_path(spath, sizeof(spath), "shortcut");
-                FILE *fp = fopen(spath, "w");
-                if (fp) { fputc('L', fp); fclose(fp); }
+                enqueue_shortcut_cmd('L');
             } else if ((ev->xkey.state & ControlMask) && ks == XK_space) {
-                char spath[256]; punta_runtime_path(spath, sizeof(spath), "shortcut");
-                FILE *fp = fopen(spath, "w");
-                if (fp) { fputc('S', fp); fclose(fp); }
+                enqueue_shortcut_cmd('S');
             } else if (ks == XK_Print) {
-                char spath[256]; punta_runtime_path(spath, sizeof(spath), "shortcut");
-                FILE *fp = fopen(spath, "w");
-                if (fp) { fputc((ev->xkey.state & ControlMask) ? 'F' : 'P', fp); fclose(fp); }
+                enqueue_shortcut_cmd((ev->xkey.state & ControlMask) ? 'F' : 'P');
             } else if (ks == XF86XK_AudioRaiseVolume || ks == XF86XK_AudioLowerVolume || ks == XF86XK_AudioMute) {
                 char ch = (ks == XF86XK_AudioRaiseVolume) ? '+' : (ks == XF86XK_AudioLowerVolume) ? '-' : 'M';
-                char spath[256]; punta_runtime_path(spath, sizeof(spath), "shortcut");
-                FILE *fp = fopen(spath, "w");
-                if (fp) { fputc(ch, fp); fclose(fp); }
+                enqueue_shortcut_cmd(ch);
             } else if ((ev->xkey.state & Mod1Mask) && (ev->xkey.state & ShiftMask) &&
                        (ks == XK_q || ks == XK_Q)) {
                 running = false;
@@ -835,9 +911,7 @@ void handle_event(XEvent *ev) {
                     XSendEvent(dpy, focused_client->win, True, KeyPressMask, &fwd);
                 } else {
                     char ch = (ks == XK_q) ? 'q' : (ks == XK_h) ? 'h' : (ks == XK_n) ? 'n' : 'w';
-                    char spath[256]; punta_runtime_path(spath, sizeof(spath), "shortcut");
-                    FILE *fp = fopen(spath, "w");
-                    if (fp) { fputc(ch, fp); fclose(fp); }
+                    enqueue_shortcut_cmd(ch);
                 }
             }
             break;
