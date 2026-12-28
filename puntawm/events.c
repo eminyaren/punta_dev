@@ -16,40 +16,72 @@ static int num_monitors = 0;
 static void query_primary_monitor(int nw, int nh, int *px, int *py, int *pw, int *ph) {
     *px = 0; *py = 0; *pw = nw; *ph = nh;
     num_monitors = 0;
-    FILE *fp = popen("xrandr --query 2>/dev/null", "r");
-    if (!fp) return;
-    char line[512];
+    XRRScreenResources *res = XRRGetScreenResourcesCurrent(dpy, root);
+    if (!res) res = XRRGetScreenResources(dpy, root);
+    if (!res) return;
+
+    RROutput primary_out = XRRGetOutputPrimary(dpy, root);
     bool found_primary = false;
-    while (fgets(line, sizeof(line), fp)) {
-        if (!strstr(line, " connected")) continue;
-        bool is_primary = (strstr(line, " primary ") != NULL);
-        /* Match WxH+X+Y token */
-        char *p = line;
-        while (*p) {
-            int w = 0, h = 0, x = 0, y = 0;
-            if (sscanf(p, "%dx%d+%d+%d", &w, &h, &x, &y) == 4 && w >= 320 && h >= 240) {
-                if (num_monitors < 16) {
-                    monitors[num_monitors].x = x;
-                    monitors[num_monitors].y = y;
-                    monitors[num_monitors].w = w;
-                    monitors[num_monitors].h = h;
+    for (int i = 0; i < res->noutput && num_monitors < 16; i++) {
+        XRROutputInfo *oi = XRRGetOutputInfo(dpy, res, res->outputs[i]);
+        if (!oi) continue;
+        if (oi->connection == RR_Connected && oi->crtc != None) {
+            XRRCrtcInfo *ci = XRRGetCrtcInfo(dpy, res, oi->crtc);
+            if (ci) {
+                if (ci->width >= 320 && ci->height >= 240) {
+                    bool is_primary = (primary_out != None && res->outputs[i] == primary_out);
+                    monitors[num_monitors].x = ci->x;
+                    monitors[num_monitors].y = ci->y;
+                    monitors[num_monitors].w = (int)ci->width;
+                    monitors[num_monitors].h = (int)ci->height;
                     monitors[num_monitors].is_primary = is_primary;
                     num_monitors++;
+                    if (is_primary || (!found_primary && num_monitors == 1)) {
+                        *px = ci->x; *py = ci->y; *pw = (int)ci->width; *ph = (int)ci->height;
+                        if (is_primary) found_primary = true;
+                    }
                 }
-                if (is_primary || (!found_primary && num_monitors == 1)) {
-                    *px = x; *py = y; *pw = w; *ph = h;
-                    if (is_primary) found_primary = true;
-                }
-                break;
+                XRRFreeCrtcInfo(ci);
             }
-            while (*p && *p != ' ') p++;
-            while (*p == ' ') p++;
         }
+        XRRFreeOutputInfo(oi);
     }
-    pclose(fp);
+    XRRFreeScreenResources(res);
     if (num_monitors > 0 && !found_primary) {
         monitors[0].is_primary = true;
     }
+}
+
+static unsigned long get_double_click_ms(void) {
+    char p[256];
+    const char *xdg = getenv("XDG_RUNTIME_DIR");
+    if (xdg && xdg[0] == '/') snprintf(p, sizeof(p), "%s/punta/double_click_ms", xdg);
+    else snprintf(p, sizeof(p), "/tmp/punta-rt-%d/double_click_ms", (int)getuid());
+    FILE *fp = fopen(p, "r");
+    if (fp) {
+        int ms = 0;
+        if (fscanf(fp, "%d", &ms) == 1 && ms >= 200 && ms <= 950) {
+            fclose(fp);
+            return (unsigned long)ms;
+        }
+        fclose(fp);
+    }
+    return 400;
+}
+
+static bool get_titlebar_dblclick_zoom(void) {
+    char p[256];
+    const char *xdg = getenv("XDG_RUNTIME_DIR");
+    if (xdg && xdg[0] == '/') snprintf(p, sizeof(p), "%s/punta/titlebar_dblclick", xdg);
+    else snprintf(p, sizeof(p), "/tmp/punta-rt-%d/titlebar_dblclick", (int)getuid());
+    FILE *fp = fopen(p, "r");
+    if (fp) {
+        char buf[32] = {0};
+        bool zoom = (fgets(buf, sizeof(buf), fp) && strstr(buf, "zoom") != NULL);
+        fclose(fp);
+        return zoom;
+    }
+    return false;
 }
 
 void get_monitor_for_point(int cx, int cy, int *mx, int *my, int *mw, int *mh, bool *is_primary) {
@@ -156,8 +188,10 @@ void handle_screen_resize(int nw, int nh) {
             client_toggle_maximize(c);
             continue;
         }
-        int max_w = nw - 2 * BORDER_WIDTH;
-        int max_h = nh - 24 - TITLEBAR_HEIGHT - BORDER_WIDTH;
+        int bw = c->is_csd ? 0 : BORDER_WIDTH;
+        int th = c->is_csd ? 0 : TITLEBAR_HEIGHT;
+        int max_w = nw - 2 * bw;
+        int max_h = nh - 24 - th - bw;
         bool need_resize = false;
         int new_w = c->w, new_h = c->h;
         if (new_w > max_w && max_w > 150) { new_w = max_w; need_resize = true; }
@@ -165,8 +199,8 @@ void handle_screen_resize(int nw, int nh) {
         if (need_resize) client_resize(c, new_w, new_h);
 
         int nx = c->x, ny = c->y;
-        int fw = c->w + 2 * BORDER_WIDTH;
-        int fh = c->is_shaded ? TITLEBAR_HEIGHT : (c->h + TITLEBAR_HEIGHT + BORDER_WIDTH);
+        int fw = c->w + 2 * bw;
+        int fh = c->is_shaded ? th : (c->h + th + bw);
         if (nx + fw > nw) nx = nw - fw;
         if (ny + fh > nh) ny = nh - fh;
         if (nx < 0) nx = 0;
@@ -216,12 +250,14 @@ static void handle_interactive_move(Client *c, int start_x, int start_y) {
     bool is_prim = true;
     get_monitor_for_point(release_x, release_y, &mx, &my, &mw, &mh, &is_prim);
     int bar_h = is_prim ? 24 : 0;
+    int bw = c->is_csd ? 0 : BORDER_WIDTH;
+    int th = c->is_csd ? 0 : TITLEBAR_HEIGHT;
     if (release_x <= mx + 3) {
         client_move(c, mx, my + bar_h);
-        client_resize(c, mw / 2 - 2 * BORDER_WIDTH, mh - bar_h - TITLEBAR_HEIGHT - BORDER_WIDTH);
+        client_resize(c, mw / 2 - 2 * bw, mh - bar_h - th - bw);
     } else if (release_x >= mx + mw - 4) {
         client_move(c, mx + mw / 2, my + bar_h);
-        client_resize(c, mw - mw / 2 - 2 * BORDER_WIDTH, mh - bar_h - TITLEBAR_HEIGHT - BORDER_WIDTH);
+        client_resize(c, mw - mw / 2 - 2 * bw, mh - bar_h - th - bw);
     } else if (release_y <= my + bar_h + 2) {
         if (!c->is_maximized) client_toggle_maximize(c);
     }
@@ -238,7 +274,9 @@ static void show_alttab_hud(void) {
     get_live_screen_size(&sw, &sh);
     int w = 340;
     int row_h = 26;
+    int max_h = (sh > 120) ? (sh - 48) : 200;
     int h = 16 + count * row_h;
+    if (h > max_h) h = max_h;
     int hx = (sw - w) / 2;
     int hy = (sh - h) / 2;
 
@@ -354,6 +392,8 @@ static void handle_interactive_resize(Client *c, int start_x, int start_y) {
 
     XUngrabPointer(dpy, CurrentTime);
 }
+
+static bool in_moveresize_grab = false;
 
 void handle_event(XEvent *ev) {
     if (randr_event_base >= 0 &&
@@ -492,6 +532,7 @@ void handle_event(XEvent *ev) {
         }
 
         case ButtonPress: {
+            if (in_moveresize_grab) break;
             XButtonEvent *be = &ev->xbutton;
             Client *rc = client_from_resize_win(be->window);
             if (rc) {
@@ -512,13 +553,15 @@ void handle_event(XEvent *ev) {
                 break;
             }
 
-            int fw = c->w + 2 * BORDER_WIDTH;
-            int fh = c->is_shaded ? TITLEBAR_HEIGHT : (c->h + TITLEBAR_HEIGHT + BORDER_WIDTH);
-            int fx = on_frame ? be->x : (be->x + BORDER_WIDTH);
-            int fy = on_frame ? be->y : (be->y + TITLEBAR_HEIGHT);
+            int bw = c->is_csd ? 0 : BORDER_WIDTH;
+            int th = c->is_csd ? 0 : TITLEBAR_HEIGHT;
+            int fw = c->w + 2 * bw;
+            int fh = c->is_shaded ? th : (c->h + th + bw);
+            int fx = on_frame ? be->x : (be->x + bw);
+            int fy = on_frame ? be->y : (be->y + th);
 
-            /* Başlık çubuğuna tıklama kontrolü */
-            if (on_frame && fy <= TITLEBAR_HEIGHT) {
+            /* Başlık çubuğuna tıklama kontrolü (yalnızca WM çerçeveli pencerelerde) */
+            if (!c->is_csd && on_frame && fy <= TITLEBAR_HEIGHT) {
                 XAllowEvents(dpy, AsyncPointer, be->time);
                 if (be->button != Button1) {
                     client_focus(c);
@@ -555,16 +598,9 @@ void handle_event(XEvent *ev) {
                 }
 
                 /* 4. Başlığa Çift Tıklama -> Zoom veya WindowShade */
-                if (be->time - last_click_time < 300 && last_click_win == be->window) {
-                    bool do_zoom = false;
-                    FILE *dfp = popen("defaults read NSGlobalDomain PuntaTitlebarDblClick 2>/dev/null", "r");
-                    if (dfp) {
-                        char buf[64] = {0};
-                        if (fgets(buf, sizeof(buf), dfp) && strstr(buf, "zoom")) do_zoom = true;
-                        pclose(dfp);
-                    }
-                    if (do_zoom) client_toggle_maximize(c);
-                    else         client_toggle_shade(c);
+                if (be->time - last_click_time < get_double_click_ms() && last_click_win == be->window) {
+                    if (get_titlebar_dblclick_zoom()) client_toggle_maximize(c);
+                    else                              client_toggle_shade(c);
                     last_click_time = 0;
                     return;
                 }
@@ -574,10 +610,10 @@ void handle_event(XEvent *ev) {
                 /* 5. Pencereyi Sürükleme */
                 handle_interactive_move(c, be->x_root, be->y_root);
             }
-            /* Sağ Alt Köşe (Grow Box) veya Sağ/Alt Kenar -> Boyutlandırma */
-            else if (!c->is_shaded &&
-                     ((fx >= (fw - GROW_BOX_SIZE) && fy >= (fh - GROW_BOX_SIZE)) ||
-                      fx >= (fw - 6) || fy >= (fh - 6))) {
+            /* Sağ Alt Köşe (Grow Box) veya Gerçek Çerçeve Kenarı -> Boyutlandırma (pasif scrollbar'ı çalmaz) */
+            else if (!c->is_csd && !c->is_shaded &&
+                     (be->window == c->resize_win ||
+                      (on_frame && (fx >= (fw - bw) || fy >= (fh - bw))))) {
                 XAllowEvents(dpy, AsyncPointer, be->time);
                 client_focus(c);
                 handle_interactive_resize(c, be->x_root, be->y_root);
@@ -599,9 +635,20 @@ void handle_event(XEvent *ev) {
                     XMapWindow(dpy, c->frame);
                     XMapWindow(dpy, c->win);
                     client_focus(c);
+                } else if (w != None && w == desktop_win) {
+                    client_focus(NULL);
+                    XLowerWindow(dpy, desktop_win);
+                    if (net_active_window) {
+                        XChangeProperty(dpy, root, net_active_window, XA_WINDOW, 32,
+                                        PropModeReplace, (unsigned char *)&desktop_win, 1);
+                    }
+                    XSetInputFocus(dpy, desktop_win, RevertToPointerRoot, CurrentTime);
                 } else if (w != None && w != root) {
                     /* Çerçevesiz GNUstep pencerelerine (PuntaBar, PuntaDock vb.) odak ver */
-                    XSetInputFocus(dpy, w, RevertToPointerRoot, CurrentTime);
+                    XWindowAttributes wa;
+                    if (XGetWindowAttributes(dpy, w, &wa) && wa.map_state == IsViewable) {
+                        XSetInputFocus(dpy, w, RevertToPointerRoot, CurrentTime);
+                    }
                 }
             } else if (ev->xclient.message_type == net_wm_state) {
                 Client *c = client_from_window(ev->xclient.window);
@@ -619,9 +666,12 @@ void handle_event(XEvent *ev) {
                     }
                 }
             } else if (ev->xclient.message_type == net_wm_moveresize) {
-                Client *c = client_from_window(ev->xclient.window);
+                if (in_moveresize_grab) break;
+                Window target_win = ev->xclient.window;
+                Client *c = client_from_window(target_win);
                 long dir = ev->xclient.data.l[2];
-                if (c && dir != 11 && !c->is_fullscreen) {
+                /* Only accept pointer-driven moveresize directions 0..8 (reject keyboard 9/10 and cancel 11) */
+                if (c && dir >= 0 && dir <= 8 && !c->is_fullscreen) {
                     int start_rx = (int)ev->xclient.data.l[0];
                     int start_ry = (int)ev->xclient.data.l[1];
                     int orig_x = c->x, orig_y = c->y, orig_w = c->w, orig_h = c->h;
@@ -631,12 +681,22 @@ void handle_event(XEvent *ev) {
                                      ButtonReleaseMask | PointerMotionMask,
                                      GrabModeAsync, GrabModeAsync, None, None,
                                      CurrentTime) == GrabSuccess) {
+                        /* Guard against async race where mouse button was already released */
+                        Window qroot = None, qchild = None;
+                        int qrx = 0, qry = 0, qwx = 0, qwy = 0;
+                        unsigned int qmask = 0;
+                        bool btn_held = (XQueryPointer(dpy, root, &qroot, &qchild,
+                                                       &qrx, &qry, &qwx, &qwy, &qmask) &&
+                                         (qmask & (Button1Mask | Button2Mask | Button3Mask)) != 0);
                         XEvent mev;
-                        bool done = false;
-                        while (!done) {
+                        bool done = !btn_held;
+                        in_moveresize_grab = true;
+                        while (!done && running) {
                             XNextEvent(dpy, &mev);
                             if (mev.type == MotionNotify) {
                                 while (XCheckMaskEvent(dpy, PointerMotionMask, &mev)) {}
+                                c = client_from_window(target_win);
+                                if (!c) { done = true; break; }
                                 int dx = mev.xmotion.x_root - start_rx;
                                 int dy = mev.xmotion.y_root - start_ry;
                                 if (dir == 8) { /* _NET_WM_MOVERESIZE_MOVE */
@@ -644,6 +704,8 @@ void handle_event(XEvent *ev) {
                                         client_toggle_maximize(c);
                                         orig_x = mev.xmotion.x_root - c->w / 2;
                                         orig_y = mev.xmotion.y_root - 16;
+                                        orig_w = c->w;
+                                        orig_h = c->h;
                                         start_rx = mev.xmotion.x_root;
                                         start_ry = mev.xmotion.y_root;
                                         dx = 0; dy = 0;
@@ -663,8 +725,18 @@ void handle_event(XEvent *ev) {
                                 }
                             } else if (mev.type == ButtonRelease) {
                                 done = true;
+                            } else if (mev.type == ClientMessage &&
+                                       mev.xclient.window == target_win &&
+                                       mev.xclient.message_type == net_wm_moveresize &&
+                                       mev.xclient.data.l[2] == 11) {
+                                done = true;
+                            } else {
+                                /* Never drop non-pointer X11 events (DestroyNotify/MapRequest/Expose) */
+                                handle_event(&mev);
+                                if (!client_from_window(target_win)) done = true;
                             }
                         }
+                        in_moveresize_grab = false;
                         XUngrabPointer(dpy, CurrentTime);
                     }
                 }
@@ -686,6 +758,7 @@ void handle_event(XEvent *ev) {
         }
 
         case KeyPress: {
+            if (in_moveresize_grab) break;
             char lpath[256];
             const char *xdg = getenv("XDG_RUNTIME_DIR");
             if (xdg && xdg[0] == '/') {

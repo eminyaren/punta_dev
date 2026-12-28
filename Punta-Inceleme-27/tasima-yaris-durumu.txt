@@ -1,0 +1,4 @@
+Exit code: 0
+Original still exists: False
+Destination is symlink: True
+Destination points to: unavailable

@@ -1,0 +1,25 @@
+squashfs-root/usr/bin/vainfo
+squashfs-root/usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstva.so
+squashfs-root/usr/local/bin/punta-web-diag
+squashfs-root/usr/share/doc/vainfo
+5bc74208ea8abc32a421b93e00effaa41ccfba2cb776c5f7db023d37cfb6809c  -
+5bc74208ea8abc32a421b93e00effaa41ccfba2cb776c5f7db023d37cfb6809c  vm/punta-web-diag
+42bd2f8e954a64bf4cce636fb65fbd54b4ebcdb6c47c899bdc2076c3a83f84fc  /tmp/tmp.COsW1bxnNt/Web
+WEBKIT_GST_USE_PLAYBIN3
+va%svp9dec:MAX,va%sh264dec:MAX,vavp9dec:PRIMARY,vah264dec:PRIMARY,vaapidecodebin:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE
+va%svp9dec:NONE,va%sh264dec:NONE,va%sav1dec:NONE,vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE
+_queueFullscreenChange:
+notifyFullscreenChanged:
+-[PuntaWebView _queueFullscreenChange:]
+-[PuntaWebView notifyFullscreenChanged:]
+_i_PuntaWebView___queueFullscreenChange_
+_i_PuntaWebView__notifyFullscreenChanged_
+0a2e53590f1da29ddfb13467d66d7b4d4b6b8c6a0485ca11fef73d05fcf8c21a  /tmp/tmp.NAIr8uLlzi/Web
+WEBKIT_GST_USE_PLAYBIN3
+va%svp9dec:MAX,va%sh264dec:MAX,vavp9dec:PRIMARY,vah264dec:PRIMARY,vaapidecodebin:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE
+va%svp9dec:NONE,va%sh264dec:NONE,va%sav1dec:NONE,vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE
+_queueFullscreenChange:
+notifyFullscreenChanged:
+_i_PuntaWebView___queueFullscreenChange_
+_i_PuntaWebView__notifyFullscreenChanged_
+42bd2f8e954a64bf4cce636fb65fbd54b4ebcdb6c47c899bdc2076c3a83f84fc  iso/work/chroot/Applications/Web.app/Web

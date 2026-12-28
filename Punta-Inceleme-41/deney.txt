@@ -1,0 +1,7 @@
+[PuntaMedia] {"ts":1798227264452,"event":"pause","fs":false,"time":43,"paused":true,"ready":4,"net":1,"ahead":10,"vw":1920,"vh":1080,"err":null,"frames":null,"dropped":null}
+[PuntaMedia] {"ts":1798227264459,"event":"fullscreenchange","fs":true,"time":43,"paused":true,"ready":4,"net":1,"ahead":10,"vw":1920,"vh":1080,"err":null,"frames":null,"dropped":null}
+fs_tick count 20
+Model: one shared pending flag, no second resize
+resize 20 ack enter delay 20 ms
+timer1 150 ack exit delay 20 ms
+relative payload note.txt: caller second receiver first

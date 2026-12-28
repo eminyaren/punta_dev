@@ -1,0 +1,6 @@
+ack state=1 count=1
+PASS stale 150ms timer ignored
+ack state=0 count=2
+PASS exit acknowledged once
+ack state=0 count=3
+delayed resize from entry: exit pending=0

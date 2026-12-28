@@ -1,0 +1,8 @@
+PASS fullscreen DOM and tab exit
+PASS active frame once
+PASS late=0 reactivated ack=1 pending=0
+PASS late=1 reactivated ack=1 pending=0
+PASS crash after entry
+queued enter then crash: fullscreen=1 expected=0
+queued duplicate enter then local ESC then queue drain: fullscreen=1 expected=0
+PASS shutdown

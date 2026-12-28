@@ -1,0 +1,8 @@
+zone.tab=418
+zone1970.tab=312
+union_with_UTC=419
+restored=106
+Europe/Amsterdam: True
+Europe/Oslo: True
+Europe/Stockholm: True
+Europe/Istanbul: True

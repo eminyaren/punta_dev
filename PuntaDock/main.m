@@ -684,23 +684,8 @@ static pid_t puntaFirstAlivePidForProcName(NSString *procName)
 
 - (void) onContextEmptyTrash: (id)sender
 {
-    NSString *trashDir = [NSHomeDirectory() stringByAppendingPathComponent: @".local/share/Trash/files"];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray *list = [fm directoryContentsAtPath: trashDir];
-    NSUInteger i;
-    for (i = 0; i < [list count]; i++) {
-        NSString *p = [trashDir stringByAppendingPathComponent: [list objectAtIndex: i]];
-        [fm removeFileAtPath: p handler: nil];
-    }
-    NSArray *rem = [fm directoryContentsAtPath: trashDir];
-    BOOL stillHasTrash = NO;
-    for (i = 0; i < [rem count]; i++) {
-        if (![[rem objectAtIndex: i] hasPrefix: @"."]) {
-            stillHasTrash = YES;
-            break;
-        }
-    }
-    [self setTrashFull: stillHasTrash];
+    BOOL allRemoved = puntaEmptyAllTrashes();
+    [self setTrashFull: !allRemoved];
     [self setNeedsDisplay: YES];
 }
 
@@ -1778,13 +1763,8 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
 
 - (void) _onScreenResized: (NSNotification *)notif
 {
-    NSString *mode = [notif object];
-    int nw = 0, nh = 0;
-    if (mode && sscanf([mode UTF8String], "%dx%d", &nw, &nh) == 2 && nw > 300 && nh > 200) {
-        liveScreenW = (CGFloat)nw;
-        liveScreenH = (CGFloat)nh;
-        [self applyDockLayout];
-    }
+    (void)notif;
+    [self applyDockLayout];
 }
 
 - (void) tick: (NSTimer *)t

@@ -123,13 +123,21 @@ void send_configure_notify(Client *c) {
 
 static void update_ewmh_client_list(void) {
     Atom cl_atom = XInternAtom(dpy, "_NET_CLIENT_LIST", False);
-    Window arr[256];
+    int count = 0;
+    for (Client *curr = clients; curr != NULL; curr = curr->next) count++;
+    if (count == 0) {
+        XChangeProperty(dpy, root, cl_atom, XA_WINDOW, 32, PropModeReplace, NULL, 0);
+        return;
+    }
+    Window *arr = malloc((size_t)count * sizeof(Window));
+    if (!arr) return;
     int n = 0;
-    for (Client *curr = clients; curr != NULL && n < 256; curr = curr->next) {
+    for (Client *curr = clients; curr != NULL && n < count; curr = curr->next) {
         arr[n++] = curr->win;
     }
     XChangeProperty(dpy, root, cl_atom, XA_WINDOW, 32,
                     PropModeReplace, (unsigned char *)arr, n);
+    free(arr);
 }
 
 static void set_wm_state(Window w, long state) {
@@ -605,10 +613,12 @@ void client_unmanage(Client *c, bool window_alive) {
 
     /* Çerçeveyi yok etmeden önce canlı istemciyi root'a geri reparent et (X11 alt pencereyi öldürmesin) */
     if (window_alive) {
+        int bw = c->is_csd ? 0 : BORDER_WIDTH;
+        int th = c->is_csd ? 0 : TITLEBAR_HEIGHT;
         XGrabServer(dpy);
         XSelectInput(dpy, c->win, NoEventMask);
         XRemoveFromSaveSet(dpy, c->win);
-        XReparentWindow(dpy, c->win, root, c->x + BORDER_WIDTH, c->y + TITLEBAR_HEIGHT);
+        XReparentWindow(dpy, c->win, root, c->x + bw, c->y + th);
         XUngrabServer(dpy);
         XSync(dpy, False);
     }
@@ -817,10 +827,9 @@ void client_iconify(Client *c) {
     set_wm_state(c->win, IconicState);
     XUnmapWindow(dpy, c->frame);
     if (focused_client == c) {
-        focused_client = NULL;
         Client *next = NULL;
         for (Client *curr = clients; curr != NULL; curr = curr->next) {
-            if (!curr->is_minimized && curr != c) {
+            if (!curr->is_minimized && curr != c && curr->desktop == current_desktop) {
                 next = curr;
                 break;
             }
@@ -828,13 +837,19 @@ void client_iconify(Client *c) {
         if (next) {
             client_focus(next);
         } else {
-            XSetInputFocus(dpy, root, RevertToParent, CurrentTime);
+            client_focus(NULL);
+            Window none_win = None;
+            if (net_active_window) {
+                XChangeProperty(dpy, root, net_active_window, XA_WINDOW, 32,
+                                PropModeReplace, (unsigned char *)&none_win, 1);
+            }
+            XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
         }
     }
 }
 
 void client_toggle_shade(Client *c) {
-    if (!c) return;
+    if (!c || c->is_csd) return;
     c->is_shaded = !c->is_shaded;
 
     int fw = c->w + 2 * BORDER_WIDTH;
@@ -984,7 +999,10 @@ void switch_desktop(int target) {
         if (c->desktop == current_desktop) {
             if (!c->is_minimized) {
                 XMapWindow(dpy, c->frame);
-                XMapWindow(dpy, c->win);
+                if (!c->is_shaded) {
+                    XMapWindow(dpy, c->win);
+                    if (c->resize_win != None) XMapRaised(dpy, c->resize_win);
+                }
                 if (!to_focus) to_focus = c;
             }
         } else {
@@ -994,13 +1012,12 @@ void switch_desktop(int target) {
     if (to_focus) {
         client_focus(to_focus);
     } else {
-        if (focused_client) {
-            focused_client->is_active = false;
-            render_frame(focused_client);
-            focused_client = NULL;
-        }
+        client_focus(NULL);
         Window none_win = None;
-        XChangeProperty(dpy, root, net_active_window, XA_WINDOW, 32,
-                        PropModeReplace, (unsigned char *)&none_win, 1);
+        if (net_active_window) {
+            XChangeProperty(dpy, root, net_active_window, XA_WINDOW, 32,
+                            PropModeReplace, (unsigned char *)&none_win, 1);
+        }
+        XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
     }
 }

@@ -10,7 +10,7 @@ CUR_USER="${USER:-$(id -un)}"
 if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
     PUNTA_RT="$XDG_RUNTIME_DIR/punta"
 else
-    PUNTA_RT="/tmp/punta-$(id -u)"
+    PUNTA_RT="/tmp/punta-rt-$(id -u)"
 fi
 mkdir -p "$PUNTA_RT" 2>/dev/null || true
 EJECTED_FILE="$PUNTA_RT/ejected_devs"
@@ -80,11 +80,39 @@ mount_device() {
     fi
 }
 
+parse_lsblk_line() {
+    local rest="$1"
+    NAME=""; TYPE=""; RM=""; HOTPLUG=""; MOUNTPOINT=""; FSTYPE=""; SIZE=""; LABEL=""; UUID=""; PARTTYPE=""; PARTLABEL=""
+    while [ -n "$rest" ]; do
+        rest="${rest#"${rest%%[![:space:]]*}"}"
+        [ -z "$rest" ] && break
+        if [[ "$rest" =~ ^([A-Z0-9_]+)=\"(([^\"\\]|\\.)*)\"(.*)$ ]]; then
+            local k="${BASH_REMATCH[1]}"
+            local v="${BASH_REMATCH[2]}"
+            rest="${BASH_REMATCH[4]}"
+            case "$k" in
+                NAME)       NAME="$v" ;;
+                TYPE)       TYPE="$v" ;;
+                RM)         RM="$v" ;;
+                HOTPLUG)    HOTPLUG="$v" ;;
+                MOUNTPOINT) MOUNTPOINT="$v" ;;
+                FSTYPE)     FSTYPE="$v" ;;
+                SIZE)       SIZE="$v" ;;
+                LABEL)      LABEL="$v" ;;
+                UUID)       UUID="$v" ;;
+                PARTTYPE)   PARTTYPE="$v" ;;
+                PARTLABEL)  PARTLABEL="$v" ;;
+            esac
+        else
+            break
+        fi
+    done
+}
+
 while true; do
     prune_ejected_list
-    while read -r line; do
-        NAME=""; TYPE=""; RM=""; HOTPLUG=""; MOUNTPOINT=""; FSTYPE=""; SIZE=""; LABEL=""; UUID=""; PARTTYPE=""; PARTLABEL=""
-        eval "$line" 2>/dev/null || continue
+    while IFS= read -r line; do
+        parse_lsblk_line "$line"
         [ -z "$NAME" ] && continue
 
         # Medya imzası değiştiyse (ör. VirtualBox'ta ISO doğrudan başka ISO ile değiştirildiyse)

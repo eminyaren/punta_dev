@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#include <signal.h>
 #include <unistd.h>
 
 #define TITLEBAR_HEIGHT 26
@@ -81,7 +82,7 @@ extern Window menu_server_win;
 extern Window desktop_win;
 extern Window dock_win;
 extern int screen;
-extern bool running;
+extern volatile sig_atomic_t running;
 extern Client *clients;
 extern Client *focused_client;
 extern Atom wm_protocols;

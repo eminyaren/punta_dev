@@ -491,7 +491,27 @@ fi
     B1=1; B3=3; B4=4; B5=5
     [ "$LEFT_HAND" = "YES" ] && { B1=3; B3=1; }
     [ "$NAT_SCR" = "YES" ] && { B4=5; B5=4; }
-    xmodmap -e "pointer = $B1 2 $B3 $B4 $B5" 2>/dev/null || true
+    N_BTNS=$(xmodmap -pp 2>/dev/null | awk '/pointer buttons defined/{print $3; exit}')
+    if ! [ "${N_BTNS:-0}" -ge 5 ] 2>/dev/null; then N_BTNS=5; fi
+    PTR_MAP="$B1 2 $B3 $B4 $B5"
+    _bi=6
+    while [ "$_bi" -le "$N_BTNS" ]; do
+        PTR_MAP="$PTR_MAP $_bi"
+        _bi=$((_bi + 1))
+    done
+    xmodmap -e "pointer = $PTR_MAP" 2>/dev/null || true
+
+    # Sync double-click & titlebar double-click preferences into tmpfs runtime dir for puntawm/PuntaKit
+    _PUNTA_RT="${XDG_RUNTIME_DIR:-/tmp/punta-rt-$(id -u)}/punta"
+    mkdir -p "$_PUNTA_RT" 2>/dev/null || true
+    DBL_MS=$(_nsg_val PuntaDoubleClickMs | awk '{print $NF}')
+    if [ -n "$DBL_MS" ] && [ "$DBL_MS" -ge 200 ] 2>/dev/null && [ "$DBL_MS" -le 950 ] 2>/dev/null; then
+        printf '%s\n' "$DBL_MS" > "$_PUNTA_RT/double_click_ms" 2>/dev/null || true
+    fi
+    TB_DBL=$(_nsg_val PuntaTitlebarDblClick | awk '{print $NF}')
+    if [ "$TB_DBL" = "zoom" ] || [ "$TB_DBL" = "shade" ]; then
+        printf '%s\n' "$TB_DBL" > "$_PUNTA_RT/titlebar_dblclick" 2>/dev/null || true
+    fi
 
     SLEEP_MINS=$(_nsg_val PuntaDisplaySleepMins)
     if [ -n "$SLEEP_MINS" ] && [ "$SLEEP_MINS" -gt 0 ] 2>/dev/null; then

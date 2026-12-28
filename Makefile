@@ -12,24 +12,39 @@ APPS := PuntaMenuServer PuntaDock PuntaFinder PuntaWeb PuntaGreeter PuntaActivit
 
 .PHONY: all wm auth theme apps panes install clean iso test help
 
+CHECK_HDR_STALE = OLD_OBJ=$$(find "$(1)/obj" -name '*.o' 2>/dev/null | head -n1); [ -n "$$OLD_OBJ" ] && [ -n "$$(find PuntaKit PuntaIcons -name '*.h' -newer "$$OLD_OBJ" 2>/dev/null)" ]
+
 all: wm auth theme apps panes
 
 wm:
 	$(MAKE) -C puntawm
 
 auth:
+	@if $(call CHECK_HDR_STALE,PuntaAuth); then $(call RUN_GS,$(MAKE) -C PuntaAuth clean); fi
 	$(call RUN_GS,$(MAKE) -C PuntaAuth)
 
 theme:
+	@if $(call CHECK_HDR_STALE,PuntaTheme); then $(call RUN_GS,$(MAKE) -C PuntaTheme clean); fi
 	$(call RUN_GS,$(MAKE) -C PuntaTheme)
 
 apps:
 	@for app in $(APPS); do \
 		echo ">>> Building $$app"; \
+		OLD_OBJ=$$(find "$$app/obj" -name '*.o' 2>/dev/null | head -n1); \
+		if [ -n "$$OLD_OBJ" ] && [ -n "$$(find PuntaKit PuntaIcons -name '*.h' -newer "$$OLD_OBJ" 2>/dev/null)" ]; then \
+			bash -ec '[ -f "$(GNUSTEP_SH)" ] && . "$(GNUSTEP_SH)"; "$(MAKE)" -C "$$1" clean' _ "$$app" || true; \
+		fi; \
 		bash -ec '[ -f "$(GNUSTEP_SH)" ] && . "$(GNUSTEP_SH)"; "$(MAKE)" -C "$$1"' _ "$$app" || exit 1; \
 	done
 
 panes:
+	@for p in PuntaPrefPanes/Punta*; do \
+		[ -d "$$p/obj" ] || continue; \
+		OLD_OBJ=$$(find "$$p/obj" -name '*.o' 2>/dev/null | head -n1); \
+		if [ -n "$$OLD_OBJ" ] && [ -n "$$(find PuntaKit PuntaIcons -name '*.h' -newer "$$OLD_OBJ" 2>/dev/null)" ]; then \
+			bash -ec '[ -f "$(GNUSTEP_SH)" ] && . "$(GNUSTEP_SH)"; "$(MAKE)" -C "$$1" clean' _ "$$p" || true; \
+		fi; \
+	done
 	$(call RUN_GS,$(MAKE) -C PuntaPrefPanes)
 
 install:

@@ -964,4 +964,8 @@
   "Private Tab" = "Private Tab";
   "Pause / Resume" = "Pause / Resume";
   "Interrupted" = "Interrupted";
+  "OpenWithTitleFmt" = "Open With — %@";
+  "OpenWithChooseFmt" = "Choose an application to open \"%@\":";
+  "AlwaysOpenExtFmt" = "Always open .%@ files with this app";
+  "RememberNoExt" = "Remember for files without extension";
 }

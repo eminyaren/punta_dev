@@ -1,0 +1,6 @@
+UI minimum bytes: 4000000000
+Backend erase minimum MiB: 6144
+Example size bytes: 5368709120
+Example size MiB: 5120
+UI accepts capacity: True
+Backend accepts capacity: False

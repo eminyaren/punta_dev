@@ -1,0 +1,4 @@
+vp9dec 2147483647
+avdec_h264 256
+vavp9dec not loaded in isolated no-GPU environment
+vah264dec not loaded in isolated no-GPU environment

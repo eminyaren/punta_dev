@@ -1,0 +1,15 @@
+In file included from ./PuntaKit/PuntaSDK.h:11,
+                 from /tmp/tmp.BM93ZByr9S/test.m:1:
+./PuntaKit/../PuntaIcons/PuntaIconLoader.h: In function ‘puntaVolumeIconNameForPath’:
+./PuntaKit/../PuntaIcons/PuntaIconLoader.h:94:5: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+   94 |     NSString *mounts = [NSString stringWithContentsOfFile: @"/proc/mounts" encoding: NSUTF8StringEncoding error: nil];
+      |     ^~~~~~~~
+      |     |
+      |     id
+./PuntaKit/../PuntaIcons/PuntaIconLoader.h:94:5: note: expected ‘struct NSError **’ but argument is of type ‘id’
+Could not initialise iconv() for UTF16, using UCS-2
+Using characters outside 16 bits may give bad results.
+Could not initialise iconv() for UTF16, using UCS-2
+Using characters outside 16 bits may give bad results.
+PASS two processes, delayed receiver, relative filename with space, correct second file, empty queue after drain
+invalid UTF-8 request: count=1 payload_length=0 file_exists=0

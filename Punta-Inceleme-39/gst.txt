@@ -1,0 +1,68 @@
+
+iso/work/chroot/usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstva.so:     file format elf64-x86-64
+
+
+Disassembly of section .text:
+
+000000000004aac0 <gst_plugin_va_register@@Base+0x3a3f0>:
+   4aac0:	f3 0f 1e fa          	endbr64
+   4aac4:	41 57                	push   %r15
+   4aac6:	49 89 cf             	mov    %rcx,%r15
+   4aac9:	41 56                	push   %r14
+   4aacb:	41 55                	push   %r13
+   4aacd:	41 54                	push   %r12
+   4aacf:	55                   	push   %rbp
+   4aad0:	4c 89 c5             	mov    %r8,%rbp
+   4aad3:	53                   	push   %rbx
+   4aad4:	48 89 fb             	mov    %rdi,%rbx
+   4aad7:	48 83 ec 18          	sub    $0x18,%rsp
+   4aadb:	8b 47 50             	mov    0x50(%rdi),%eax
+   4aade:	4c 8b 64 24 50       	mov    0x50(%rsp),%r12
+   4aae3:	4c 8b 74 24 58       	mov    0x58(%rsp),%r14
+   4aae8:	4c 8b 44 24 60       	mov    0x60(%rsp),%r8
+   4aaed:	85 c0                	test   %eax,%eax
+   4aaef:	75 3f                	jne    4ab30 <gst_plugin_va_register@@Base+0x3a460>
+   4aaf1:	48 89 f7             	mov    %rsi,%rdi
+   4aaf4:	e8 97 29 fc ff       	call   d490 <g_strdup@plt>
+   4aaf9:	48 89 ef             	mov    %rbp,%rdi
+   4aafc:	49 89 07             	mov    %rax,(%r15)
+   4aaff:	e8 8c 29 fc ff       	call   d490 <g_strdup@plt>
+   4ab04:	4c 89 f2             	mov    %r14,%rdx
+   4ab07:	31 c9                	xor    %ecx,%ecx
+   4ab09:	48 8d 35 ec 25 02 00 	lea    0x225ec(%rip),%rsi        # 6d0fc <gst_plugin_va_register@@Base+0x5ca2c>
+   4ab10:	49 89 04 24          	mov    %rax,(%r12)
+   4ab14:	48 8b 7b 40          	mov    0x40(%rbx),%rdi
+   4ab18:	48 83 c4 18          	add    $0x18,%rsp
+   4ab1c:	31 c0                	xor    %eax,%eax
+   4ab1e:	5b                   	pop    %rbx
+   4ab1f:	5d                   	pop    %rbp
+   4ab20:	41 5c                	pop    %r12
+   4ab22:	41 5d                	pop    %r13
+   4ab24:	41 5e                	pop    %r14
+   4ab26:	41 5f                	pop    %r15
+   4ab28:	e9 03 34 fc ff       	jmp    df30 <g_object_get@plt>
+   4ab2d:	0f 1f 00             	nopl   (%rax)
+   4ab30:	48 8b 7f 48          	mov    0x48(%rdi),%rdi
+   4ab34:	4c 89 44 24 08       	mov    %r8,0x8(%rsp)
+   4ab39:	49 89 d5             	mov    %rdx,%r13
+   4ab3c:	4c 89 0c 24          	mov    %r9,(%rsp)
+   4ab40:	e8 0b 28 fc ff       	call   d350 <g_path_get_basename@plt>
+   4ab45:	4c 89 ef             	mov    %r13,%rdi
+   4ab48:	48 89 c5             	mov    %rax,%rbp
+   4ab4b:	48 89 c6             	mov    %rax,%rsi
+   4ab4e:	31 c0                	xor    %eax,%eax
+   4ab50:	e8 9b 30 fc ff       	call   dbf0 <g_strdup_printf@plt>
+   4ab55:	48 8b 3c 24          	mov    (%rsp),%rdi
+   4ab59:	48 89 ee             	mov    %rbp,%rsi
+   4ab5c:	49 89 07             	mov    %rax,(%r15)
+   4ab5f:	31 c0                	xor    %eax,%eax
+   4ab61:	e8 8a 30 fc ff       	call   dbf0 <g_strdup_printf@plt>
+   4ab66:	31 c9                	xor    %ecx,%ecx
+   4ab68:	4c 89 f2             	mov    %r14,%rdx
+   4ab6b:	48 8d 35 8a 25 02 00 	lea    0x2258a(%rip),%rsi        # 6d0fc <gst_plugin_va_register@@Base+0x5ca2c>
+   4ab72:	49 89 04 24          	mov    %rax,(%r12)
+   4ab76:	48 8b 7b 40          	mov    0x40(%rbx),%rdi
+   4ab7a:	31 c0                	xor    %eax,%eax
+   4ab7c:	e8 af 33 fc ff       	call   df30 <g_object_get@plt>
+   4ab81:	49 8b 36             	mov    (%r14),%rsi
+   4ab84:	48 89 ea             	mov    %rbp,%rdx

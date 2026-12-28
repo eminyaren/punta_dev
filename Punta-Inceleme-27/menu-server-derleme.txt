@@ -1,0 +1,120 @@
+make: Entering directory '/tmp/build/PuntaMenuServer'
+This is gnustep-make 2.9.3. Type 'make print-gnustep-make-help' for help.
+Running in gnustep-make version 2 strict mode.
+Making all for app MenuServer...
+ Creating MenuServer.app/....
+ Compiling file main.m ...
+In file included from main.m:26:
+../PuntaIcons/PuntaIconLoader.h: In function ‘puntaVolumeIconNameForPath’:
+../PuntaIcons/PuntaIconLoader.h:94:5: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+   94 |     NSString *mounts = [NSString stringWithContentsOfFile: @"/proc/mounts" encoding: NSUTF8StringEncoding error: nil];
+      |     ^~~~~~~~
+      |     |
+      |     id
+../PuntaIcons/PuntaIconLoader.h:94:5: note: expected ‘struct NSError **’ but argument is of type ‘id’
+main.m: In function ‘puntaReadBatteryPct’:
+main.m:491:55: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+  491 |                                                       encoding: NSUTF8StringEncoding error: nil];
+      |                                                       ^~~~~~~~
+      |                                                       |
+      |                                                       id
+main.m:491:55: note: expected ‘struct NSError **’ but argument is of type ‘id’
+main.m:495:58: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+  495 |                                                          encoding: NSUTF8StringEncoding error: nil];
+      |                                                          ^~~~~~~~
+      |                                                          |
+      |                                                          id
+main.m:495:58: note: expected ‘struct NSError **’ but argument is of type ‘id’
+main.m: In function ‘puntaGetBacklightPct’:
+main.m:518:9: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+  518 |         NSString *cur = [NSString stringWithContentsOfFile: [base stringByAppendingPathComponent: @"brightness"] encoding: NSUTF8StringEncoding error: nil];
+      |         ^~~~~~~~
+      |         |
+      |         id
+main.m:518:9: note: expected ‘struct NSError **’ but argument is of type ‘id’
+main.m:519:9: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+  519 |         NSString *mx  = [NSString stringWithContentsOfFile: [base stringByAppendingPathComponent: @"max_brightness"] encoding: NSUTF8StringEncoding error: nil];
+      |         ^~~~~~~~
+      |         |
+      |         id
+main.m:519:9: note: expected ‘struct NSError **’ but argument is of type ‘id’
+main.m: In function ‘-[PuntaMenuServerController onPowerLockScreen:]’:
+main.m:1963:5: warning: ‘PuntaMenuServerController’ may not respond to ‘-showLockScreen’
+ 1963 |     [self showLockScreen];
+      |     ^
+main.m:1963:5: warning: (messages without a matching method signature will be assumed to return ‘id’ and accept ‘...’ as arguments)
+main.m: In function ‘-[PuntaMenuServerController _execRemotePath:]’:
+main.m:2266:13: warning: ‘-isProxy’ not found in protocol(s)
+ 2266 |             if ([activeClient isProxy]) {
+      |             ^~
+main.m: In function ‘-[PuntaMenuServerController dropdownDidSelectItem:]’:
+main.m:2293:25: warning: ‘-isProxy’ not found in protocol(s)
+ 2293 |                         if ([cli isProxy]) {
+      |                         ^~
+main.m:2311:9: warning: ‘PuntaMenuServerController’ may not respond to ‘-showAboutWindow’
+ 2311 |         [self showAboutWindow];
+      |         ^
+main.m:2357:9: warning: ‘PuntaMenuServerController’ may not respond to ‘-showToastTitle:message:’
+ 2357 |         [self showToastTitle: @"Wi-Fi" message: [NSString stringWithFormat: @"Connecting to %@...", ssid]];
+      |         ^
+main.m:2368:22: warning: ‘PuntaMenuServerController’ may not respond to ‘-showToastTitle:message:’
+ 2368 |                      message: [NSString stringWithFormat: @"Switched to %@", [code uppercaseString]]];
+      |                      ^~~~~~~
+main.m:2389:9: warning: ‘PuntaMenuServerController’ may not respond to ‘-showClipboardHistory’
+ 2389 |         [self showClipboardHistory];
+      |         ^
+main.m:2397:9: warning: ‘PuntaMenuServerController’ may not respond to ‘-showToastTitle:message:’
+ 2397 |         [self showToastTitle: @"Bluetooth" message: (on ? @"Turned On" : @"Turned Off")];
+      |         ^
+main.m:2403:9: warning: ‘PuntaMenuServerController’ may not respond to ‘-showLockScreen’
+ 2403 |         [self showLockScreen];
+      |         ^
+main.m:2415:9: warning: ‘PuntaMenuServerController’ may not respond to ‘-showPowerDialog’
+ 2415 |         [self showPowerDialog];
+      |         ^
+main.m: In function ‘-[PuntaMenuServerController saveScreenshotRep:]’:
+main.m:2531:22: warning: ‘PuntaMenuServerController’ may not respond to ‘-showToastTitle:message:’
+ 2531 |                      message: [NSString stringWithUTF8String: fname]];
+      |                      ^~~~~~~
+main.m: In function ‘-[PuntaMenuServerController onPowerRestart:]’:
+main.m:2973:22: warning: ‘PuntaMenuServerController’ may not respond to ‘-showToastTitle:message:’
+ 2973 |                      message: @"Authorization required."];
+      |                      ^~~~~~~
+main.m: In function ‘-[PuntaMenuServerController onPowerShutDown:]’:
+main.m:2982:22: warning: ‘PuntaMenuServerController’ may not respond to ‘-showToastTitle:message:’
+ 2982 |                      message: @"Authorization required."];
+      |                      ^~~~~~~
+main.m: In function ‘-[PuntaMenuServerController onDlgLogOut:]’:
+main.m:3137:1: warning: ‘PuntaMenuServerController’ may not respond to ‘-confirmPowerAction:’
+ 3137 | - (void) onDlgLogOut: (id)sender   { [self confirmPowerAction: @"logout"]; }
+      | ^
+main.m: In function ‘-[PuntaMenuServerController onDlgRestart:]’:
+main.m:3138:1: warning: ‘PuntaMenuServerController’ may not respond to ‘-confirmPowerAction:’
+ 3138 | - (void) onDlgRestart: (id)sender  { [self confirmPowerAction: @"restart"]; }
+      | ^
+main.m: In function ‘-[PuntaMenuServerController onDlgShutDown:]’:
+main.m:3139:1: warning: ‘PuntaMenuServerController’ may not respond to ‘-confirmPowerAction:’
+ 3139 | - (void) onDlgShutDown: (id)sender { [self confirmPowerAction: @"shutdown"]; }
+      | ^
+main.m: In function ‘-[PuntaMenuServerController _onPowerWaitTick:]’:
+main.m:3168:32: warning: ‘PuntaMenuServerController’ may not respond to ‘-showToastTitle:message:’
+ 3168 |                                [openApps componentsJoinedByString: @", "]]];
+      |                                ^
+main.m: In function ‘-[PuntaMenuServerController setActiveAppName:menuTree:client:]’:
+main.m:3583:9: warning: ‘-isProxy’ not found in protocol(s)
+ 3583 |         if (client != nil && [client isProxy]) {
+      |         ^~
+main.m:3588:9: warning: ‘-retain’ not found in protocol(s)
+ 3588 |         ASSIGN(activeClient, client);
+      |         ^~~~~~
+main.m: In function ‘-[PuntaMenuServerController tick:]’:
+main.m:4015:17: warning: ‘PuntaMenuServerController’ may not respond to ‘-toggleSpotlight’
+ 4015 |                 [self toggleSpotlight];
+      |                 ^
+ Linking app MenuServer ...
+ Creating MenuServer.app/Resources...
+ Creating stamp file...
+ Creating MenuServer.app/Resources/Info-gnustep.plist...
+ Creating MenuServer.app/Resources/MenuServer.desktop...
+ Copying resources into the app wrapper...
+make: Leaving directory '/tmp/build/PuntaMenuServer'

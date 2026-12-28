@@ -1,0 +1,29 @@
+make: Entering directory '/tmp/tmp.QBCUWAvcQw/puntawm'
+cc -Wall -Wextra -O2 -g -I/home/eminyaren/OS7GEMINI/iso/work/chroot/usr/include -I/home/eminyaren/OS7GEMINI/iso/work/chroot/usr/include/x86_64-linux-gnu -I/home/eminyaren/OS7GEMINI/iso/work/chroot/usr/include/cairo -c main.c -o main.o
+main.c: In function ‘x_error_handler’:
+main.c:36:37: warning: unused parameter ‘d’ [-Wunused-parameter]
+   36 | static int x_error_handler(Display *d, XErrorEvent *ee) {
+      |                            ~~~~~~~~~^
+main.c: In function ‘x_init_error_handler’:
+main.c:48:42: warning: unused parameter ‘d’ [-Wunused-parameter]
+   48 | static int x_init_error_handler(Display *d, XErrorEvent *ee) {
+      |                                 ~~~~~~~~~^
+main.c:48:58: warning: unused parameter ‘ee’ [-Wunused-parameter]
+   48 | static int x_init_error_handler(Display *d, XErrorEvent *ee) {
+      |                                             ~~~~~~~~~~~~~^~
+main.c: In function ‘sig_handler’:
+main.c:54:29: warning: unused parameter ‘sig’ [-Wunused-parameter]
+   54 | static void sig_handler(int sig) {
+      |                         ~~~~^~~
+main.c: In function ‘main’:
+main.c:119:14: warning: unused parameter ‘argc’ [-Wunused-parameter]
+  119 | int main(int argc, char **argv) {
+      |          ~~~~^~~~
+main.c:119:27: warning: unused parameter ‘argv’ [-Wunused-parameter]
+  119 | int main(int argc, char **argv) {
+      |                    ~~~~~~~^~~~
+cc -Wall -Wextra -O2 -g -I/home/eminyaren/OS7GEMINI/iso/work/chroot/usr/include -I/home/eminyaren/OS7GEMINI/iso/work/chroot/usr/include/x86_64-linux-gnu -I/home/eminyaren/OS7GEMINI/iso/work/chroot/usr/include/cairo -c client.c -o client.o
+cc -Wall -Wextra -O2 -g -I/home/eminyaren/OS7GEMINI/iso/work/chroot/usr/include -I/home/eminyaren/OS7GEMINI/iso/work/chroot/usr/include/x86_64-linux-gnu -I/home/eminyaren/OS7GEMINI/iso/work/chroot/usr/include/cairo -c render.c -o render.o
+cc -Wall -Wextra -O2 -g -I/home/eminyaren/OS7GEMINI/iso/work/chroot/usr/include -I/home/eminyaren/OS7GEMINI/iso/work/chroot/usr/include/x86_64-linux-gnu -I/home/eminyaren/OS7GEMINI/iso/work/chroot/usr/include/cairo -c events.c -o events.o
+cc main.o client.o render.o events.o -o puntawm -L/home/eminyaren/OS7GEMINI/iso/work/chroot/usr/lib/x86_64-linux-gnu -Wl,-rpath-link,/home/eminyaren/OS7GEMINI/iso/work/chroot/usr/lib/x86_64-linux-gnu -lX11 -lXrandr -lcairo -l:libm.so.6 -l:libc.so.6 -nodefaultlibs -lgcc -lgcc_s
+make: Leaving directory '/tmp/tmp.QBCUWAvcQw/puntawm'

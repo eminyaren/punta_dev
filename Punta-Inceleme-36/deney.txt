@@ -1,0 +1,5 @@
+DOM enter=1 exit=1 request=0
+tab enter=1 exit=1 request=1
+first ack after 16 ms arrival: 17.00 ms
+active ack=1
+reactivated ack=0 pending=0

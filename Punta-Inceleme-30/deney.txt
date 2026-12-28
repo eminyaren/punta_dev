@@ -1,0 +1,22 @@
+original
+active
+old
+conflict
+absent
+backup
+old
+cache
+active
+old
+directory
+absent
+backup
+cat: /tmp/tmp.49KAPhGPug/Library/PuntaWeb.punta-backup-20261220-221903/data/link: No such file or directory
+untracked
+broken
+1
+vaapidecodebin:NONE,vah264dec:NONE,vavp9dec:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE
+1
+vavp9dec:MAX,vah264dec:MAX,vaapidecodebin:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE
+1
+custom:MAX

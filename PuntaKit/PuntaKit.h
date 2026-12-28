@@ -2,6 +2,7 @@
 #define PuntaKIT_H
 
 #import <AppKit/AppKit.h>
+#import <GNUstepGUI/GSDisplayServer.h>
 #import "PuntaLocalize.h"
 #include <stdarg.h>
 #include <sys/stat.h>
@@ -97,6 +98,11 @@ static inline void puntaInstallCrashLogger(NSString *appName)
     NSString *lp = [puntaLogsDir() stringByAppendingPathComponent:
         [NSString stringWithFormat: @"%@.log", (appName ? appName : @"Punta")]];
     snprintf(gPuntaCrashLogPath, sizeof(gPuntaCrashLogPath), "%s", [lp UTF8String]);
+    /* Preload libgcc_s.so.1 outside signal context so backtrace() inside signal handler never dlopen/malloc deadlocks */
+    {
+        void *preloadFrames[1];
+        (void)backtrace(preloadFrames, 1);
+    }
     NSSetUncaughtExceptionHandler(puntaKitUncaughtExceptionHandler);
     signal(SIGPIPE, SIG_IGN);
     signal(SIGSEGV, puntaSignalCrashHandler);
@@ -849,6 +855,107 @@ static inline void puntaOpenTerminalAtPath(NSString *dirPath)
         @"PUNTA_TERM_CWD=%@ /usr/bin/openapp /Applications/Terminal.app >/dev/null 2>&1 &",
         puntaShellQuote(target)];
     system([cmd UTF8String]);
+}
+
+/* Cached double-click threshold in seconds from NSGlobalDomain PuntaDoubleClickMs (250-900 ms) */
+static inline NSTimeInterval puntaDoubleClickInterval(void)
+{
+    static NSTimeInterval cachedSec = 0.45;
+    static NSTimeInterval lastCheck = 0.0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (lastCheck == 0.0 || (now - lastCheck) >= 2.0) {
+        lastCheck = now;
+        NSString *rtPath = [puntaRuntimeDir() stringByAppendingPathComponent: @"double_click_ms"];
+        NSString *s = [NSString stringWithContentsOfFile: rtPath encoding: NSUTF8StringEncoding error: NULL];
+        NSInteger ms = 0;
+        if (s && [s length] > 0) {
+            ms = [s integerValue];
+        }
+        if (ms < 200 || ms > 950) {
+            ms = [[NSUserDefaults standardUserDefaults] integerForKey: @"PuntaDoubleClickMs"];
+        }
+        if (ms >= 200 && ms <= 950) {
+            cachedSec = (NSTimeInterval)ms / 1000.0;
+        } else {
+            cachedSec = 0.45;
+        }
+    }
+    return cachedSec;
+}
+
+/* Extract an 8-bit color channel from an XImage pixel using arbitrary Visual mask (RGB888, BGR888, RGB565, etc.) */
+static inline unsigned char puntaXMaskExtract8(unsigned long px, unsigned long mask)
+{
+    if (mask == 0) return 0;
+    int shift = 0;
+    unsigned long m = mask;
+    while ((m & 1UL) == 0) { m >>= 1; shift++; }
+    unsigned long val = (px & mask) >> shift;
+    if (m == 0xFFUL) return (unsigned char)val;
+    return (unsigned char)((val * 255UL + (m >> 1)) / m);
+}
+
+/* Resolve real X11 Window XID from GNUstep NSWindow (not XGServer's internal 1-based table index) */
+static inline Window puntaX11WindowFromNSWindow(NSWindow *win)
+{
+    if (!win) return None;
+    NSInteger wn = [win windowNumber];
+    if (wn <= 0) return None;
+    void *dev = [GSCurrentServer() windowDevice: (int)wn];
+    if (dev) return (Window)(uintptr_t)dev;
+    return None;
+}
+
+/* Send EWMH _NET_ACTIVE_WINDOW for an NSWindow to puntawm (e.g., focusing the desktop window) */
+static inline void puntaActivateX11Window(NSWindow *win)
+{
+    if (!win) return;
+    typedef Display *(*PFN_XOpenDisplay)(const char *);
+    typedef int (*PFN_XCloseDisplay)(Display *);
+    typedef Atom (*PFN_XInternAtom)(Display *, const char *, Bool);
+    typedef Status (*PFN_XSendEvent)(Display *, Window, Bool, long, XEvent *);
+    typedef int (*PFN_XFlush)(Display *);
+
+    static void *xlib = NULL;
+    static PFN_XOpenDisplay fnOpen = NULL;
+    static PFN_XCloseDisplay fnClose = NULL;
+    static PFN_XInternAtom fnIntern = NULL;
+    static PFN_XSendEvent fnSend = NULL;
+    static PFN_XFlush fnFlush = NULL;
+    static BOOL tried = NO;
+    if (!tried) {
+        tried = YES;
+        xlib = dlopen("libX11.so.6", RTLD_LAZY);
+        if (xlib) {
+            fnOpen   = (PFN_XOpenDisplay)dlsym(xlib, "XOpenDisplay");
+            fnClose  = (PFN_XCloseDisplay)dlsym(xlib, "XCloseDisplay");
+            fnIntern = (PFN_XInternAtom)dlsym(xlib, "XInternAtom");
+            fnSend   = (PFN_XSendEvent)dlsym(xlib, "XSendEvent");
+            fnFlush  = (PFN_XFlush)dlsym(xlib, "XFlush");
+        }
+    }
+    if (!fnOpen || !fnClose || !fnIntern || !fnSend || !fnFlush) return;
+
+    Window xw = puntaX11WindowFromNSWindow(win);
+    if (xw == None) return;
+    Display *dpy = fnOpen(NULL);
+    if (!dpy) return;
+    Atom activeAtom = fnIntern(dpy, "_NET_ACTIVE_WINDOW", False);
+    if (activeAtom != None) {
+        XEvent ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.type = ClientMessage;
+        ev.xclient.window = xw;
+        ev.xclient.message_type = activeAtom;
+        ev.xclient.format = 32;
+        ev.xclient.data.l[0] = 1;
+        ev.xclient.data.l[1] = CurrentTime;
+        ev.xclient.data.l[2] = 0;
+        fnSend(dpy, DefaultRootWindow(dpy), False,
+               SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+        fnFlush(dpy);
+    }
+    fnClose(dpy);
 }
 
 #endif /* PuntaKIT_H */

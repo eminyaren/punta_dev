@@ -1,0 +1,67 @@
+In file included from PuntaNotes/../PuntaKit/PuntaSDK.h:11,
+                 from PuntaNotes/main.m:2:
+PuntaNotes/../PuntaKit/../PuntaIcons/PuntaIconLoader.h: In function ‘puntaVolumeIconNameForPath’:
+PuntaNotes/../PuntaKit/../PuntaIcons/PuntaIconLoader.h:94:5: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+   94 |     NSString *mounts = [NSString stringWithContentsOfFile: @"/proc/mounts" encoding: NSUTF8StringEncoding error: nil];
+      |     ^~~~~~~~
+      |     |
+      |     id
+PuntaNotes/../PuntaKit/../PuntaIcons/PuntaIconLoader.h:94:5: note: expected ‘struct NSError **’ but argument is of type ‘id’
+PuntaNotes/main.m: In function ‘-[PuntaNotesTabBtn initWithFrame:label:active:index:addBtn:target:action:closeAction:]’:
+PuntaNotes/main.m:221:9: warning: ‘PuntaNotesTabBtn’ may not respond to ‘-setTag:’
+  221 |         [self setTag: idx];
+      |         ^
+PuntaNotes/main.m:221:9: warning: (messages without a matching method signature will be assumed to return ‘id’ and accept ‘...’ as arguments)
+PuntaNotes/main.m: In function ‘-[PuntaNotesApp openFileAtPath:]’:
+PuntaNotes/main.m:814:5: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+  814 |     NSString *txt = [NSString stringWithContentsOfFile: path encoding: NSUTF8StringEncoding error: nil];
+      |     ^~~~~~~~
+      |     |
+      |     id
+PuntaNotes/main.m:814:5: note: expected ‘struct NSError **’ but argument is of type ‘id’
+PuntaNotes/main.m:815:5: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+  815 |     if (!txt) txt = [NSString stringWithContentsOfFile: path encoding: NSISOLatin1StringEncoding error: nil];
+      |     ^~
+      |     |
+      |     id
+PuntaNotes/main.m:815:5: note: expected ‘struct NSError **’ but argument is of type ‘id’
+PuntaNotes/main.m: In function ‘-[PuntaNotesApp saveTabSyncAtIndex:]’:
+PuntaNotes/main.m:921:5: warning: passing argument 4 of ‘writeToFile:atomically:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+  921 |     if ([txt writeToFile: p atomically: YES encoding: NSUTF8StringEncoding error: nil]) {
+      |     ^~
+      |     |
+      |     id
+PuntaNotes/main.m:921:5: note: expected ‘struct NSError **’ but argument is of type ‘id’
+PuntaNotes/main.m: In function ‘-[PuntaNotesApp onSave:]’:
+PuntaNotes/main.m:1012:9: warning: ‘PuntaNotesApp’ may not respond to ‘-onSaveAs:’
+ 1012 |         [self onSaveAs: sender];
+      |         ^
+PuntaNotes/main.m:1016:5: warning: passing argument 4 of ‘writeToFile:atomically:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+ 1016 |     if ([txt writeToFile: p atomically: YES encoding: NSUTF8StringEncoding error: nil]) {
+      |     ^~
+      |     |
+      |     id
+PuntaNotes/main.m:1016:5: note: expected ‘struct NSError **’ but argument is of type ‘id’
+PuntaNotes/main.m: In function ‘-[PuntaNotesApp onPrint:]’:
+PuntaNotes/main.m:1057:5: warning: passing argument 4 of ‘writeToFile:atomically:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+ 1057 |     [[textView string] writeToFile: tmpPath atomically: YES encoding: NSUTF8StringEncoding error: nil];
+      |     ^
+      |     |
+      |     id
+PuntaNotes/main.m:1057:5: note: expected ‘struct NSError **’ but argument is of type ‘id’
+PuntaNotes/main.m:1063:9: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+ 1063 |         NSString *err = [NSString stringWithContentsOfFile: logPath encoding: NSUTF8StringEncoding error: nil];
+      |         ^~~~~~~~
+      |         |
+      |         id
+PuntaNotes/main.m:1063:9: note: expected ‘struct NSError **’ but argument is of type ‘id’
+/tmp/tmp.UsgJhSglPB/Notes: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=61a3f5183f231693d86dde49df8096590fdb4128, for GNU/Linux 3.2.0, not stripped
+ 0x0000000000000001 (NEEDED)             Shared library: [libgnustep-gui.so.0.32]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgnustep-base.so.1.31]
+ 0x0000000000000001 (NEEDED)             Shared library: [libobjc.so.4]
+ 0x0000000000000001 (NEEDED)             Shared library: [libcrypt.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libX11.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libXext.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]

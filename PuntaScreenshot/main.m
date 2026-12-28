@@ -9,14 +9,6 @@
 #include <X11/Xutil.h>
 #include <X11/cursorfont.h>
 
-static void punta_shot_segv(int sig)
-{
-    void *arr[24];
-    int n = backtrace(arr, 24);
-    backtrace_symbols_fd(arr, n, STDERR_FILENO);
-    _exit(1);
-}
-
 @interface PuntaShotSymButton : NSButton
 {
     NSString *_sym;
@@ -149,6 +141,9 @@ typedef enum {
     CGFloat scale;
     NSTextField *inlineField;
     NSPoint inlinePt;
+    PuntaAnnotItem *editingTextItem;
+    PuntaAnnotItem *draggingTextItem;
+    NSPoint dragTextOffset;
 }
 - (void) setBaseImage: (NSImage *)img;
 - (NSImage *) baseImage;
@@ -173,10 +168,20 @@ typedef enum {
     return self;
 }
 
+- (void) _cancelInlineEdit
+{
+    if (inlineField) {
+        [inlineField removeFromSuperview];
+        [inlineField release];
+        inlineField = nil;
+    }
+    editingTextItem = nil;
+    draggingTextItem = nil;
+}
+
 - (void) dealloc
 {
-    [inlineField removeFromSuperview];
-    [inlineField release];
+    [self _cancelInlineEdit];
     [baseImage release];
     [items release];
     [activeItem release];
@@ -186,6 +191,7 @@ typedef enum {
 
 - (void) setBaseImage: (NSImage *)img
 {
+    [self _cancelInlineEdit];
     [baseImage autorelease];
     baseImage = [img retain];
     if (baseImage) [baseImage setCacheMode: NSImageCacheNever];
@@ -198,6 +204,7 @@ typedef enum {
 
 - (void) undoLast
 {
+    [self _cancelInlineEdit];
     if ([items count] > 0) {
         [items removeLastObject];
         [self setNeedsDisplay: YES];
@@ -206,6 +213,7 @@ typedef enum {
 
 - (void) clearAll
 {
+    [self _cancelInlineEdit];
     [items removeAllObjects];
     [self setNeedsDisplay: YES];
 }
@@ -294,12 +302,43 @@ typedef enum {
     if (activeItem) [self _drawItem: activeItem];
 }
 
+- (NSRect) _rectForTextItem: (PuntaAnnotItem *)it
+{
+    if (!it || it->kind != PuntaToolText || !it->text || [it->text length] == 0) return NSZeroRect;
+    NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSFont boldSystemFontOfSize: 15.0], NSFontAttributeName,
+        it->color, NSForegroundColorAttributeName,
+        nil];
+    NSSize ts = [it->text sizeWithAttributes: attrs];
+    return NSMakeRect(it->p1.x - 4, it->p1.y - 2, ts.width + 8, ts.height + 4);
+}
+
+- (PuntaAnnotItem *) _textItemAtPoint: (NSPoint)pt
+{
+    NSInteger i;
+    for (i = (NSInteger)[items count] - 1; i >= 0; i--) {
+        PuntaAnnotItem *it = [items objectAtIndex: (NSUInteger)i];
+        if (it->kind == PuntaToolText && NSPointInRect(pt, [self _rectForTextItem: it])) {
+            return it;
+        }
+    }
+    return nil;
+}
+
 - (void) onCommitInlineText: (id)sender
 {
     if (!inlineField) return;
     NSString *txt = [[inlineField stringValue] stringByTrimmingCharactersInSet:
                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if ([txt length] > 0) {
+    if (editingTextItem) {
+        if ([txt length] > 0) {
+            [editingTextItem->text release];
+            editingTextItem->text = [txt copy];
+        } else {
+            [items removeObject: editingTextItem];
+        }
+        editingTextItem = nil;
+    } else if ([txt length] > 0) {
         PuntaAnnotItem *it = [[[PuntaAnnotItem alloc] init] autorelease];
         it->kind = PuntaToolText;
         it->color = [currentColor retain];
@@ -313,26 +352,51 @@ typedef enum {
     [self setNeedsDisplay: YES];
 }
 
+- (void) _beginInlineEditForItem: (PuntaAnnotItem *)existing atPoint: (NSPoint)pt
+{
+    if (inlineField) {
+        [self onCommitInlineText: inlineField];
+    }
+    editingTextItem = existing;
+    inlinePt = existing ? existing->p1 : pt;
+    NSColor *col = (existing && existing->color) ? existing->color : currentColor;
+    inlineField = [[NSTextField alloc] initWithFrame: NSMakeRect(inlinePt.x - 4.0, inlinePt.y - 4.0, 240.0, 26.0)];
+    [inlineField setFont: [NSFont boldSystemFontOfSize: 14.0]];
+    [inlineField setTextColor: col];
+    [inlineField setBackgroundColor: [NSColor whiteColor]];
+    [inlineField setDrawsBackground: YES];
+    [inlineField setBezeled: YES];
+    if (existing && existing->text) {
+        [inlineField setStringValue: existing->text];
+    }
+    [inlineField setTarget: self];
+    [inlineField setAction: @selector(onCommitInlineText:)];
+    [self addSubview: inlineField];
+    [[self window] makeFirstResponder: inlineField];
+}
+
 - (void) mouseDown: (NSEvent *)ev
 {
     if (!baseImage) return;
     NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
 
-    if (currentTool == PuntaToolText) {
-        if (inlineField) {
-            [self onCommitInlineText: inlineField];
+    /* Commit any active inline text edit FIRST so _textItemAtPoint: never returns a freed item */
+    if (inlineField) [self onCommitInlineText: inlineField];
+
+    /* Clicking an existing text note: double-click edits it, single-click + drag moves it! */
+    PuntaAnnotItem *hitText = [self _textItemAtPoint: pt];
+    if (hitText) {
+        if ([ev clickCount] >= 2) {
+            [self _beginInlineEditForItem: hitText atPoint: hitText->p1];
+            return;
         }
-        inlinePt = pt;
-        inlineField = [[NSTextField alloc] initWithFrame: NSMakeRect(pt.x, pt.y - 12.0, 220.0, 24.0)];
-        [inlineField setFont: [NSFont boldSystemFontOfSize: 14.0]];
-        [inlineField setTextColor: currentColor];
-        [inlineField setBackgroundColor: [NSColor whiteColor]];
-        [inlineField setDrawsBackground: YES];
-        [inlineField setBezeled: YES];
-        [inlineField setTarget: self];
-        [inlineField setAction: @selector(onCommitInlineText:)];
-        [self addSubview: inlineField];
-        [[self window] makeFirstResponder: inlineField];
+        draggingTextItem = hitText;
+        dragTextOffset = NSMakePoint(pt.x - hitText->p1.x, pt.y - hitText->p1.y);
+        return;
+    }
+
+    if (currentTool == PuntaToolText) {
+        [self _beginInlineEditForItem: nil atPoint: pt];
         return;
     }
 
@@ -348,8 +412,13 @@ typedef enum {
 
 - (void) mouseDragged: (NSEvent *)ev
 {
-    if (!activeItem) return;
     NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
+    if (draggingTextItem) {
+        draggingTextItem->p1 = NSMakePoint(pt.x - dragTextOffset.x, pt.y - dragTextOffset.y);
+        [self setNeedsDisplay: YES];
+        return;
+    }
+    if (!activeItem) return;
     activeItem->p2 = pt;
     if (activeItem->kind == PuntaToolPen || activeItem->kind == PuntaToolHighlight) {
         [activeItem->points addObject: [NSValue valueWithPoint: pt]];
@@ -359,6 +428,11 @@ typedef enum {
 
 - (void) mouseUp: (NSEvent *)ev
 {
+    if (draggingTextItem) {
+        draggingTextItem = nil;
+        [self setNeedsDisplay: YES];
+        return;
+    }
     if (!activeItem) return;
     [items addObject: activeItem];
     [activeItem release];
@@ -436,14 +510,17 @@ static NSImage *puntaCaptureX11Rect(Display *xdpy, Window root, int rx, int ry, 
                     bitsPerPixel: 32] autorelease];
     unsigned char *dst = [rep bitmapData];
     if (dst) {
+        unsigned long rm = xi->red_mask   ? xi->red_mask   : 0x00FF0000UL;
+        unsigned long gm = xi->green_mask ? xi->green_mask : 0x0000FF00UL;
+        unsigned long bm = xi->blue_mask  ? xi->blue_mask  : 0x000000FFUL;
         int x, y;
         for (y = 0; y < rh; y++) {
             for (x = 0; x < rw; x++) {
                 unsigned long px = XGetPixel(xi, x, y);
                 unsigned char *d = dst + (y * rw + x) * 4;
-                d[0] = (unsigned char)((px >> 16) & 0xFF);
-                d[1] = (unsigned char)((px >> 8) & 0xFF);
-                d[2] = (unsigned char)(px & 0xFF);
+                d[0] = puntaXMaskExtract8(px, rm);
+                d[1] = puntaXMaskExtract8(px, gm);
+                d[2] = puntaXMaskExtract8(px, bm);
                 d[3] = 255;
             }
         }
@@ -655,11 +732,24 @@ static NSImage *puntaCaptureX11Rect(Display *xdpy, Window root, int rx, int ry, 
         } else if ([a isEqualToString: @"--delay"]) {
             [self performSelector: @selector(_runCaptureMode:) withObject: @"delay" afterDelay: 0.15];
             break;
+        } else if ([a isEqualToString: @"--captured"] && (i + 1) < [args count]) {
+            NSString *capPath = [args objectAtIndex: i + 1];
+            if ([[NSFileManager defaultManager] fileExistsAtPath: capPath]) {
+                [self performSelector: @selector(loadCapturedImageAtPath:) withObject: capPath afterDelay: 0.10];
+            }
+            break;
         } else if (![a hasPrefix: @"-"] && [[NSFileManager defaultManager] fileExistsAtPath: a]) {
             [self performSelector: @selector(loadImageAtPath:) withObject: a afterDelay: 0.10];
             break;
         }
     }
+}
+
+- (void) loadCapturedImageAtPath: (NSString *)path
+{
+    [self loadImageAtPath: path];
+    /* Mark as unsaved so user is prompted to save if they close without clicking Save */
+    savedAnnotCount = NSUIntegerMax;
 }
 
 - (BOOL) application: (NSApplication *)app openFile: (NSString *)filename
@@ -699,8 +789,6 @@ static NSImage *puntaCaptureX11Rect(Display *xdpy, Window root, int rx, int ry, 
 
 int main(int argc, const char **argv)
 {
-    signal(SIGSEGV, punta_shot_segv);
-    signal(SIGABRT, punta_shot_segv);
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     puntaInstallCrashLogger(@"PuntaScreenshot");
     NSApplication *app = [NSApplication sharedApplication];

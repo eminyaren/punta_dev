@@ -252,10 +252,12 @@ static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
 - (void) onDblChanged: (id)sender
 {
     BOOL zoom = ([dblPopup indexOfSelectedItem] == 1);
+    NSString *val = zoom ? @"zoom" : @"shade";
     NSString *cmd = [NSString stringWithFormat:
-        @"defaults write NSGlobalDomain PuntaTitlebarDblClick '%@' >/dev/null 2>&1",
-        (zoom ? @"zoom" : @"shade")];
+        @"defaults write NSGlobalDomain PuntaTitlebarDblClick '%@' >/dev/null 2>&1", val];
     system([cmd UTF8String]);
+    NSString *rtPath = [puntaRuntimeDir() stringByAppendingPathComponent: @"titlebar_dblclick"];
+    [[val stringByAppendingString: @"\n"] writeToFile: rtPath atomically: YES encoding: NSUTF8StringEncoding error: NULL];
 }
 
 @end

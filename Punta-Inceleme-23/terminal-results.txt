@@ -1,0 +1,2 @@
+PASS cold launch canonical bundle and quoted apostrophe/space path
+PASS running Terminal receives actual directory via notification

@@ -1,0 +1,14 @@
+c190e07aee30e57cb8aa14da811801d64a51c63d81e6f1faf5301d83d153015c  /tmp/tmp.7UmnsmZSby/Web
+4e74976b87275adf3e62b7abb55ae3d4123f410a5cbcdb140e40d74f60285eff  /tmp/tmp.7UmnsmZSby/punta-session
+4e74976b87275adf3e62b7abb55ae3d4123f410a5cbcdb140e40d74f60285eff  vm/punta-session
+WEBKIT_GST_USE_PLAYBIN3
+_requestWpeSizeW:H:
+_exitHTML5Fullscreen
+-[PuntaWebController _exitHTML5Fullscreen]
+-[PuntaWebView _requestWpeSizeW:H:]
+_i_PuntaWebView___requestWpeSizeW_H_
+_i_PuntaWebController___exitHTML5Fullscreen
+/tmp/tmp.7UmnsmZSby/Web
+/tmp/tmp.m5A0tRFjjh/Web
+   156: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND wpe_view_backend_set_fullscreen_handler
+   216: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND wpe_view_backend_dispatch_did_exit_fullscreen

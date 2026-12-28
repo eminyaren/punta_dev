@@ -1,0 +1,1 @@
+New active tab=1; previous tab hidden=1; new tab image exists=0; currently presented EGL image id=1

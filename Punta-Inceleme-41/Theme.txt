@@ -1,0 +1,15 @@
+PuntaTheme/PuntaFileDialog.m: In function ‘-[PuntaFileDialogRunner onFileDoubleClick:]’:
+PuntaTheme/PuntaFileDialog.m:426:9: warning: ‘PuntaFileDialogRunner’ may not respond to ‘-onOK:’
+  426 |         [self onOK: nil];
+      |         ^
+PuntaTheme/PuntaFileDialog.m:426:9: warning: (messages without a matching method signature will be assumed to return ‘id’ and accept ‘...’ as arguments)
+/tmp/tmp.pw9KotPVq6/Theme: ELF 64-bit LSB shared object, x86-64, version 1 (SYSV), dynamically linked, BuildID[sha1]=d7ca996b9cece91d5f591b2025b7c0b17fa32026, not stripped
+ 0x0000000000000001 (NEEDED)             Shared library: [libgnustep-gui.so.0.32]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgnustep-base.so.1.31]
+ 0x0000000000000001 (NEEDED)             Shared library: [libobjc.so.4]
+ 0x0000000000000001 (NEEDED)             Shared library: [libcrypt.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libX11.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libXext.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]

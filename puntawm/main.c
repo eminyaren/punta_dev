@@ -33,7 +33,7 @@ Atom utf8_string = None;
 int current_desktop = 0;
 int randr_event_base = -1;
 
-bool running = true;
+volatile sig_atomic_t running = 1;
 
 static int x_error_handler(Display *d, XErrorEvent *ee) {
     /* X11 istemcileri aniden kapandığında WM'in çökmesini engelle */
@@ -54,7 +54,8 @@ static int x_init_error_handler(Display *d, XErrorEvent *ee) {
 }
 
 static void sig_handler(int sig) {
-    running = false;
+    (void)sig;
+    running = 0;
 }
 
 void setup_atoms(void) {

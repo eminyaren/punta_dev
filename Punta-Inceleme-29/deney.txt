@@ -1,0 +1,13 @@
+original before=old
+original after=old
+Preferences/PuntaWebData/link -> /tmp/tmp.uHXXK3SiRI/Library/Preferences/PuntaWebBookmarks.plist
+conflict before=old
+conflict after=new
+Preferences/PuntaWebData/link -> /tmp/tmp.gFMGmq2yjL/Library/Preferences/PuntaWebBookmarks.plist
+cache before=old
+cache after=missing
+PuntaWeb.punta-backup-20261220-221519/data/link -> ../cache/file
+mock usermod -aG render desktop
+WARNING: Failed to add desktop user desktop to render group.
+0
+vavp9dec:MAX,vah264dec:MAX,vaapidecodebin:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE

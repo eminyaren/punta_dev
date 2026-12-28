@@ -964,4 +964,8 @@
   "Private Tab" = "Gizli Sekme";
   "Pause / Resume" = "Duraklat / Devam Et";
   "Interrupted" = "Kesildi";
+  "OpenWithTitleFmt" = "Birlikte Aç — %@";
+  "OpenWithChooseFmt" = "\"%@\" dosyasını açmak için bir uygulama seçin:";
+  "AlwaysOpenExtFmt" = ".%@ dosyalarını her zaman bu uygulama ile aç";
+  "RememberNoExt" = "Uzantısız dosyalar için hatırla";
 }

@@ -1,0 +1,42 @@
+In file included from PuntaDock/main.m:4:
+PuntaDock/../PuntaIcons/PuntaIconLoader.h: In function ‘puntaVolumeIconNameForPath’:
+PuntaDock/../PuntaIcons/PuntaIconLoader.h:94:5: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+   94 |     NSString *mounts = [NSString stringWithContentsOfFile: @"/proc/mounts" encoding: NSUTF8StringEncoding error: nil];
+      |     ^~~~~~~~
+      |     |
+      |     id
+PuntaDock/../PuntaIcons/PuntaIconLoader.h:94:5: note: expected ‘struct NSError **’ but argument is of type ‘id’
+PuntaDock/main.m: In function ‘-[PuntaDockController updateRunningState]’:
+PuntaDock/main.m:1264:9: warning: ‘PuntaDockController’ may not respond to ‘-applyDockLayout’
+ 1264 |         [self applyDockLayout];
+      |         ^
+PuntaDock/main.m:1264:9: warning: (messages without a matching method signature will be assumed to return ‘id’ and accept ‘...’ as arguments)
+PuntaDock/main.m: In function ‘-[PuntaDockController applyDockLayout]’:
+PuntaDock/main.m:1332:9: warning: passing argument 4 of ‘writeToFile:atomically:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+ 1332 |         [trect writeToFile: tpath atomically: YES encoding: NSUTF8StringEncoding error: nil];
+      |         ^
+      |         |
+      |         id
+PuntaDock/main.m:1332:9: note: expected ‘struct NSError **’ but argument is of type ‘id’
+PuntaDock/main.m:1336:9: warning: passing argument 4 of ‘writeToFile:atomically:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+ 1336 |         [drect writeToFile: dpath atomically: YES encoding: NSUTF8StringEncoding error: nil];
+      |         ^
+      |         |
+      |         id
+PuntaDock/main.m:1336:9: note: expected ‘struct NSError **’ but argument is of type ‘id’
+PuntaDock/main.m:1363:9: warning: passing argument 4 of ‘writeToFile:atomically:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+ 1363 |         writeToFile: rpath atomically: YES encoding: NSUTF8StringEncoding error: nil];
+      |         ^~~~~~~~~~~
+      |         |
+      |         id
+PuntaDock/main.m:1363:9: note: expected ‘struct NSError **’ but argument is of type ‘id’
+/tmp/tmp.ustVEpzmbD/Dock: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=e6e3b7b3e842c806ba1c0b1b1f976bdb656c5cea, for GNU/Linux 3.2.0, not stripped
+ 0x0000000000000001 (NEEDED)             Shared library: [libgnustep-gui.so.0.32]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgnustep-base.so.1.31]
+ 0x0000000000000001 (NEEDED)             Shared library: [libobjc.so.4]
+ 0x0000000000000001 (NEEDED)             Shared library: [libcrypt.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libX11.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libXext.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]

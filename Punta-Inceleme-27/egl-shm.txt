@@ -1,0 +1,1 @@
+EGL mode with retained old EGL image and a new SHM bitmap: EGL draws=1, SHM draws=0

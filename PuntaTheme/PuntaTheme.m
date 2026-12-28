@@ -1309,6 +1309,10 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
             [nc addObserver: self selector: @selector(_syncWindowRects:) name: NSWindowDidMoveNotification object: nil];
             [nc addObserver: self selector: @selector(_syncWindowRects:) name: NSWindowDidResizeNotification object: nil];
             [nc addObserver: self selector: @selector(_syncWindowRects:) name: NSWindowWillCloseNotification object: nil];
+            [nc addObserver: self selector: @selector(_syncWindowRects:) name: NSWindowDidMiniaturizeNotification object: nil];
+            [nc addObserver: self selector: @selector(_syncWindowRects:) name: NSWindowDidDeminiaturizeNotification object: nil];
+            [nc addObserver: self selector: @selector(_syncWindowRects:) name: NSApplicationDidHideNotification object: nil];
+            [nc addObserver: self selector: @selector(_syncWindowRects:) name: NSApplicationDidUnhideNotification object: nil];
             [[NSDistributedNotificationCenter defaultCenter]
                 addObserver: self
                    selector: @selector(_onGlobalDropFiles:)

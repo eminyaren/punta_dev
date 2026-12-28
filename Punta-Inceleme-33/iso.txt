@@ -1,0 +1,16 @@
+eb601ab6cb0ddc4672e74f951e6c9415e990462a89b363d866057d5ada9a8e9d  /tmp/tmp.0hgfrosB89/Web
+2a60728b6fdde92315de4eeff6ca69f858ec85837a19befe23743d8b8fa4a048  /tmp/tmp.0hgfrosB89/Dock
+b910cbb8ef63fa63667941abe48a6fa6ff359ba9be3c92fbbf2ddd677e7c4f6e  /tmp/tmp.0hgfrosB89/punta-session
+b910cbb8ef63fa63667941abe48a6fa6ff359ba9be3c92fbbf2ddd677e7c4f6e  vm/punta-session
+/tmp/tmp.0hgfrosB89/Web
+PuntaWebRecoveryTabs
+/tmp/tmp.a0QrAvnVrf/Web
+PuntaWebRecoveryTabs
+pendingSizeW
+_requestWpeSizeW:H:
+_i_PuntaWebView___requestWpeSizeW_H_
+/tmp/tmp.0hgfrosB89/Dock
+pgrep -x '%@' >/dev/null 2>&1
+pgrep -x Lighthouse >/dev/null 2>&1
+pgrep -x Settings >/dev/null 2>&1
+ps -u $(id -u) -o comm= 2>/dev/null

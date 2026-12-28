@@ -1,0 +1,5 @@
+Old and replacement keys equal: yes
+File content: new
+Thumbnail after delayed callback: old
+Cache after delayed callback: old
+Failed import: previous library file exists=no

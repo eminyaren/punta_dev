@@ -1,0 +1,12 @@
+         Starting punta-zram.service - Punta OS Compressed ZRAM Swap...
+[   83.536313] zram: Added device: zram0
+zram: Added device: zram0
+[   86.157621] zram0: detected capacity change from 0 to 2018952
+zram0: detected capacity change from 0 to 2018952
+[   87.762120] Adding 1009472k swap on /dev/zram0.  Priority:100 extents:1 across:1009472k SS
+Adding 1009472k swap on /dev/zram0.  Priority:100 extents:1 across:1009472k SS
+[  OK  ] Finished punta-zram.service - Punta OS Compressed ZRAM Swap.
+[  OK  ] Reached target swap.target - Swaps.
+         Mounting tmp.mount - /tmp...
+[  OK  ] Mounted tmp.mount - /tmp.
+[  OK  ] Reached target local-fs.target - Local File Systems.

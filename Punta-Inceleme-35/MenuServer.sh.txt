@@ -1,0 +1,117 @@
+In file included from PuntaMenuServer/main.m:26:
+PuntaMenuServer/../PuntaIcons/PuntaIconLoader.h: In function ‘puntaVolumeIconNameForPath’:
+PuntaMenuServer/../PuntaIcons/PuntaIconLoader.h:94:5: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+   94 |     NSString *mounts = [NSString stringWithContentsOfFile: @"/proc/mounts" encoding: NSUTF8StringEncoding error: nil];
+      |     ^~~~~~~~
+      |     |
+      |     id
+PuntaMenuServer/../PuntaIcons/PuntaIconLoader.h:94:5: note: expected ‘struct NSError **’ but argument is of type ‘id’
+PuntaMenuServer/main.m: In function ‘puntaReadBatteryPct’:
+PuntaMenuServer/main.m:491:55: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+  491 |                                                       encoding: NSUTF8StringEncoding error: nil];
+      |                                                       ^~~~~~~~
+      |                                                       |
+      |                                                       id
+PuntaMenuServer/main.m:491:55: note: expected ‘struct NSError **’ but argument is of type ‘id’
+PuntaMenuServer/main.m:495:58: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+  495 |                                                          encoding: NSUTF8StringEncoding error: nil];
+      |                                                          ^~~~~~~~
+      |                                                          |
+      |                                                          id
+PuntaMenuServer/main.m:495:58: note: expected ‘struct NSError **’ but argument is of type ‘id’
+PuntaMenuServer/main.m: In function ‘puntaGetBacklightPct’:
+PuntaMenuServer/main.m:521:9: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+  521 |         NSString *cur = [NSString stringWithContentsOfFile: [base stringByAppendingPathComponent: @"brightness"] encoding: NSUTF8StringEncoding error: nil];
+      |         ^~~~~~~~
+      |         |
+      |         id
+PuntaMenuServer/main.m:521:9: note: expected ‘struct NSError **’ but argument is of type ‘id’
+PuntaMenuServer/main.m:522:9: warning: passing argument 3 of ‘stringWithContentsOfFile:encoding:error:’ from incompatible pointer type [-Wincompatible-pointer-types]
+  522 |         NSString *mx  = [NSString stringWithContentsOfFile: [base stringByAppendingPathComponent: @"max_brightness"] encoding: NSUTF8StringEncoding error: nil];
+      |         ^~~~~~~~
+      |         |
+      |         id
+PuntaMenuServer/main.m:522:9: note: expected ‘struct NSError **’ but argument is of type ‘id’
+PuntaMenuServer/main.m: In function ‘-[PuntaMenuServerController onPowerLockScreen:]’:
+PuntaMenuServer/main.m:1981:5: warning: ‘PuntaMenuServerController’ may not respond to ‘-showLockScreen’
+ 1981 |     [self showLockScreen];
+      |     ^
+PuntaMenuServer/main.m:1981:5: warning: (messages without a matching method signature will be assumed to return ‘id’ and accept ‘...’ as arguments)
+PuntaMenuServer/main.m: In function ‘-[PuntaMenuServerController _execRemotePath:]’:
+PuntaMenuServer/main.m:2284:13: warning: ‘-isProxy’ not found in protocol(s)
+ 2284 |             if ([activeClient isProxy]) {
+      |             ^~
+PuntaMenuServer/main.m: In function ‘-[PuntaMenuServerController dropdownDidSelectItem:]’:
+PuntaMenuServer/main.m:2311:25: warning: ‘-isProxy’ not found in protocol(s)
+ 2311 |                         if ([cli isProxy]) {
+      |                         ^~
+PuntaMenuServer/main.m:2329:9: warning: ‘PuntaMenuServerController’ may not respond to ‘-showAboutWindow’
+ 2329 |         [self showAboutWindow];
+      |         ^
+PuntaMenuServer/main.m:2375:9: warning: ‘PuntaMenuServerController’ may not respond to ‘-showToastTitle:message:’
+ 2375 |         [self showToastTitle: @"Wi-Fi" message: [NSString stringWithFormat: @"Connecting to %@...", ssid]];
+      |         ^
+PuntaMenuServer/main.m:2386:22: warning: ‘PuntaMenuServerController’ may not respond to ‘-showToastTitle:message:’
+ 2386 |                      message: [NSString stringWithFormat: @"Switched to %@", [code uppercaseString]]];
+      |                      ^~~~~~~
+PuntaMenuServer/main.m:2407:9: warning: ‘PuntaMenuServerController’ may not respond to ‘-showClipboardHistory’
+ 2407 |         [self showClipboardHistory];
+      |         ^
+PuntaMenuServer/main.m:2415:9: warning: ‘PuntaMenuServerController’ may not respond to ‘-showToastTitle:message:’
+ 2415 |         [self showToastTitle: @"Bluetooth" message: (on ? @"Turned On" : @"Turned Off")];
+      |         ^
+PuntaMenuServer/main.m:2421:9: warning: ‘PuntaMenuServerController’ may not respond to ‘-showLockScreen’
+ 2421 |         [self showLockScreen];
+      |         ^
+PuntaMenuServer/main.m:2433:9: warning: ‘PuntaMenuServerController’ may not respond to ‘-showPowerDialog’
+ 2433 |         [self showPowerDialog];
+      |         ^
+PuntaMenuServer/main.m: In function ‘-[PuntaMenuServerController saveScreenshotRep:]’:
+PuntaMenuServer/main.m:2549:22: warning: ‘PuntaMenuServerController’ may not respond to ‘-showToastTitle:message:’
+ 2549 |                      message: [NSString stringWithUTF8String: fname]];
+      |                      ^~~~~~~
+PuntaMenuServer/main.m: In function ‘-[PuntaMenuServerController onPowerRestart:]’:
+PuntaMenuServer/main.m:2991:22: warning: ‘PuntaMenuServerController’ may not respond to ‘-showToastTitle:message:’
+ 2991 |                      message: @"Authorization required."];
+      |                      ^~~~~~~
+PuntaMenuServer/main.m: In function ‘-[PuntaMenuServerController onPowerShutDown:]’:
+PuntaMenuServer/main.m:3000:22: warning: ‘PuntaMenuServerController’ may not respond to ‘-showToastTitle:message:’
+ 3000 |                      message: @"Authorization required."];
+      |                      ^~~~~~~
+PuntaMenuServer/main.m: In function ‘-[PuntaMenuServerController onDlgLogOut:]’:
+PuntaMenuServer/main.m:3155:1: warning: ‘PuntaMenuServerController’ may not respond to ‘-confirmPowerAction:’
+ 3155 | - (void) onDlgLogOut: (id)sender   { [self confirmPowerAction: @"logout"]; }
+      | ^
+PuntaMenuServer/main.m: In function ‘-[PuntaMenuServerController onDlgRestart:]’:
+PuntaMenuServer/main.m:3156:1: warning: ‘PuntaMenuServerController’ may not respond to ‘-confirmPowerAction:’
+ 3156 | - (void) onDlgRestart: (id)sender  { [self confirmPowerAction: @"restart"]; }
+      | ^
+PuntaMenuServer/main.m: In function ‘-[PuntaMenuServerController onDlgShutDown:]’:
+PuntaMenuServer/main.m:3157:1: warning: ‘PuntaMenuServerController’ may not respond to ‘-confirmPowerAction:’
+ 3157 | - (void) onDlgShutDown: (id)sender { [self confirmPowerAction: @"shutdown"]; }
+      | ^
+PuntaMenuServer/main.m: In function ‘-[PuntaMenuServerController _onPowerWaitTick:]’:
+PuntaMenuServer/main.m:3186:32: warning: ‘PuntaMenuServerController’ may not respond to ‘-showToastTitle:message:’
+ 3186 |                                [openApps componentsJoinedByString: @", "]]];
+      |                                ^
+PuntaMenuServer/main.m: In function ‘-[PuntaMenuServerController setActiveAppName:menuTree:client:]’:
+PuntaMenuServer/main.m:3601:9: warning: ‘-isProxy’ not found in protocol(s)
+ 3601 |         if (client != nil && [client isProxy]) {
+      |         ^~
+PuntaMenuServer/main.m:3606:9: warning: ‘-retain’ not found in protocol(s)
+ 3606 |         ASSIGN(activeClient, client);
+      |         ^~~~~~
+PuntaMenuServer/main.m: In function ‘-[PuntaMenuServerController tick:]’:
+PuntaMenuServer/main.m:4038:17: warning: ‘PuntaMenuServerController’ may not respond to ‘-toggleSpotlight’
+ 4038 |                 [self toggleSpotlight];
+      |                 ^
+/tmp/tmp.wm3HLu55tQ/MenuServer: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=670f5b5f4d841d6c7eb3a11782c64266f7d81bf1, for GNU/Linux 3.2.0, not stripped
+ 0x0000000000000001 (NEEDED)             Shared library: [libgnustep-gui.so.0.32]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgnustep-base.so.1.31]
+ 0x0000000000000001 (NEEDED)             Shared library: [libobjc.so.4]
+ 0x0000000000000001 (NEEDED)             Shared library: [libcrypt.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libX11.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libXext.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]

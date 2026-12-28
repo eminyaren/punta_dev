@@ -1,0 +1,2 @@
+Actual source order: [('strict_threshold', '0.85'), ('conservative_threshold', '0.60'), ('kill_threshold', '0.0')]
+WPE library resulting conservative, strict, kill thresholds: (0.6, 0.85, 0.0)

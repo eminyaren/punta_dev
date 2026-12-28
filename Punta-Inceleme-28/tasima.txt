@@ -1,0 +1,9 @@
+test
+ 
+Caches 
+Caches/PuntaWeb 
+Preferences 
+Preferences/PuntaWebBookmarks.plist 
+Preferences/PuntaWebData 
+Preferences/PuntaWebData/link ../bookmarks.plist
+cat: /tmp/tmp.S6xFZnJDkw/Library/Preferences/PuntaWebData/link: No such file or directory

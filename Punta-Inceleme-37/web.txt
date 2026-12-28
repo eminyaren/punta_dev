@@ -1,0 +1,85 @@
+PuntaWeb/main.m: In function ‘on_find_counted’:
+PuntaWeb/main.m:1012:5: warning: ‘PuntaWebView’ may not respond to ‘-notifyFindMatches:’
+ 1012 |     if (view) [view notifyFindMatches: (int)match_count];
+      |     ^~
+PuntaWeb/main.m:1012:5: warning: (messages without a matching method signature will be assumed to return ‘id’ and accept ‘...’ as arguments)
+PuntaWeb/main.m: In function ‘on_find_failed’:
+PuntaWeb/main.m:1019:5: warning: ‘PuntaWebView’ may not respond to ‘-notifyFindMatches:’
+ 1019 |     if (view) [view notifyFindMatches: 0];
+      |     ^~
+PuntaWeb/main.m: In function ‘-[PuntaWebView findText:]’:
+PuntaWeb/main.m:1907:9: warning: ‘PuntaWebView’ may not respond to ‘-notifyFindMatches:’
+ 1907 |         [self notifyFindMatches: 0];
+      |         ^
+PuntaWeb/main.m: In function ‘-[PuntaWebController recordHistoryURL:title:]’:
+PuntaWeb/main.m:3378:5: warning: ‘PuntaWebController’ may not respond to ‘-rebuildHistoryMenu’
+ 3378 |     [self rebuildHistoryMenu];
+      |     ^
+PuntaWeb/main.m:3379:5: warning: ‘PuntaWebController’ may not respond to ‘-refreshHistoryFilter’
+ 3379 |     if (historyWin && [historyWin isVisible]) [self refreshHistoryFilter];
+      |     ^~
+PuntaWeb/main.m: In function ‘-[PuntaWebController popoverOpenDownloadsFolder]’:
+PuntaWeb/main.m:4133:5: warning: ‘PuntaWebController’ may not respond to ‘-actionRevealDownloadsDir:’
+ 4133 |     [self actionRevealDownloadsDir: nil];
+      |     ^
+PuntaWeb/main.m: In function ‘-[PuntaWebController popoverRevealDownloadAtIndex:]’:
+PuntaWeb/main.m:4148:9: warning: ‘PuntaWebController’ may not respond to ‘-actionRevealDownloadsDir:’
+ 4148 |         [self actionRevealDownloadsDir: nil];
+      |         ^
+PuntaWeb/main.m: In function ‘-[PuntaWebController popoverShowAllDownloads]’:
+PuntaWeb/main.m:4159:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowDownloads:’
+ 4159 |     [self actionShowDownloads: nil];
+      |     ^
+PuntaWeb/main.m: In function ‘-[PuntaWebController webViewShortcutAction:arg:]’:
+PuntaWeb/main.m:4278:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowFind:’
+ 4278 |     if ([actName isEqualToString: @"find"]) [self actionShowFind: nil];
+      |     ^~
+PuntaWeb/main.m:4279:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowHistory:’
+ 4279 |     else if ([actName isEqualToString: @"history"]) [self actionShowHistory: nil];
+      |     ^~~~
+PuntaWeb/main.m:4280:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowDownloads:’
+ 4280 |     else if ([actName isEqualToString: @"downloads"]) [self actionShowDownloads: nil];
+      |     ^~~~
+PuntaWeb/main.m:4281:5: warning: ‘PuntaWebController’ may not respond to ‘-actionViewSource:’
+ 4281 |     else if ([actName isEqualToString: @"source"]) [self actionViewSource: nil];
+      |     ^~~~
+PuntaWeb/main.m:4282:5: warning: ‘PuntaWebController’ may not respond to ‘-actionSavePage:’
+ 4282 |     else if ([actName isEqualToString: @"save"]) [self actionSavePage: nil];
+      |     ^~~~
+PuntaWeb/main.m:4283:5: warning: ‘PuntaWebController’ may not respond to ‘-actionPrintPage:’
+ 4283 |     else if ([actName isEqualToString: @"print"]) [self actionPrintPage: nil];
+      |     ^~~~
+PuntaWeb/main.m:4284:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowConsole:’
+ 4284 |     else if ([actName isEqualToString: @"console"]) [self actionShowConsole: nil];
+      |     ^~~~
+PuntaWeb/main.m:4285:5: warning: ‘PuntaWebController’ may not respond to ‘-actionReopenClosedTab:’
+ 4285 |     else if ([actName isEqualToString: @"reopenTab"]) [self actionReopenClosedTab: nil];
+      |     ^~~~
+PuntaWeb/main.m:4286:5: warning: ‘PuntaWebController’ may not respond to ‘-actionNewPrivateTab:’
+ 4286 |     else if ([actName isEqualToString: @"privateTab"]) [self actionNewPrivateTab: nil];
+      |     ^~~~
+PuntaWeb/main.m:4287:5: warning: ‘PuntaWebController’ may not respond to ‘-actionReload:’
+ 4287 |     else if ([actName isEqualToString: @"reload"]) [self actionReload: nil];
+      |     ^~~~
+PuntaWeb/main.m: In function ‘-[PuntaWebController controlTextDidChange:]’:
+PuntaWeb/main.m:4306:9: warning: ‘PuntaWebController’ may not respond to ‘-refreshHistoryFilter’
+ 4306 |         [self refreshHistoryFilter];
+      |         ^
+/tmp/tmp.9mw9sufBHY/Web: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=a5b3a4836f05acecf04fef3bc1ed7b55950c306e, for GNU/Linux 3.2.0, not stripped
+ 0x0000000000000001 (NEEDED)             Shared library: [libgnustep-gui.so.0.32]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgnustep-base.so.1.31]
+ 0x0000000000000001 (NEEDED)             Shared library: [libobjc.so.4]
+ 0x0000000000000001 (NEEDED)             Shared library: [libWPEWebKit-2.0.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libWPEBackend-fdo-1.0.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libwpe-1.0.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libwayland-server.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libglib-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgobject-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgio-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libEGL.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libGLESv2.so.2]
+ 0x0000000000000001 (NEEDED)             Shared library: [libX11.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libXext.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]

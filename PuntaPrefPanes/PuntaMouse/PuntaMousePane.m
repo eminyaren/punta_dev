@@ -1,4 +1,5 @@
 #import "../../PuntaKit/PuntaLocalize.h"
+#import "../../PuntaKit/PuntaSecurity.h"
 #import <AppKit/AppKit.h>
 #import <PreferencePanes/PreferencePanes.h>
 #import "../PuntaPrefIcon.h"
@@ -30,8 +31,28 @@
     int b3 = leftHand ? 1 : 3;
     int b4 = natural ? 5 : 4;
     int b5 = natural ? 4 : 5;
-    NSString *cmd = [NSString stringWithFormat:
-        @"xmodmap -e 'pointer = %d 2 %d %d %d' >/dev/null 2>&1", b1, b3, b4, b5];
+
+    /* Query actual button count from xmodmap -pp so mice with >5 buttons never fail with BadValue */
+    int nButtons = 5;
+    FILE *fp = popen("xmodmap -pp 2>/dev/null", "r");
+    if (fp) {
+        char line[256];
+        while (fgets(line, sizeof(line), fp)) {
+            int n = 0;
+            if (sscanf(line, "There are %d pointer buttons defined.", &n) == 1 && n >= 5 && n <= 32) {
+                nButtons = n;
+                break;
+            }
+        }
+        pclose(fp);
+    }
+
+    NSMutableString *mapStr = [NSMutableString stringWithFormat: @"%d 2 %d %d %d", b1, b3, b4, b5];
+    int bi;
+    for (bi = 6; bi <= nButtons; bi++) {
+        [mapStr appendFormat: @" %d", bi];
+    }
+    NSString *cmd = [NSString stringWithFormat: @"xmodmap -e 'pointer = %@' >/dev/null 2>&1", mapStr];
     system([cmd UTF8String]);
 }
 
@@ -133,6 +154,8 @@
     NSString *cmd = [NSString stringWithFormat:
         @"defaults write NSGlobalDomain PuntaDoubleClickMs -int %d >/dev/null 2>&1", ms];
     system([cmd UTF8String]);
+    NSString *rtPath = [puntaRuntimeDir() stringByAppendingPathComponent: @"double_click_ms"];
+    [[NSString stringWithFormat: @"%d\n", ms] writeToFile: rtPath atomically: YES encoding: NSUTF8StringEncoding error: NULL];
 }
 
 - (void) onPrimaryChanged: (id)sender

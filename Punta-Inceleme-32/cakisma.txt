@@ -1,0 +1,5 @@
+original
+existing
+original
+/tmp/tmp.X6imCNiI0a/Library/PuntaWeb.punta-backup-20261220-222313/cache/file
+cat: /tmp/tmp.X6imCNiI0a/Library/PuntaWeb.punta-backup-20261220-222313/data/link: No such file or directory

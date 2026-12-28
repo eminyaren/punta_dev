@@ -1788,38 +1788,8 @@ static void puntaSetBacklightPct(int pct)
     [self closeDropdownsFromLevel: 0];
     openTopIndex = -98;
 
-    int curVol = 75;
-    FILE *fp = popen("timeout 1 amixer get Master 2>/dev/null | grep -o '[0-9]*%' | head -n1 | tr -d '%'", "r");
-    if (fp) {
-        int v = 0;
-        if (fscanf(fp, "%d", &v) == 1 && v >= 0 && v <= 100) curVol = v;
-        pclose(fp);
-    }
-
     if (!volSinks) volSinks = [[NSMutableArray alloc] init];
-    [volSinks removeAllObjects];
-    NSMutableArray *sinkLabels = [NSMutableArray array];
-    NSString *defSink = @"";
-    FILE *dfp = popen("timeout 1 pactl get-default-sink 2>/dev/null", "r");
-    if (dfp) {
-        char dbuf[256];
-        if (fgets(dbuf, sizeof(dbuf), dfp)) {
-            defSink = [[NSString stringWithUTF8String: dbuf] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        }
-        pclose(dfp);
-    }
-    FILE *sfp = popen("timeout 1 pactl list short sinks 2>/dev/null | awk '{print $2}'", "r");
-    if (sfp) {
-        char sline[256];
-        while (fgets(sline, sizeof(sline), sfp)) {
-            NSString *sn = [[NSString stringWithUTF8String: sline] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            if ([sn length] > 0) {
-                [volSinks addObject: sn];
-                [sinkLabels addObject: ([sn length] > 26 ? [sn substringToIndex: 26] : sn)];
-            }
-        }
-        pclose(sfp);
-    }
+    int curVol = volSlider ? [volSlider intValue] : 75;
 
     NSRect sr = puntaLiveScreenFrame();
     CGFloat pw = 230.0, ph = 154.0;
@@ -1868,6 +1838,78 @@ static void puntaSetBacklightPct(int pct)
         [volWin setFrame: NSMakeRect(px, py, pw, ph) display: YES];
     }
 
+    if ([volOutPopup numberOfItems] == 0) {
+        [volOutPopup addItemWithTitle: PUNTAL(@"Default Output", @"Default Output")];
+        [volOutPopup setEnabled: NO];
+    }
+
+    [volSlider setIntValue: curVol];
+    [volLabel setStringValue: [NSString stringWithFormat: @"Volume: %d%%", curVol]];
+    [volMuteBtn setState: ([barView isMuted] ? NSOnState : NSOffState)];
+    [volWin makeKeyAndOrderFront: nil];
+
+    /* Query amixer / pactl asynchronously on a background thread so UI never freezes */
+    [NSThread detachNewThreadSelector: @selector(_bgRefreshVolumePopover:) toTarget: self withObject: nil];
+}
+
+- (void) _bgRefreshVolumePopover: (id)unused
+{
+    (void)unused;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    int curVol = -1;
+    FILE *fp = popen("timeout 1 amixer get Master 2>/dev/null | grep -o '[0-9]*%' | head -n1 | tr -d '%'", "r");
+    if (fp) {
+        int v = 0;
+        if (fscanf(fp, "%d", &v) == 1 && v >= 0 && v <= 100) curVol = v;
+        pclose(fp);
+    }
+
+    NSMutableArray *sinks = [NSMutableArray array];
+    NSMutableArray *sinkLabels = [NSMutableArray array];
+    NSString *defSink = @"";
+    FILE *dfp = popen("timeout 1 pactl get-default-sink 2>/dev/null", "r");
+    if (dfp) {
+        char dbuf[256];
+        if (fgets(dbuf, sizeof(dbuf), dfp)) {
+            defSink = [[NSString stringWithUTF8String: dbuf] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        }
+        pclose(dfp);
+    }
+    FILE *sfp = popen("timeout 1 pactl list short sinks 2>/dev/null | awk '{print $2}'", "r");
+    if (sfp) {
+        char sline[256];
+        while (fgets(sline, sizeof(sline), sfp)) {
+            NSString *sn = [[NSString stringWithUTF8String: sline] stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if ([sn length] > 0) {
+                [sinks addObject: sn];
+                [sinkLabels addObject: ([sn length] > 26 ? [sn substringToIndex: 26] : sn)];
+            }
+        }
+        pclose(sfp);
+    }
+
+    NSDictionary *res = [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithInt: curVol], @"vol",
+        sinks, @"sinks",
+        sinkLabels, @"labels",
+        defSink, @"defSink",
+        nil];
+    [self performSelectorOnMainThread: @selector(_applyVolumeRefreshDict:) withObject: res waitUntilDone: NO];
+    [pool release];
+}
+
+- (void) _applyVolumeRefreshDict: (NSDictionary *)res
+{
+    if (!res || !volWin) return;
+    int curVol = [[res objectForKey: @"vol"] intValue];
+    NSArray *sinks = [res objectForKey: @"sinks"];
+    NSArray *sinkLabels = [res objectForKey: @"labels"];
+    NSString *defSink = [res objectForKey: @"defSink"] ?: @"";
+
+    if (!volSinks) volSinks = [[NSMutableArray alloc] init];
+    [volSinks removeAllObjects];
+    if (sinks) [volSinks addObjectsFromArray: sinks];
+
     [volOutPopup removeAllItems];
     if ([sinkLabels count] == 0) {
         [volOutPopup addItemWithTitle: PUNTAL(@"Default Output", @"Default Output")];
@@ -1882,11 +1924,15 @@ static void puntaSetBacklightPct(int pct)
         }
         [volOutPopup selectItemAtIndex: selIdx];
     }
-
-    [volSlider setIntValue: curVol];
-    [volLabel setStringValue: [NSString stringWithFormat: @"Volume: %d%%", curVol]];
-    [volMuteBtn setState: ([barView isMuted] ? NSOnState : NSOffState)];
-    [volWin makeKeyAndOrderFront: nil];
+    if (curVol >= 0 && curVol <= 100) {
+        NSEvent *curEv = [NSApp currentEvent];
+        NSEventType et = curEv ? [curEv type] : 0;
+        BOOL userDragging = (et == NSLeftMouseDown || et == NSLeftMouseDragged);
+        if (!userDragging) {
+            [volSlider setIntValue: curVol];
+            [volLabel setStringValue: [NSString stringWithFormat: @"Volume: %d%%", curVol]];
+        }
+    }
 }
 
 - (oneway void) registerStatusItem: (bycopy NSString *)itemId
@@ -2154,8 +2200,27 @@ static void puntaSetBacklightPct(int pct)
         [self closeDropdownsFromLevel: 0];
         return;
     }
+    NSMutableArray *initItems = [NSMutableArray arrayWithObjects:
+        [NSDictionary dictionaryWithObjectsAndKeys: @"Checking network...", @"title", [NSNumber numberWithBool: NO], @"enabled", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys: @"Network Settings...", @"title", [NSNumber numberWithBool: YES], @"enabled", @"openSettingsNetwork", @"sysAction", nil],
+        nil];
+    NSRect sr = puntaLiveScreenFrame();
+    [self openDropdownWithItems: initItems
+                       basePath: nil
+                      atTopLeft: NSMakePoint(x, NSMaxY(sr) - BAR_HEIGHT)
+                          level: 0];
+    openTopIndex = -97;
+    [NSThread detachNewThreadSelector: @selector(_bgRefreshNetworkMenuAtXNum:)
+                             toTarget: self
+                           withObject: [NSNumber numberWithDouble: (double)x]];
+}
+
+- (void) _bgRefreshNetworkMenuAtXNum: (NSNumber *)xNum
+{
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     NSMutableArray *items = [NSMutableArray array];
-    FILE *fp = popen("ip -br addr 2>/dev/null | awk '$1 != \"lo\" {print $1\": \"$2\" \"$3}'", "r");
+    FILE *fp = popen("timeout 1 ip -br addr 2>/dev/null | awk '$1 != \"lo\" {print $1\": \"$2\" \"$3}'", "r");
     BOOL anyIface = NO;
     if (fp) {
         char line[256];
@@ -2177,7 +2242,7 @@ static void puntaSetBacklightPct(int pct)
             [NSNumber numberWithBool: NO], @"enabled", nil]];
     }
 
-    /* Wi-Fi ağları (nmcli varsa, tarama beklemeden önbellekten ve 1sn zaman aşımıyla) */
+    /* Wi-Fi ağları (nmcli varsa, tarama beklemeden önbellekten ve 1sn zaman aşımıyla; ':' içeren SSID destekli) */
     FILE *wfp = popen("timeout 1 nmcli -t -f IN-USE,SSID,SIGNAL dev wifi list --rescan no 2>/dev/null | head -n 6", "r");
     if (wfp) {
         char wline[256];
@@ -2186,20 +2251,25 @@ static void puntaSetBacklightPct(int pct)
             size_t len = strlen(wline);
             if (len > 0 && wline[len - 1] == '\n') wline[len - 1] = '\0';
             NSString *ws = [NSString stringWithUTF8String: wline];
-            NSArray *cols = [ws componentsSeparatedByString: @":"];
-            if ([cols count] >= 3 && [[cols objectAtIndex: 1] length] > 0) {
-                if (!addedHeader) {
-                    [items addObject: [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil]];
-                    addedHeader = YES;
+            NSRange firstCol = [ws rangeOfString: @":"];
+            NSRange lastCol  = [ws rangeOfString: @":" options: NSBackwardsSearch];
+            if (firstCol.location != NSNotFound && lastCol.location != NSNotFound && lastCol.location > firstCol.location) {
+                NSString *inUseStr = [ws substringToIndex: firstCol.location];
+                NSString *rawSsid  = [ws substringWithRange: NSMakeRange(firstCol.location + 1, lastCol.location - firstCol.location - 1)];
+                NSString *ssid     = [rawSsid stringByReplacingOccurrencesOfString: @"\\:" withString: @":"];
+                NSString *sig      = [ws substringFromIndex: lastCol.location + 1];
+                if ([ssid length] > 0) {
+                    if (!addedHeader) {
+                        [items addObject: [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil]];
+                        addedHeader = YES;
+                    }
+                    BOOL inUse = [inUseStr isEqualToString: @"*"];
+                    NSString *ttl = [NSString stringWithFormat: @"%@%@ (%@%%)", inUse ? @"✓ " : @"   ", ssid, sig];
+                    [items addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                        ttl, @"title",
+                        [NSNumber numberWithBool: YES], @"enabled",
+                        [@"wifi:" stringByAppendingString: ssid], @"sysAction", nil]];
                 }
-                BOOL inUse = [[cols objectAtIndex: 0] isEqualToString: @"*"];
-                NSString *ssid = [cols objectAtIndex: 1];
-                NSString *sig  = [cols objectAtIndex: 2];
-                NSString *ttl  = [NSString stringWithFormat: @"%@%@ (%@%%)", inUse ? @"✓ " : @"   ", ssid, sig];
-                [items addObject: [NSDictionary dictionaryWithObjectsAndKeys:
-                    ttl, @"title",
-                    [NSNumber numberWithBool: YES], @"enabled",
-                    [@"wifi:" stringByAppendingString: ssid], @"sysAction", nil]];
             }
         }
         pclose(wfp);
@@ -2225,6 +2295,21 @@ static void puntaSetBacklightPct(int pct)
 
     [items addObject: [NSDictionary dictionaryWithObjectsAndKeys: [NSNumber numberWithBool: YES], @"separator", nil]];
     [items addObject: [NSDictionary dictionaryWithObjectsAndKeys: @"Network Settings...", @"title", [NSNumber numberWithBool: YES], @"enabled", @"openSettingsNetwork", @"sysAction", nil]];
+
+    NSDictionary *payload = [NSDictionary dictionaryWithObjectsAndKeys:
+        items, @"items",
+        (xNum ? xNum : [NSNumber numberWithDouble: 0.0]), @"x",
+        nil];
+    [self performSelectorOnMainThread: @selector(_applyNetworkMenuDict:) withObject: payload waitUntilDone: NO];
+    [pool release];
+}
+
+- (void) _applyNetworkMenuDict: (NSDictionary *)payload
+{
+    if (openTopIndex != -97 || !payload) return;
+    NSArray *items = [payload objectForKey: @"items"];
+    CGFloat x = (CGFloat)[[payload objectForKey: @"x"] doubleValue];
+    if (!items || [items count] == 0) return;
     NSRect sr = puntaLiveScreenFrame();
     [self openDropdownWithItems: items
                        basePath: nil
@@ -2514,14 +2599,17 @@ static void puntaSetBacklightPct(int pct)
                     bitsPerPixel: 32] autorelease];
 
     unsigned char *dst = [rep bitmapData];
+    unsigned long rm = img->red_mask   ? img->red_mask   : 0x00FF0000UL;
+    unsigned long gm = img->green_mask ? img->green_mask : 0x0000FF00UL;
+    unsigned long bm = img->blue_mask  ? img->blue_mask  : 0x000000FFUL;
     int x, y;
     for (y = 0; y < h; y++) {
         for (x = 0; x < w; x++) {
             unsigned long px = XGetPixel(img, x, y);
             unsigned char *d = dst + (y * w + x) * 4;
-            d[0] = (unsigned char)((px >> 16) & 0xFF);
-            d[1] = (unsigned char)((px >> 8) & 0xFF);
-            d[2] = (unsigned char)(px & 0xFF);
+            d[0] = puntaXMaskExtract8(px, rm);
+            d[1] = puntaXMaskExtract8(px, gm);
+            d[2] = puntaXMaskExtract8(px, bm);
             d[3] = 255;
         }
     }
@@ -2538,20 +2626,18 @@ static void puntaSetBacklightPct(int pct)
     char fname[128];
     strftime(fname, sizeof(fname), "Screenshot_%Y%m%d_%H%M%S.png", tm_info);
 
-    NSString *desk = [NSHomeDirectory() stringByAppendingPathComponent: @"Desktop"];
-    [[NSFileManager defaultManager] createDirectoryAtPath: desk
+    /* Stage capture in temporary session directory instead of cluttering Desktop;
+     * Screenshot.app will only save to Desktop when the user clicks Save. */
+    NSString *capDir = [puntaRuntimeDir() stringByAppendingPathComponent: @"captures"];
+    [[NSFileManager defaultManager] createDirectoryAtPath: capDir
                               withIntermediateDirectories: YES
                                                attributes: nil
                                                     error: NULL];
-    NSString *outPath = [desk stringByAppendingPathComponent: [NSString stringWithUTF8String: fname]];
+    NSString *outPath = [capDir stringByAppendingPathComponent: [NSString stringWithUTF8String: fname]];
     NSData *png = [rep representationUsingType: NSPNGFileType properties: nil];
     if (png && [png writeToFile: outPath atomically: YES]) {
-        [[NSDistributedNotificationCenter defaultCenter]
-            postNotificationName: @"PuntaDesktopReload" object: nil];
-        [self showToastTitle: @"Screenshot Saved"
-                     message: [NSString stringWithUTF8String: fname]];
         [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp"
-                                 arguments: [NSArray arrayWithObjects: @"Screenshot", outPath, nil]];
+                                 arguments: [NSArray arrayWithObjects: @"Screenshot", @"--captured", outPath, nil]];
     }
 }
 
@@ -2691,14 +2777,17 @@ static void puntaSetBacklightPct(int pct)
                                  bytesPerRow: rw * 4
                                 bitsPerPixel: 32] autorelease];
                 unsigned char *dst = [rep bitmapData];
+                unsigned long rm = img->red_mask   ? img->red_mask   : 0x00FF0000UL;
+                unsigned long gm = img->green_mask ? img->green_mask : 0x0000FF00UL;
+                unsigned long bm = img->blue_mask  ? img->blue_mask  : 0x000000FFUL;
                 int x, y;
                 for (y = 0; y < rh; y++) {
                     for (x = 0; x < rw; x++) {
                         unsigned long px = XGetPixel(img, x, y);
                         unsigned char *d = dst + (y * rw + x) * 4;
-                        d[0] = (unsigned char)((px >> 16) & 0xFF);
-                        d[1] = (unsigned char)((px >> 8) & 0xFF);
-                        d[2] = (unsigned char)(px & 0xFF);
+                        d[0] = puntaXMaskExtract8(px, rm);
+                        d[1] = puntaXMaskExtract8(px, gm);
+                        d[2] = puntaXMaskExtract8(px, bm);
                         d[3] = 255;
                     }
                 }
@@ -3750,13 +3839,12 @@ static int gActiveToastCount = 0;
 
 - (void) _onScreenResized: (NSNotification *)notif
 {
-    NSString *mode = [notif object];
-    int nw = 0, nh = 0;
-    if (mode && sscanf([mode UTF8String], "%dx%d", &nw, &nh) == 2 && nw > 300 && nh > 200) {
-        [self closeDropdownsFromLevel: 0];
-        NSRect sr = puntaLiveScreenFrame();
-        [barWin setFrame: NSMakeRect(0.0, NSMaxY(sr) - BAR_HEIGHT, (CGFloat)nw, BAR_HEIGHT) display: YES];
-        [barView setFrame: NSMakeRect(0.0, 0.0, (CGFloat)nw, BAR_HEIGHT)];
+    (void)notif;
+    [self closeDropdownsFromLevel: 0];
+    NSRect sr = puntaLiveScreenFrame();
+    if (sr.size.width > 300.0 && sr.size.height > 200.0) {
+        [barWin setFrame: NSMakeRect(sr.origin.x, NSMaxY(sr) - BAR_HEIGHT, sr.size.width, BAR_HEIGHT) display: YES];
+        [barView setFrame: NSMakeRect(0.0, 0.0, sr.size.width, BAR_HEIGHT)];
         [barView setNeedsDisplay: YES];
         [barWin orderFrontRegardless];
     }

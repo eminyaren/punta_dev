@@ -1,0 +1,10 @@
+80b01ad26b6c0dcff08c2a1b55b5e9cbf27a6df84f7ad92830be7599f87ade81  -
+80b01ad26b6c0dcff08c2a1b55b5e9cbf27a6df84f7ad92830be7599f87ade81  iso/work/chroot/usr/lib/x86_64-linux-gnu/libWPEWebKit-2.0.so.1.5.8
+4d6805c691b421d0c6583947d9b3f9302821cec873b1782898f5c879f00d0b7f  /tmp/tmp.hXx5VB0kO9/Web
+/usr/local/bin/punta-web-diag
+_queueFullscreenChange:
+-[PuntaWebView _queueFullscreenChange:]
+545b130b5d3e64d1643bcadc66d7e817c541289cd9018676374f6997d4355709  /tmp/tmp.7ItmSLBpcs/Web
+/usr/local/bin/punta-web-diag
+va%svp9dec:MAX,va%sh264dec:MAX,vavp9dec:NONE,vah264dec:NONE,vaapidecodebin:NONE,vaav1dec:NONE,av1dec:NONE,dav1ddec:NONE
+_queueFullscreenChange:

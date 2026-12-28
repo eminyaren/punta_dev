@@ -1,0 +1,3 @@
+Both make-current probes fail: EGL init result=1, useEGL=1, renderer queries=0, WPE EGL init calls=1
+Software renderer detected: EGL init result=0, useEGL=0
+WPE EGL initialization fails: EGL init result=0, useEGL=0

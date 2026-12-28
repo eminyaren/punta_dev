@@ -1,0 +1,15 @@
+MATCH Applications/Notes.app/Notes
+MATCH Applications/Web.app/Web
+MATCH Library/CoreServices/Dock.app/Dock
+MATCH usr/local/lib/GNUstep/Themes/Punta.theme/Punta
+MATCH usr/bin/gst-inspect-1.0
+MATCH usr/bin/vainfo
+MATCH usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstva.so
+MATCH usr/local/bin/punta-web-diag
+FS tick=%d fs=%d mode=%s size=%dx%d recv=%llu egl=%llu ack=%llu
+_completePendingFullscreenAckForGen:
+handoff_%@
+_drainPendingOpenRequestsWithFallback:
+/proc/%d/stat
+PuntaNewWindow
+a76519c6878a63d43a9ced48e46ef014b75712bc203e705fe070898978d9348d  punta-os-live-amd64.iso

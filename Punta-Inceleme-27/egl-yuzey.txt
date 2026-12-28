@@ -1,0 +1,2 @@
+EGL window surface creation fails: useEGL=1, surface ready=0
+Shader/resource initialization fails: useEGL=1, surface ready=1, initialization attempts after two layouts=1

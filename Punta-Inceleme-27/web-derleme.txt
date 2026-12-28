@@ -1,0 +1,80 @@
+make: Entering directory '/tmp/build/PuntaWeb'
+This is gnustep-make 2.9.3. Type 'make print-gnustep-make-help' for help.
+Running in gnustep-make version 2 strict mode.
+Making all for app Web...
+ Creating Web.app/....
+ Compiling file main.m ...
+main.m: In function ‘on_find_counted’:
+main.m:878:5: warning: ‘PuntaWebView’ may not respond to ‘-notifyFindMatches:’
+  878 |     if (view) [view notifyFindMatches: (int)match_count];
+      |     ^~
+main.m:878:5: warning: (messages without a matching method signature will be assumed to return ‘id’ and accept ‘...’ as arguments)
+main.m: In function ‘on_find_failed’:
+main.m:885:5: warning: ‘PuntaWebView’ may not respond to ‘-notifyFindMatches:’
+  885 |     if (view) [view notifyFindMatches: 0];
+      |     ^~
+main.m: In function ‘-[PuntaWebView findText:]’:
+main.m:1637:9: warning: ‘PuntaWebView’ may not respond to ‘-notifyFindMatches:’
+ 1637 |         [self notifyFindMatches: 0];
+      |         ^
+main.m: In function ‘-[PuntaWebController recordHistoryURL:title:]’:
+main.m:3077:5: warning: ‘PuntaWebController’ may not respond to ‘-rebuildHistoryMenu’
+ 3077 |     [self rebuildHistoryMenu];
+      |     ^
+main.m:3078:5: warning: ‘PuntaWebController’ may not respond to ‘-refreshHistoryFilter’
+ 3078 |     if (historyWin && [historyWin isVisible]) [self refreshHistoryFilter];
+      |     ^~
+main.m: In function ‘-[PuntaWebController popoverOpenDownloadsFolder]’:
+main.m:3706:5: warning: ‘PuntaWebController’ may not respond to ‘-actionRevealDownloadsDir:’
+ 3706 |     [self actionRevealDownloadsDir: nil];
+      |     ^
+main.m: In function ‘-[PuntaWebController popoverRevealDownloadAtIndex:]’:
+main.m:3721:9: warning: ‘PuntaWebController’ may not respond to ‘-actionRevealDownloadsDir:’
+ 3721 |         [self actionRevealDownloadsDir: nil];
+      |         ^
+main.m: In function ‘-[PuntaWebController popoverShowAllDownloads]’:
+main.m:3732:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowDownloads:’
+ 3732 |     [self actionShowDownloads: nil];
+      |     ^
+main.m: In function ‘-[PuntaWebController webViewShortcutAction:arg:]’:
+main.m:3851:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowFind:’
+ 3851 |     if ([actName isEqualToString: @"find"]) [self actionShowFind: nil];
+      |     ^~
+main.m:3852:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowHistory:’
+ 3852 |     else if ([actName isEqualToString: @"history"]) [self actionShowHistory: nil];
+      |     ^~~~
+main.m:3853:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowDownloads:’
+ 3853 |     else if ([actName isEqualToString: @"downloads"]) [self actionShowDownloads: nil];
+      |     ^~~~
+main.m:3854:5: warning: ‘PuntaWebController’ may not respond to ‘-actionViewSource:’
+ 3854 |     else if ([actName isEqualToString: @"source"]) [self actionViewSource: nil];
+      |     ^~~~
+main.m:3855:5: warning: ‘PuntaWebController’ may not respond to ‘-actionSavePage:’
+ 3855 |     else if ([actName isEqualToString: @"save"]) [self actionSavePage: nil];
+      |     ^~~~
+main.m:3856:5: warning: ‘PuntaWebController’ may not respond to ‘-actionPrintPage:’
+ 3856 |     else if ([actName isEqualToString: @"print"]) [self actionPrintPage: nil];
+      |     ^~~~
+main.m:3857:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowConsole:’
+ 3857 |     else if ([actName isEqualToString: @"console"]) [self actionShowConsole: nil];
+      |     ^~~~
+main.m:3858:5: warning: ‘PuntaWebController’ may not respond to ‘-actionReopenClosedTab:’
+ 3858 |     else if ([actName isEqualToString: @"reopenTab"]) [self actionReopenClosedTab: nil];
+      |     ^~~~
+main.m:3859:5: warning: ‘PuntaWebController’ may not respond to ‘-actionNewPrivateTab:’
+ 3859 |     else if ([actName isEqualToString: @"privateTab"]) [self actionNewPrivateTab: nil];
+      |     ^~~~
+main.m:3860:5: warning: ‘PuntaWebController’ may not respond to ‘-actionReload:’
+ 3860 |     else if ([actName isEqualToString: @"reload"]) [self actionReload: nil];
+      |     ^~~~
+main.m: In function ‘-[PuntaWebController controlTextDidChange:]’:
+main.m:3879:9: warning: ‘PuntaWebController’ may not respond to ‘-refreshHistoryFilter’
+ 3879 |         [self refreshHistoryFilter];
+      |         ^
+ Linking app Web ...
+ Creating Web.app/Resources...
+ Creating stamp file...
+ Creating Web.app/Resources/Info-gnustep.plist...
+ Creating Web.app/Resources/Web.desktop...
+ Copying resources into the app wrapper...
+make: Leaving directory '/tmp/build/PuntaWeb'

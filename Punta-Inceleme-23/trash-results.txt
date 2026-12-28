@@ -1,0 +1,5 @@
+PASS nested item cannot consume same-name top-level metadata
+PASS top-level item restores to recorded destination
+PASS missing external metadata cannot consume home metadata
+PASS failed empty operation keeps metadata and reports failure
+PASS successful empty operation clears item and its metadata

@@ -1,0 +1,23 @@
+BIOS | 440cfec ISO | yalnızca ön kontrol
+NAME    SIZE TYPE FSTYPE   MOUNTPOINTS
+fd0       4K disk          
+loop0 779.2M loop squashfs /run/live/rootfs/filesystem.squashfs
+sr0   933.8M rom  iso9660  /run/live/medium
+zram0   1.5G disk swap     [SWAP]
+vda      32G disk          
+/dev/sr0
+BIOS
+9361bd6c6f514ec4ae7ff07b458718f2
+4694835fa5b2c08bc9fc04658fefad83bb8c1e78a7f1e948f9848be5dd27fe43  /usr/local/sbin/punta-install-backend
+
+UEFI | 440cfec ISO | yalnızca ön kontrol
+NAME    SIZE TYPE FSTYPE   MOUNTPOINTS
+fd0       4K disk          
+loop0 779.2M loop squashfs /run/live/rootfs/filesystem.squashfs
+sr0   933.8M rom  iso9660  /run/live/medium
+zram0   1.5G disk swap     [SWAP]
+vda      32G disk          
+/dev/sr0
+UEFI
+541eac9078b2488eb4b3afc14deafed0
+4694835fa5b2c08bc9fc04658fefad83bb8c1e78a7f1e948f9848be5dd27fe43  /usr/local/sbin/punta-install-backend

@@ -622,122 +622,13 @@ static BOOL puntaEjectMountPath(NSString *p)
 
 static BOOL puntaHasExternalTargetAtScreenPoint(NSPoint sp)
 {
-    NSString *dpath = [puntaRuntimeDir() stringByAppendingPathComponent: @"dock_rect"];
-    NSString *dstr = [NSString stringWithContentsOfFile: dpath encoding: NSUTF8StringEncoding error: nil];
-    if (dstr) {
-        float dx = 0, dy = 0, dw = 0, dh = 0;
-        if (sscanf([dstr UTF8String], "%f %f %f %f", &dx, &dy, &dw, &dh) == 4 &&
-            NSPointInRect(sp, NSMakeRect(dx, dy, dw, dh))) {
-            return YES;
-        }
-    }
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *prefix = [NSString stringWithFormat: @"punta_win_%d_", (int)getuid()];
-    NSArray *tmpFiles = [fm directoryContentsAtPath: @"/tmp"];
-    NSUInteger i;
-    for (i = 0; i < [tmpFiles count]; i++) {
-        NSString *fn = [tmpFiles objectAtIndex: i];
-        if (![fn hasPrefix: prefix] || ![fn hasSuffix: @".plist"]) continue;
-        NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile: [@"/tmp" stringByAppendingPathComponent: fn]];
-        NSArray *rects = [info objectForKey: @"rects"];
-        NSUInteger ri;
-        for (ri = 0; ri < [rects count]; ri++) {
-            NSDictionary *rd = [rects objectAtIndex: ri];
-            NSRect wr = NSMakeRect([[rd objectForKey: @"x"] doubleValue],
-                                   [[rd objectForKey: @"y"] doubleValue],
-                                   [[rd objectForKey: @"w"] doubleValue],
-                                   [[rd objectForKey: @"h"] doubleValue]);
-            if (NSPointInRect(sp, wr)) return YES;
-        }
-    }
-    return NO;
+    return puntaHasExternalDropTargetAtPoint(sp);
 }
 
 static BOOL puntaHandleExternalTargetDrop(NSArray *srcPaths, BOOL isDisk, NSPoint sp)
 {
-    if (!srcPaths || [srcPaths count] == 0) return NO;
-    NSFileManager *fm = [NSFileManager defaultManager];
-
-    /* 1. Dock ikonları üzerine bırakıldı mı? */
-    NSString *ipath = [puntaRuntimeDir() stringByAppendingPathComponent: @"dock_items.plist"];
-    NSArray *dockItems = [NSArray arrayWithContentsOfFile: ipath];
-    NSUInteger di;
-    for (di = 0; di < [dockItems count]; di++) {
-        NSDictionary *it = [dockItems objectAtIndex: di];
-        NSRect ir = NSMakeRect([[it objectForKey: @"x"] doubleValue],
-                               [[it objectForKey: @"y"] doubleValue],
-                               [[it objectForKey: @"w"] doubleValue],
-                               [[it objectForKey: @"h"] doubleValue]);
-        if (!NSPointInRect(sp, ir)) continue;
-
-        if ([[it objectForKey: @"isTrash"] boolValue]) {
-            if (isDisk) {
-                return puntaEjectMountPath([srcPaths objectAtIndex: 0]);
-            }
-            BOOL anyMoved = NO;
-            NSUInteger pi;
-            for (pi = 0; pi < [srcPaths count]; pi++) {
-                if (puntaMoveToTrashPath([srcPaths objectAtIndex: pi])) {
-                    anyMoved = YES;
-                }
-            }
-            return anyMoved;
-        }
-
-        NSString *appName = [it objectForKey: @"appName"];
-        if (appName && [appName length] > 0) {
-            NSMutableArray *args = [NSMutableArray arrayWithObject: appName];
-            [args addObjectsFromArray: srcPaths];
-            [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp" arguments: args];
-            return YES;
-        }
-    }
-
-    /* 2. Dock boş alanına .app sürüklenerek sabitleniyor mu? */
-    NSString *dpath = [puntaRuntimeDir() stringByAppendingPathComponent: @"dock_rect"];
-    NSString *dstr = [NSString stringWithContentsOfFile: dpath encoding: NSUTF8StringEncoding error: nil];
-    if (dstr) {
-        float dx = 0, dy = 0, dw = 0, dh = 0;
-        if (sscanf([dstr UTF8String], "%f %f %f %f", &dx, &dy, &dw, &dh) == 4 &&
-            NSPointInRect(sp, NSMakeRect(dx, dy, dw, dh))) {
-            NSString *first = [srcPaths objectAtIndex: 0];
-            if ([first hasSuffix: @".app"]) {
-                [[NSDistributedNotificationCenter defaultCenter]
-                    postNotificationName: @"PuntaDockPinApp"
-                                  object: first];
-                return YES;
-            }
-        }
-    }
-
-    /* 3. Açık harici uygulama penceresi üzerine bırakıldı mı? */
-    if (!isDisk) {
-        NSString *prefix = [NSString stringWithFormat: @"punta_win_%d_", (int)getuid()];
-        NSArray *tmpFiles = [fm directoryContentsAtPath: @"/tmp"];
-        NSUInteger i;
-        for (i = 0; i < [tmpFiles count]; i++) {
-            NSString *fn = [tmpFiles objectAtIndex: i];
-            if (![fn hasPrefix: prefix] || ![fn hasSuffix: @".plist"]) continue;
-            NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile: [@"/tmp" stringByAppendingPathComponent: fn]];
-            NSArray *rects = [info objectForKey: @"rects"];
-            NSUInteger ri;
-            for (ri = 0; ri < [rects count]; ri++) {
-                NSDictionary *rd = [rects objectAtIndex: ri];
-                NSRect wr = NSMakeRect([[rd objectForKey: @"x"] doubleValue],
-                                       [[rd objectForKey: @"y"] doubleValue],
-                                       [[rd objectForKey: @"w"] doubleValue],
-                                       [[rd objectForKey: @"h"] doubleValue]);
-                if (NSPointInRect(sp, wr)) {
-                    NSString *pidStr = [NSString stringWithFormat: @"%d", [[info objectForKey: @"pid"] intValue]];
-                    [[NSDistributedNotificationCenter defaultCenter]
-                        postNotificationName: @"PuntaGlobalDropFiles"
-                                      object: pidStr
-                                    userInfo: [NSDictionary dictionaryWithObject: srcPaths forKey: @"paths"]];
-                    return YES;
-                }
-            }
-        }
-    }
+    if (puntaHandleDockDropAtScreenPoint(srcPaths, isDisk, sp, puntaEjectMountPath)) return YES;
+    if (!isDisk && puntaHandleExternalAppDropAtScreenPoint(srcPaths, sp)) return YES;
     return NO;
 }
 
@@ -764,6 +655,7 @@ static void puntaUpdateDragGhost(NSDictionary *entry, NSPoint sp)
     [gDragGhostView setEntry: entry];
     [gDragGhostWin setFrameOrigin: NSMakePoint(sp.x - 48.0, sp.y - 48.0)];
     [gDragGhostWin orderFrontRegardless];
+    puntaRegisterDragGhostWindow(gDragGhostWin);
 }
 
 static void puntaHideDragGhost(void)
@@ -1129,7 +1021,7 @@ static void puntaHideDragGhost(void)
 @end
 
 @implementation PuntaDesktopWindow
-- (BOOL) canBecomeKeyWindow  { return NO; }
+- (BOOL) canBecomeKeyWindow  { return YES; }
 - (BOOL) canBecomeMainWindow { return NO; }
 - (NSRect) constrainFrameRect: (NSRect)frameRect toScreen: (NSScreen *)screen
 {
@@ -1801,12 +1693,15 @@ static void closePuntaMenusDirect(void)
         postNotificationName: @"PuntaCloseAllMenus"
                       object: @"PuntaDesktop"];
     closePuntaMenusDirect();
+    gPuntaDesktopFocused = YES;
+    puntaActivateX11Window([self window]);
+    [[self window] makeKeyWindow];
+    [[self window] makeFirstResponder: self];
+    [[self window] orderBack: nil];
     id theme = [GSTheme theme];
     if ([theme respondsToSelector: @selector(exportCurrentMenu)]) {
         [theme performSelector: @selector(exportCurrentMenu)];
     }
-    gPuntaDesktopFocused = YES;
-    [[self window] orderBack: nil];
 
     NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
     NSRect dirtyDown = NSZeroRect;
@@ -1854,7 +1749,7 @@ static void closePuntaMenusDirect(void)
 
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     BOOL isDbl = ([ev clickCount] >= 2) ||
-                 (selectedIdx >= 0 && selectedIdx == lastClickIdx && (now - lastClickTime) < 0.75);
+                 (selectedIdx >= 0 && selectedIdx == lastClickIdx && (now - lastClickTime) < puntaDoubleClickInterval());
     lastClickIdx = selectedIdx;
     lastClickTime = now;
 
@@ -1897,23 +1792,14 @@ static void closePuntaMenusDirect(void)
     isDraggingIcon = YES;
     NSMutableDictionary *it = [deskItems objectAtIndex: (NSUInteger)selectedIdx];
     NSString *dragKind = [it objectForKey: @"kind"];
-    NSPoint sp = [[self window] convertBaseToScreen: [ev locationInWindow]];
+    NSPoint sp = [NSEvent mouseLocation];
 
     BOOL isDisk = (([dragKind isEqualToString: @"disk"] || [dragKind isEqualToString: @"share"]) &&
                    ![[it objectForKey: @"path"] isEqualToString: @"/"]);
-    BOOL overExternal = puntaHasExternalTargetAtScreenPoint(sp);
+    BOOL overExternal = puntaHasExternalDropTargetAtPoint(sp);
     if (!overExternal && ([dragKind isEqualToString: @"file"] || [dragKind isEqualToString: @"folder"])) {
-        NSArray *wins = [NSApp windows];
-        NSUInteger wi;
-        for (wi = 0; wi < [wins count]; wi++) {
-            NSWindow *fw = [wins objectAtIndex: wi];
-            if (fw != [self window] && [fw isVisible] && NSPointInRect(sp, [fw frame])) {
-                id del = [fw delegate];
-                if (del && [del respondsToSelector: @selector(currentDirectoryPath)]) {
-                    overExternal = YES;
-                    break;
-                }
-            }
+        if (puntaFindInProcessDirectoryWindowAtPoint(sp, [self window]) != nil) {
+            overExternal = YES;
         }
     }
 
@@ -2122,7 +2008,7 @@ static void closePuntaMenusDirect(void)
     NSMutableDictionary *it = [deskItems objectAtIndex: (NSUInteger)selectedIdx];
     NSString *kind = [it objectForKey: @"kind"];
     NSString *src = [it objectForKey: @"path"];
-    NSPoint sp = [[self window] convertBaseToScreen: [ev locationInWindow]];
+    NSPoint sp = [NSEvent mouseLocation];
 
     BOOL isDisk = (([kind isEqualToString: @"disk"] || [kind isEqualToString: @"share"]) &&
                    src && ![src isEqualToString: @"/"]);
@@ -2145,32 +2031,31 @@ static void closePuntaMenusDirect(void)
         }
         if ([dragPaths count] == 0) [dragPaths addObject: src];
 
-        /* 0. Dock (Çöp / Uygulama / Pin) veya açık uygulama penceresi üzerine bırakıldı mı? */
-        if (puntaHandleExternalTargetDrop(dragPaths, isDisk, sp)) {
+        /* 0. Dock (Çöp / Uygulama / Pin) üzerine bırakıldı mı? */
+        if (puntaHandleDockDropAtScreenPoint(dragPaths, isDisk, sp, puntaEjectMountPath)) {
             [self reloadDesktopItems];
             return;
         }
 
-        /* 1. Açık Finder penceresine bırakıldı mı? */
+        /* 1. Önce Z-sırasına göre en üstteki harici uygulama penceresini kontrol et */
+        if (!isDisk && puntaHandleExternalAppDropAtScreenPoint(dragPaths, sp)) {
+            [self reloadDesktopItems];
+            return;
+        }
+
+        /* 1.5. Açık Finder penceresine (USB disk / klasör penceresi) bırakıldı mı? */
         PuntaTransferMode tMode = puntaTransferModeFromEvent(ev);
         if (!isDisk) {
-            NSArray *wins = [NSApp windows];
-            NSUInteger wi;
-            for (wi = 0; wi < [wins count]; wi++) {
-                NSWindow *fw = [wins objectAtIndex: wi];
-                if (fw != [self window] && [fw isVisible] && NSPointInRect(sp, [fw frame])) {
-                    id del = [fw delegate];
-                    if (del && [del respondsToSelector: @selector(currentDirectoryPath)]) {
-                        NSString *dstDir = [del currentDirectoryPath];
-                        PuntaTransferMode tMode = puntaTransferModeFromEvent(ev);
-                        BOOL didCopy = NO;
-                        BOOL anyOk = puntaTransferPathsToDirWithMode(dragPaths, dstDir, tMode, &didCopy);
-                        if (anyOk) {
-                            [del reloadCurrentDirectory];
-                            [self reloadDesktopItems];
-                            return;
-                        }
-                    }
+            NSWindow *fw = puntaFindInProcessDirectoryWindowAtPoint(sp, [self window]);
+            if (fw) {
+                id del = [fw delegate];
+                NSString *dstDir = [del currentDirectoryPath];
+                BOOL didCopy = NO;
+                BOOL anyOk = puntaTransferPathsToDirWithMode(dragPaths, dstDir, tMode, &didCopy);
+                if (anyOk) {
+                    [del reloadCurrentDirectory];
+                    [self reloadDesktopItems];
+                    return;
                 }
             }
         }
@@ -2351,7 +2236,14 @@ static void closePuntaMenusDirect(void)
 {
     closePuntaMenusDirect();
     gPuntaDesktopFocused = YES;
+    puntaActivateX11Window([self window]);
+    [[self window] makeKeyWindow];
+    [[self window] makeFirstResponder: self];
     [[self window] orderBack: nil];
+    id theme = [GSTheme theme];
+    if ([theme respondsToSelector: @selector(exportCurrentMenu)]) {
+        [theme performSelector: @selector(exportCurrentMenu)];
+    }
     NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
     selectedIdx = [self itemIndexAtPoint: pt];
     if (selectedIdx < 0 || ![selectedIndices containsIndex: (NSUInteger)selectedIdx]) {
@@ -2400,6 +2292,9 @@ static void closePuntaMenusDirect(void)
             [[m addItemWithTitle: PUNTAL(@"Duplicate", @"Duplicate") action: @selector(onCtxDuplicate:) keyEquivalent: @""] setTarget: self];
             [[m addItemWithTitle: PUNTAL(@"Make Symlink", @"Make Symlink") action: @selector(onCtxMakeSymlink:) keyEquivalent: @""] setTarget: self];
             [[m addItemWithTitle: PUNTAL(@"Rename...", @"Rename...") action: @selector(onCtxRename:) keyEquivalent: @""] setTarget: self];
+            if ([kind isEqualToString: @"file"] && puntaIsArchivePath(path)) {
+                [[m addItemWithTitle: PUNTAL(@"Extract Here", @"Extract Here") action: @selector(onCtxExtractHere:) keyEquivalent: @""] setTarget: self];
+            }
             [[m addItemWithTitle: PUNTAL(@"Compress (.tar.gz)", @"Compress (.tar.gz)") action: @selector(onCtxCompress:) keyEquivalent: @""] setTarget: self];
             [m addItem: [NSMenuItem separatorItem]];
             [[m addItemWithTitle: PUNTAL(@"Move to Trash", @"Move to Trash") action: @selector(onCtxTrash:) keyEquivalent: @""] setTarget: self];
@@ -2621,13 +2516,7 @@ static void closePuntaMenusDirect(void)
 
 - (void) onCtxEmptyTrash: (id)sender
 {
-    NSString *trashDir = [NSHomeDirectory() stringByAppendingPathComponent: @".local/share/Trash/files"];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray *list = [fm directoryContentsAtPath: trashDir];
-    NSUInteger i;
-    for (i = 0; i < [list count]; i++) {
-        [fm removeFileAtPath: [trashDir stringByAppendingPathComponent: [list objectAtIndex: i]] handler: nil];
-    }
+    puntaEmptyAllTrashes();
     [self reloadDesktopItems];
 }
 
@@ -2642,23 +2531,28 @@ static void closePuntaMenusDirect(void)
     }
 }
 
+- (void) onCtxExtractHere: (id)sender
+{
+    if (selectedIdx >= 0 && selectedIdx < (NSInteger)[deskItems count]) {
+        NSString *src = [[deskItems objectAtIndex: (NSUInteger)selectedIdx] objectForKey: @"path"];
+        if (puntaExtractArchiveHere(src)) {
+            [self reloadDesktopItems];
+        }
+    }
+}
+
 - (void) onCtxCompress: (id)sender
 {
     if (selectedIdx >= 0 && selectedIdx < (NSInteger)[deskItems count]) {
         NSString *src = [[deskItems objectAtIndex: (NSUInteger)selectedIdx] objectForKey: @"path"];
-        NSString *parent = [src stringByDeletingLastPathComponent];
-        NSString *name = [src lastPathComponent];
-        NSString *outArc = [parent stringByAppendingPathComponent: [name stringByAppendingString: @".tar.gz"]];
-        NSString *cmd = [NSString stringWithFormat: @"tar -czf %@ -C %@ -- %@ >/dev/null 2>&1",
-            puntaShellQuote(outArc), puntaShellQuote(parent), puntaShellQuote(name)];
-        if (system([cmd UTF8String]) == 0) {
+        if (puntaCompressPath(src)) {
             [self reloadDesktopItems];
             [[NSDistributedNotificationCenter defaultCenter]
                 postNotificationName: @"PuntaShowNotification"
                               object: nil
                             userInfo: [NSDictionary dictionaryWithObjectsAndKeys:
                                 @"Archive Created", @"title",
-                                [outArc lastPathComponent], @"message", nil]];
+                                [[src lastPathComponent] stringByAppendingString: @".tar.gz"], @"message", nil]];
         }
     }
 }
@@ -3452,7 +3346,7 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
 
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     BOOL isDbl = ([ev clickCount] >= 2) ||
-                 (selectedIndex >= 0 && selectedIndex == lastClickIdx && (now - lastClickTime) < 0.75);
+                 (selectedIndex >= 0 && selectedIndex == lastClickIdx && (now - lastClickTime) < puntaDoubleClickInterval());
     lastClickIdx = selectedIndex;
     lastClickTime = now;
 
@@ -3616,42 +3510,36 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
         }
     }
 
-    /* 2. Başka bir açık Finder penceresine bırakıldı mı? */
-    if (!NSPointInRect(sp, [[self window] frame])) {
-        NSArray *wins = [NSApp windows];
-        NSUInteger wi;
-        for (wi = 0; wi < [wins count]; wi++) {
-            NSWindow *fw = [wins objectAtIndex: wi];
-            if (fw != [self window] && [fw isVisible] && NSPointInRect(sp, [fw frame])) {
-                id del = [fw delegate];
-                if (del && [del respondsToSelector: @selector(currentDirectoryPath)]) {
-                    NSString *dstDir = [del currentDirectoryPath];
-                    PuntaTransferMode tMode = puntaTransferModeFromEvent(ev);
-                    BOOL didCopy = NO;
-                    BOOL anyOk = puntaTransferPathsToDirWithMode(dragPaths, dstDir, tMode, &didCopy);
-                    if (anyOk) {
-                        NSUInteger pi;
-                        for (pi = 0; pi < [dragPaths count]; pi++) {
-                            [customPos removeObjectForKey: [dragPaths objectAtIndex: pi]];
-                        }
-                        [del reloadCurrentDirectory];
-                        if ([delegate respondsToSelector: @selector(actionRefresh:)]) {
-                            [delegate performSelector: @selector(actionRefresh:) withObject: nil];
-                        }
-                    }
-                    return;
-                }
-            }
-        }
-    }
-
-    /* 2.5. Dock (Çöp / Uygulama / Pin) veya açık harici uygulama penceresi üzerine bırakıldı mı? */
+    /* 2. Önce Z-sırasına göre en üstteki Dock veya harici uygulama penceresini kontrol et */
     if (!NSPointInRect(sp, [[self window] frame]) && puntaHandleExternalTargetDrop(dragPaths, NO, sp)) {
         if (dv) [dv reloadDesktopItems];
         if ([delegate respondsToSelector: @selector(actionRefresh:)]) {
             [delegate performSelector: @selector(actionRefresh:) withObject: nil];
         }
         return;
+    }
+
+    /* 2.5. Başka bir açık Finder penceresine bırakıldı mı? */
+    if (!NSPointInRect(sp, [[self window] frame])) {
+        NSWindow *fw = puntaFindInProcessDirectoryWindowAtPoint(sp, [self window]);
+        if (fw) {
+            id del = [fw delegate];
+            NSString *dstDir = [del currentDirectoryPath];
+            PuntaTransferMode tMode = puntaTransferModeFromEvent(ev);
+            BOOL didCopy = NO;
+            BOOL anyOk = puntaTransferPathsToDirWithMode(dragPaths, dstDir, tMode, &didCopy);
+            if (anyOk) {
+                NSUInteger pi;
+                for (pi = 0; pi < [dragPaths count]; pi++) {
+                    [customPos removeObjectForKey: [dragPaths objectAtIndex: pi]];
+                }
+                [del reloadCurrentDirectory];
+                if ([delegate respondsToSelector: @selector(actionRefresh:)]) {
+                    [delegate performSelector: @selector(actionRefresh:) withObject: nil];
+                }
+            }
+            return;
+        }
     }
 
     /* 3. Finder penceresi dışına (Masaüstü / Çöp / Klasör / Disk) bırakıldı mı? */
@@ -3686,16 +3574,17 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
             return;
         }
         if ([[dstItem objectForKey: @"isDir"] boolValue]) {
-            NSUInteger pi;
-            for (pi = 0; pi < [dragPaths count]; pi++) {
-                NSString *p = [dragPaths objectAtIndex: pi];
-                if ([p isEqualToString: dstDir]) continue;
-                NSString *dstPath = [dstDir stringByAppendingPathComponent: [p lastPathComponent]];
-                [[NSFileManager defaultManager] movePath: p toPath: dstPath handler: nil];
-                [customPos removeObjectForKey: p];
-            }
-            if ([delegate respondsToSelector: @selector(actionRefresh:)]) {
-                [delegate performSelector: @selector(actionRefresh:) withObject: nil];
+            PuntaTransferMode tMode = puntaTransferModeFromEvent(ev);
+            BOOL didCopy = NO;
+            BOOL anyOk = puntaTransferPathsToDirWithMode(dragPaths, dstDir, tMode, &didCopy);
+            if (anyOk) {
+                NSUInteger pi;
+                for (pi = 0; pi < [dragPaths count]; pi++) {
+                    [customPos removeObjectForKey: [dragPaths objectAtIndex: pi]];
+                }
+                if ([delegate respondsToSelector: @selector(actionRefresh:)]) {
+                    [delegate performSelector: @selector(actionRefresh:) withObject: nil];
+                }
             }
             return;
         }
@@ -3952,6 +3841,9 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
             [[m addItemWithTitle: PUNTAL(@"Duplicate", @"Duplicate") action: @selector(actionDuplicate:) keyEquivalent: @""] setTarget: delegate];
         }
         [[m addItemWithTitle: PUNTAL(@"Make Symlink", @"Make Symlink") action: @selector(actionMakeSymlink:) keyEquivalent: @""] setTarget: delegate];
+        if (!isDir && !inTrash && puntaIsArchivePath(fp)) {
+            [[m addItemWithTitle: PUNTAL(@"Extract Here", @"Extract Here") action: @selector(actionExtractHere:) keyEquivalent: @""] setTarget: delegate];
+        }
         [[m addItemWithTitle: PUNTAL(@"Compress (.tar.gz)", @"Compress (.tar.gz)") action: @selector(actionCompress:) keyEquivalent: @""] setTarget: delegate];
         if (!isProtected) {
             if (!inTrash) [[m addItemWithTitle: PUNTAL(@"Move to Trash", @"Move to Trash") action: @selector(actionTrashOrEmpty:) keyEquivalent: @""] setTarget: delegate];
@@ -4297,6 +4189,49 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
     }
 }
 
+@end
+
+@interface PuntaOpenWithTableDS : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+{
+    NSArray *apps;
+}
+- (id) initWithApps: (NSArray *)list;
+@end
+
+@implementation PuntaOpenWithTableDS
+- (id) initWithApps: (NSArray *)list
+{
+    self = [super init];
+    if (self) { apps = [list retain]; }
+    return self;
+}
+- (void) dealloc { RELEASE(apps); [super dealloc]; }
+- (NSInteger) numberOfRowsInTableView: (NSTableView *)tv { (void)tv; return apps ? (NSInteger)[apps count] : 0; }
+- (id) tableView: (NSTableView *)tv objectValueForTableColumn: (NSTableColumn *)col row: (NSInteger)row
+{
+    (void)tv;
+    if (!apps || row < 0 || row >= (NSInteger)[apps count]) return nil;
+    NSDictionary *ad = [apps objectAtIndex: (NSUInteger)row];
+    if ([[col identifier] isEqualToString: @"icon"]) return [ad objectForKey: @"icon"];
+    return [ad objectForKey: @"name"] ?: @"";
+}
+- (void) tableView: (NSTableView *)tv willDisplayCell: (id)cell forTableColumn: (NSTableColumn *)col row: (NSInteger)row
+{
+    (void)col;
+    if ([cell isKindOfClass: [NSTextFieldCell class]]) {
+        NSTextFieldCell *tc = (NSTextFieldCell *)cell;
+        [tc setDrawsBackground: YES];
+        if ([tv selectedRow] == row) {
+            [tc setBackgroundColor: puntaAccentColor(1.0)];
+            [tc setTextColor: [NSColor whiteColor]];
+        } else {
+            [tc setBackgroundColor: ((row % 2) == 1)
+                ? [NSColor colorWithCalibratedWhite: 0.955 alpha: 1.0]
+                : [NSColor whiteColor]];
+            [tc setTextColor: [NSColor colorWithCalibratedWhite: 0.12 alpha: 1.0]];
+        }
+    }
+}
 @end
 
 @interface PuntaFinderController : NSObject <PuntaFinderSidebarDelegate, PuntaDesktopDelegate, PuntaFinderCanvasDelegate>
@@ -5380,6 +5315,19 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     }
 }
 
+- (void) actionExtractHere: (id)sender
+{
+    NSArray *paths = [tableView selectedPaths];
+    if ([paths count] == 0) return;
+    BOOL anyOk = NO;
+    NSUInteger i;
+    for (i = 0; i < [paths count]; i++) {
+        NSString *p = [paths objectAtIndex: i];
+        if (puntaIsArchivePath(p) && puntaExtractArchiveHere(p)) anyOk = YES;
+    }
+    if (anyOk) [self refreshAfterCopy: nil];
+}
+
 - (void) actionCompress: (id)sender
 {
     NSArray *paths = [tableView selectedPaths];
@@ -5454,6 +5402,9 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     if (!full) return;
     NSFileManager *fm = [NSFileManager defaultManager];
     NSMutableArray *apps = [NSMutableArray array];
+    NSSet *skipDaemons = [NSSet setWithObjects:
+        @"Dock.app", @"Greeter.app", @"MenuServer.app", @"Auth.app",
+        @"PuntaDock.app", @"PuntaGreeter.app", @"PuntaMenuServer.app", @"PuntaAuth.app", nil];
     NSArray *dirs = [NSArray arrayWithObjects:
         @"/Applications", @"/usr/local/lib/GNUstep/Applications", @"/usr/lib/GNUstep/Applications", nil];
     NSMutableSet *seen = [NSMutableSet set];
@@ -5464,70 +5415,95 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
         NSUInteger i;
         for (i = 0; i < [items count]; i++) {
             NSString *fn = [items objectAtIndex: i];
-            if (![fn hasSuffix: @".app"] || [seen containsObject: fn]) continue;
+            if (![fn hasSuffix: @".app"] || [seen containsObject: fn] || [skipDaemons containsObject: fn]) continue;
             [seen addObject: fn];
-            [apps addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+            NSString *ap = [dir stringByAppendingPathComponent: fn];
+            NSImage *ic = puntaLoadBundleIcon(ap);
+            if (!ic) ic = [NSImage imageNamed: @"GNUstep"];
+            if (ic) {
+                ic = [[ic copy] autorelease];
+                [ic setScalesWhenResized: YES];
+                [ic setSize: NSMakeSize(20, 20)];
+            }
+            NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithObjectsAndKeys:
                 [fn stringByDeletingPathExtension], @"name",
-                [dir stringByAppendingPathComponent: fn], @"path", nil]];
+                ap, @"path", nil];
+            if (ic) [entry setObject: ic forKey: @"icon"];
+            [apps addObject: entry];
         }
     }
     [apps sortUsingFunction: compareAppDicts context: NULL];
 
-    NSPanel *p = [[[NSPanel alloc] initWithContentRect: NSMakeRect(260, 200, 360, 340)
+    NSPanel *p = [[[NSPanel alloc] initWithContentRect: NSMakeRect(260, 200, 380, 360)
                                              styleMask: NSTitledWindowMask | NSClosableWindowMask
                                                backing: NSBackingStoreBuffered
                                                  defer: NO] autorelease];
-    [p setTitle: [NSString stringWithFormat: @"Open With — %@", [full lastPathComponent]]];
+    [p setTitle: [NSString stringWithFormat: PUNTAL(@"OpenWithTitleFmt", @"Open With — %@"), [full lastPathComponent]]];
     [p setReleasedWhenClosed: NO];
     NSView *cv = [p contentView];
 
-    NSTextField *lbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 306, 328, 18)] autorelease];
-    [lbl setStringValue: [NSString stringWithFormat: @"Choose an application to open \"%@\":", [full lastPathComponent]]];
+    NSTextField *lbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 326, 348, 18)] autorelease];
+    [lbl setStringValue: [NSString stringWithFormat: PUNTAL(@"OpenWithChooseFmt", @"Choose an application to open \"%@\":"), [full lastPathComponent]]];
     [lbl setFont: [NSFont systemFontOfSize: 11.5]];
     [lbl setBezeled: NO]; [lbl setDrawsBackground: NO]; [lbl setEditable: NO];
     [cv addSubview: lbl];
 
-    NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(16, 86, 328, 212)] autorelease];
+    NSScrollView *sv = [[[NSScrollView alloc] initWithFrame: NSMakeRect(16, 86, 348, 232)] autorelease];
     [sv setHasVerticalScroller: YES];
+    [sv setHasHorizontalScroller: NO];
     [sv setAutohidesScrollers: YES];
     [sv setBorderType: NSBezelBorder];
 
-    NSMatrix *mat = [[[NSMatrix alloc] initWithFrame: NSMakeRect(0, 0, 310, [apps count] * 24.0)
-                                                mode: NSRadioModeMatrix
-                                           cellClass: [NSButtonCell class]
-                                        numberOfRows: [apps count]
-                                     numberOfColumns: 1] autorelease];
-    [mat setCellSize: NSMakeSize(308, 24)];
-    NSUInteger i;
-    for (i = 0; i < [apps count]; i++) {
-        NSDictionary *ad = [apps objectAtIndex: i];
-        NSButtonCell *bc = [mat cellAtRow: i column: 0];
-        [bc setButtonType: NSRadioButton];
-        [bc setTitle: [ad objectForKey: @"name"]];
-        NSImage *ic = puntaLoadBundleIcon([ad objectForKey: @"path"]);
-        if (ic) { [ic setSize: NSMakeSize(16, 16)]; [bc setImage: ic]; [bc setImagePosition: NSImageLeft]; }
-    }
-    if ([apps count] > 0) [mat selectCellAtRow: 0 column: 0];
-    [sv setDocumentView: mat];
+    NSTableView *tv = [[[NSTableView alloc] initWithFrame: NSMakeRect(0, 0, 330, 228)] autorelease];
+    [tv setTag: 9901];
+    [tv setHeaderView: nil];
+    [tv setRowHeight: 26.0];
+    [tv setUsesAlternatingRowBackgroundColors: YES];
+    [tv setAllowsMultipleSelection: NO];
+    [tv setAllowsEmptySelection: NO];
+    [tv setIntercellSpacing: NSMakeSize(4.0, 2.0)];
+
+    NSTableColumn *icCol = [[[NSTableColumn alloc] initWithIdentifier: @"icon"] autorelease];
+    [icCol setWidth: 28.0];
+    [icCol setEditable: NO];
+    NSImageCell *icCell = [[[NSImageCell alloc] init] autorelease];
+    [icCell setImageScaling: NSImageScaleProportionallyDown];
+    [icCol setDataCell: icCell];
+    [tv addTableColumn: icCol];
+
+    NSTableColumn *nmCol = [[[NSTableColumn alloc] initWithIdentifier: @"name"] autorelease];
+    [nmCol setWidth: 292.0];
+    [nmCol setEditable: NO];
+    [[nmCol dataCell] setFont: [NSFont systemFontOfSize: 12.0]];
+    [tv addTableColumn: nmCol];
+
+    PuntaOpenWithTableDS *owDS = [[[PuntaOpenWithTableDS alloc] initWithApps: apps] autorelease];
+    [tv setDataSource: owDS];
+    [tv setDelegate: owDS];
+    [tv setTarget: self];
+    [tv setDoubleAction: @selector(onOpenWithOK:)];
+    [tv reloadData];
+    if ([apps count] > 0) [tv selectRowIndexes: [NSIndexSet indexSetWithIndex: 0] byExtendingSelection: NO];
+    [sv setDocumentView: tv];
     [cv addSubview: sv];
 
     NSString *ext = [[full pathExtension] lowercaseString];
-    NSButton *alwaysCb = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 52, 328, 22)] autorelease];
+    NSButton *alwaysCb = [[[NSButton alloc] initWithFrame: NSMakeRect(16, 52, 348, 22)] autorelease];
     [alwaysCb setButtonType: NSSwitchButton];
     [alwaysCb setTitle: ([ext length] > 0)
-        ? [NSString stringWithFormat: @"Always open .%@ files with this app", ext]
-        : @"Remember for files without extension"];
+        ? [NSString stringWithFormat: PUNTAL(@"AlwaysOpenExtFmt", @"Always open .%@ files with this app"), ext]
+        : PUNTAL(@"RememberNoExt", @"Remember for files without extension")];
     [alwaysCb setState: (defAlways ? NSOnState : NSOffState)];
     [alwaysCb setEnabled: ([ext length] > 0)];
     [cv addSubview: alwaysCb];
 
-    NSButton *cancelBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(174, 14, 80, 26)] autorelease];
+    NSButton *cancelBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(194, 14, 80, 26)] autorelease];
     [cancelBtn setTitle: PUNTAL(@"Cancel", @"Cancel")];
     [cancelBtn setKeyEquivalent: @"\033"];
     [cancelBtn setTarget: self]; [cancelBtn setAction: @selector(onOpenWithCancel:)];
     [cv addSubview: cancelBtn];
 
-    NSButton *okBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(264, 14, 80, 26)] autorelease];
+    NSButton *okBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(284, 14, 80, 26)] autorelease];
     [okBtn setTitle: PUNTAL(@"Open", @"Open")];
     [okBtn setKeyEquivalent: @"\r"];
     [okBtn setTarget: self]; [okBtn setAction: @selector(onOpenWithOK:)];
@@ -5539,7 +5515,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     [p orderOut: nil];
 
     if (res == 1) {
-        NSInteger r = [mat selectedRow];
+        NSInteger r = [tv selectedRow];
         if (r >= 0 && r < (NSInteger)[apps count]) {
             NSString *appPath = [[apps objectAtIndex: (NSUInteger)r] objectForKey: @"path"];
             if ([ext length] > 0 && [alwaysCb state] == NSOnState) {
@@ -5661,6 +5637,10 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
                                      arguments: [NSArray arrayWithObjects: swApp, full, nil]];
             return;
         }
+    }
+    if (puntaIsExecutableBinaryOrScript(full)) {
+        puntaLaunchExecutableFile(full);
+        return;
     }
     [self showOpenWithForPath: full defaultAlways: YES];
 }
@@ -6008,9 +5988,22 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     }
     if (wantDesktop != viewMenuIsDesktop) {
         [self _rebuildViewMenuForDesktop: wantDesktop];
-        if ([NSApp isActive] && ![nName isEqualToString: NSWindowWillCloseNotification]) {
+        if ([nName isEqualToString: NSWindowWillCloseNotification]) {
+            [self performSelector: @selector(_exportMenuDeferred) withObject: nil afterDelay: 0.02];
+        } else if ([NSApp isActive]) {
             [[NSNotificationCenter defaultCenter] postNotificationName: NSTextViewDidChangeSelectionNotification object: nil];
         }
+    }
+}
+
+- (void) _exportMenuDeferred
+{
+    if ([NSApp isActive]) {
+        id theme = [GSTheme theme];
+        if ([theme respondsToSelector: @selector(exportCurrentMenu)]) {
+            [theme performSelector: @selector(exportCurrentMenu)];
+        }
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSTextViewDidChangeSelectionNotification object: nil];
     }
 }
 

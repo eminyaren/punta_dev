@@ -1,0 +1,20 @@
+directory
+/tmp/tmp.PmKnosshYa/Library/Preferences/PuntaWebData/link -> /tmp/tmp.PmKnosshYa/Library/Caches/PuntaWeb
+original
+backup other: original
+relative
+/tmp/tmp.A5dcDtNaj9/Library/PuntaWeb.punta-backup-20261220-232501/data/link -> ../other
+original
+backup other: original
+absolute
+/tmp/tmp.vWkfhXKRhZ/Library/PuntaWeb.punta-backup-20261220-232501/data/link -> /tmp/tmp.vWkfhXKRhZ/Library/PuntaWeb.punta-backup-20261220-232501/other
+original
+backup other: original
+empty
+/tmp/tmp.cKH1qWv3Ml/Library/Preferences/PuntaWebData/link -> /tmp/tmp.cKH1qWv3Ml/Library/Caches/PuntaWeb/sub
+directory
+backup other: original
+nested
+/tmp/tmp.HzcVJmogvg/Library/Preferences/PuntaWebData/link -> /tmp/tmp.HzcVJmogvg/Library/Caches/PuntaWeb/sub
+original
+backup other: original

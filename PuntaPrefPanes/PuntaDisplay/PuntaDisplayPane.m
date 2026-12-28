@@ -788,6 +788,22 @@ static NSString *runCap(NSString *cmd)
         [pStr writeToFile: [rtDir stringByAppendingPathComponent: @"primary_screen"]
                atomically: YES encoding: NSUTF8StringEncoding error: NULL];
     }
+    NSMutableString *monBuf = [NSMutableString string];
+    for (i = 0; i < [layout count]; i++) {
+        NSDictionary *d = [layout objectAtIndex: i];
+        int x = [[d objectForKey: @"x"] intValue];
+        int y = [[d objectForKey: @"y"] intValue];
+        int w = [[d objectForKey: @"w"] intValue];
+        int h = [[d objectForKey: @"h"] intValue];
+        int isP = [[d objectForKey: @"primary"] boolValue] ? 1 : 0;
+        if (w >= 320 && h >= 240) {
+            [monBuf appendFormat: @"%d %d %d %d %d\n", x, y, w, h, isP];
+        }
+    }
+    if ([monBuf length] > 0) {
+        [monBuf writeToFile: [rtDir stringByAppendingPathComponent: @"monitors"]
+                 atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+    }
 }
 
 - (void) _applyLayout: (NSArray *)layout

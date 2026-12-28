@@ -1,0 +1,3 @@
+Charging
+Discharging
+Not charging

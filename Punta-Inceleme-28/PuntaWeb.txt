@@ -1,0 +1,4 @@
+make: Entering directory '/tmp/tmp.rNWMlGaWgn/PuntaWeb'
+GNUmakefile:1: /common.make: No such file or directory
+make: *** No rule to make target '/common.make'.  Stop.
+make: Leaving directory '/tmp/tmp.rNWMlGaWgn/PuntaWeb'

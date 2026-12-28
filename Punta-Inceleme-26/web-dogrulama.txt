@@ -1,0 +1,4 @@
+malloc failure: previous frame preserved; SHM released and frame completed
+bitmap init failure: previous frame preserved; SHM released and frame completed
+invalid stride: previous frame preserved; SHM released and frame completed
+successful frame: dimensions and pixel conversion correct; SHM released and frame completed

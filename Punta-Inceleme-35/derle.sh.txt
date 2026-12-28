@@ -1,0 +1,93 @@
+PuntaWeb/main.m: In function ‘on_find_counted’:
+PuntaWeb/main.m:1009:5: warning: ‘PuntaWebView’ may not respond to ‘-notifyFindMatches:’
+ 1009 |     if (view) [view notifyFindMatches: (int)match_count];
+      |     ^~
+PuntaWeb/main.m:1009:5: warning: (messages without a matching method signature will be assumed to return ‘id’ and accept ‘...’ as arguments)
+PuntaWeb/main.m: In function ‘on_find_failed’:
+PuntaWeb/main.m:1016:5: warning: ‘PuntaWebView’ may not respond to ‘-notifyFindMatches:’
+ 1016 |     if (view) [view notifyFindMatches: 0];
+      |     ^~
+PuntaWeb/main.m: In function ‘-[PuntaWebView findText:]’:
+PuntaWeb/main.m:1862:9: warning: ‘PuntaWebView’ may not respond to ‘-notifyFindMatches:’
+ 1862 |         [self notifyFindMatches: 0];
+      |         ^
+PuntaWeb/main.m: In function ‘-[PuntaWebController recordHistoryURL:title:]’:
+PuntaWeb/main.m:3328:5: warning: ‘PuntaWebController’ may not respond to ‘-rebuildHistoryMenu’
+ 3328 |     [self rebuildHistoryMenu];
+      |     ^
+PuntaWeb/main.m:3329:5: warning: ‘PuntaWebController’ may not respond to ‘-refreshHistoryFilter’
+ 3329 |     if (historyWin && [historyWin isVisible]) [self refreshHistoryFilter];
+      |     ^~
+PuntaWeb/main.m: In function ‘-[PuntaWebController selectTabAtIndex:]’:
+PuntaWeb/main.m:3566:9: warning: ‘PuntaWebController’ may not respond to ‘-_exitHTML5Fullscreen’
+ 3566 |         [self _exitHTML5Fullscreen];
+      |         ^
+PuntaWeb/main.m: In function ‘-[PuntaWebController closeTabAtIndex:]’:
+PuntaWeb/main.m:3612:9: warning: ‘PuntaWebController’ may not respond to ‘-_exitHTML5Fullscreen’
+ 3612 |         [self _exitHTML5Fullscreen];
+      |         ^
+PuntaWeb/main.m: In function ‘-[PuntaWebController popoverOpenDownloadsFolder]’:
+PuntaWeb/main.m:4083:5: warning: ‘PuntaWebController’ may not respond to ‘-actionRevealDownloadsDir:’
+ 4083 |     [self actionRevealDownloadsDir: nil];
+      |     ^
+PuntaWeb/main.m: In function ‘-[PuntaWebController popoverRevealDownloadAtIndex:]’:
+PuntaWeb/main.m:4098:9: warning: ‘PuntaWebController’ may not respond to ‘-actionRevealDownloadsDir:’
+ 4098 |         [self actionRevealDownloadsDir: nil];
+      |         ^
+PuntaWeb/main.m: In function ‘-[PuntaWebController popoverShowAllDownloads]’:
+PuntaWeb/main.m:4109:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowDownloads:’
+ 4109 |     [self actionShowDownloads: nil];
+      |     ^
+PuntaWeb/main.m: In function ‘-[PuntaWebController webViewShortcutAction:arg:]’:
+PuntaWeb/main.m:4228:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowFind:’
+ 4228 |     if ([actName isEqualToString: @"find"]) [self actionShowFind: nil];
+      |     ^~
+PuntaWeb/main.m:4229:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowHistory:’
+ 4229 |     else if ([actName isEqualToString: @"history"]) [self actionShowHistory: nil];
+      |     ^~~~
+PuntaWeb/main.m:4230:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowDownloads:’
+ 4230 |     else if ([actName isEqualToString: @"downloads"]) [self actionShowDownloads: nil];
+      |     ^~~~
+PuntaWeb/main.m:4231:5: warning: ‘PuntaWebController’ may not respond to ‘-actionViewSource:’
+ 4231 |     else if ([actName isEqualToString: @"source"]) [self actionViewSource: nil];
+      |     ^~~~
+PuntaWeb/main.m:4232:5: warning: ‘PuntaWebController’ may not respond to ‘-actionSavePage:’
+ 4232 |     else if ([actName isEqualToString: @"save"]) [self actionSavePage: nil];
+      |     ^~~~
+PuntaWeb/main.m:4233:5: warning: ‘PuntaWebController’ may not respond to ‘-actionPrintPage:’
+ 4233 |     else if ([actName isEqualToString: @"print"]) [self actionPrintPage: nil];
+      |     ^~~~
+PuntaWeb/main.m:4234:5: warning: ‘PuntaWebController’ may not respond to ‘-actionShowConsole:’
+ 4234 |     else if ([actName isEqualToString: @"console"]) [self actionShowConsole: nil];
+      |     ^~~~
+PuntaWeb/main.m:4235:5: warning: ‘PuntaWebController’ may not respond to ‘-actionReopenClosedTab:’
+ 4235 |     else if ([actName isEqualToString: @"reopenTab"]) [self actionReopenClosedTab: nil];
+      |     ^~~~
+PuntaWeb/main.m:4236:5: warning: ‘PuntaWebController’ may not respond to ‘-actionNewPrivateTab:’
+ 4236 |     else if ([actName isEqualToString: @"privateTab"]) [self actionNewPrivateTab: nil];
+      |     ^~~~
+PuntaWeb/main.m:4237:5: warning: ‘PuntaWebController’ may not respond to ‘-actionReload:’
+ 4237 |     else if ([actName isEqualToString: @"reload"]) [self actionReload: nil];
+      |     ^~~~
+PuntaWeb/main.m: In function ‘-[PuntaWebController controlTextDidChange:]’:
+PuntaWeb/main.m:4256:9: warning: ‘PuntaWebController’ may not respond to ‘-refreshHistoryFilter’
+ 4256 |         [self refreshHistoryFilter];
+      |         ^
+/tmp/tmp.m5A0tRFjjh/Web: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=cc218505636845ca9850065f0973abe681fe34c3, for GNU/Linux 3.2.0, not stripped
+ 0x0000000000000001 (NEEDED)             Shared library: [libgnustep-gui.so.0.32]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgnustep-base.so.1.31]
+ 0x0000000000000001 (NEEDED)             Shared library: [libobjc.so.4]
+ 0x0000000000000001 (NEEDED)             Shared library: [libWPEWebKit-2.0.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libWPEBackend-fdo-1.0.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libwpe-1.0.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libwayland-server.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libglib-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgobject-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgio-2.0.so.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libEGL.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libGLESv2.so.2]
+ 0x0000000000000001 (NEEDED)             Shared library: [libX11.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libXext.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]

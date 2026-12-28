@@ -1,0 +1,2 @@
+PASS virtual Trash URL allows children and blocks parent/symlink escape
+PASS Turkish application type cannot change app/package classification

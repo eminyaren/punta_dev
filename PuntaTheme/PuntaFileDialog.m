@@ -186,7 +186,7 @@ static void puntaDrawMiniFolder(NSRect r, BOOL isDisk)
     NSPoint pt = [self convertPoint: [ev locationInWindow] fromView: nil];
     NSInteger row = [self rowAtPoint: pt];
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    BOOL isDbl = (row >= 0) && (([ev clickCount] >= 2) || (row == lastDlgRow && (now - lastDlgTime) < 0.65));
+    BOOL isDbl = (row >= 0) && (([ev clickCount] >= 2) || (row == lastDlgRow && (now - lastDlgTime) < puntaDoubleClickInterval()));
     lastDlgRow = row;
     lastDlgTime = now;
 

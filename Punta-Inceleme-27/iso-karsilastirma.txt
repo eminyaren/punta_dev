@@ -1,0 +1,23 @@
+f4a21001ef9d43e4a7c8b3653bed6b85066b3978be9e248ef58b2d6f4c41c327  /tmp/punta-review-27-c4wwUf/iso-Web
+f4a21001ef9d43e4a7c8b3653bed6b85066b3978be9e248ef58b2d6f4c41c327  iso/work/chroot/Applications/Web.app/Web
+30a0130cd1ea98aee6b661054a48199b283c785661284f379d664afd5e79405c  /tmp/punta-review-27-c4wwUf/iso-MenuServer
+30a0130cd1ea98aee6b661054a48199b283c785661284f379d664afd5e79405c  iso/work/chroot/Library/CoreServices/MenuServer.app/MenuServer
+/tmp/punta-review-27-c4wwUf/iso-Web
+ 0x0000000000000001 (NEEDED)             Shared library: [libWPEWebKit-2.0.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libWPEBackend-fdo-1.0.so.1]
+PUNTA_WEB_DIAGNOSTICS
+/tmp/punta-review-27-c4wwUf/build/PuntaWeb/Web.app/Web
+ 0x0000000000000001 (NEEDED)             Shared library: [libWPEWebKit-2.0.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libWPEBackend-fdo-1.0.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libEGL.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libGLESv2.so.2]
+ 0x0000000000000001 (NEEDED)             Shared library: [libX11.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libXext.so.6]
+PUNTA_WEB_DIAGNOSTICS
+PUNTA_WEB_SOFTWARE
+EGL init failed: wpe_fdo_initialize_for_egl_display returned false
+EGL init failed: glEGLImageTargetTexture2DOES unavailable
+EGL init failed: eglCreateContext err=0x%x
+EGL init failed: no matching 24-bit config
+EGL init failed: eglInitialize err=0x%x
+EGL init failed: EGL_NO_DISPLAY

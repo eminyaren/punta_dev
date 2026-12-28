@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <pthread.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 
@@ -61,12 +62,12 @@ static NSString *puntaNSFromCefStr(const cef_string_t *cs)
  * X11 Helpers (NSWindow -> XID, _NET_WM_STATE_FULLSCREEN)
  * ============================================================================ */
 static Display *gCefXDpy = NULL;
-static int gCefXErr = 0;
+static volatile int gCefXErrSeq = 0;
 
 static int puntaCefXErrHandler(Display *d, XErrorEvent *e)
 {
     (void)d; (void)e;
-    gCefXErr = 1;
+    __sync_add_and_fetch(&gCefXErrSeq, 1);
     return 0;
 }
 
@@ -74,6 +75,10 @@ static Display *puntaCefXDisplay(void)
 {
     if (!gCefXDpy) {
         gCefXDpy = XOpenDisplay(NULL);
+        if (gCefXDpy) {
+            /* Install once at startup — never swap XSetErrorHandler per-call while CEF threads run */
+            XSetErrorHandler(puntaCefXErrHandler);
+        }
     }
     return gCefXDpy;
 }
@@ -82,12 +87,10 @@ static BOOL puntaCefIsValidX11Window(Display *dpy, Window w)
 {
     if (!dpy || w == None) return NO;
     XWindowAttributes attr;
-    gCefXErr = 0;
-    XErrorHandler prev = XSetErrorHandler(puntaCefXErrHandler);
+    int errBefore = __sync_fetch_and_add(&gCefXErrSeq, 0);
     Status st = XGetWindowAttributes(dpy, w, &attr);
     XSync(dpy, False);
-    XSetErrorHandler(prev);
-    return (st != 0 && gCefXErr == 0);
+    return (st != 0 && __sync_fetch_and_add(&gCefXErrSeq, 0) == errBefore);
 }
 
 static Window puntaCefFindWindowByPid(Display *dpy, Window node, Atom pidAtom, unsigned long targetPid)
@@ -126,11 +129,6 @@ unsigned long puntaWebResolveX11Window(NSWindow *nsWin)
     if (dev) {
         Window cand = (Window)(uintptr_t)dev;
         if (puntaCefIsValidX11Window(dpy, cand)) return (unsigned long)cand;
-    }
-    if (wn > 0 && puntaCefIsValidX11Window(dpy, (Window)wn)) return (unsigned long)wn;
-    Atom pidAtom = XInternAtom(dpy, "_NET_WM_PID", True);
-    if (pidAtom != None) {
-        return (unsigned long)puntaCefFindWindowByPid(dpy, DefaultRootWindow(dpy), pidAtom, (unsigned long)getpid());
     }
     return 0;
 }
@@ -340,25 +338,18 @@ static void CEF_CALLBACK app_on_before_cmd_line(
     }
 }
 
-/* External message pump scheduler (runs CEF at native speed on GNUstep main runloop) */
-static BOOL gCefInPump = NO;
-static BOOL gCefPumpPending = NO;
+/* Helper for dispatching X11 & download updates onto GNUstep main runloop */
+static volatile int gCefLiveClients = 0;
 
 @interface PuntaCefPumpHelper : NSObject
-- (void) pumpNow;
 - (void) destroyContainerNum: (NSNumber *)num;
 - (void) setPopupTitleDict: (NSDictionary *)info;
+- (void) releaseObjOnMain: (id)obj;
+- (void) addDownloadEntryDict: (NSDictionary *)info;
+- (void) updateDownloadEntryDict: (NSDictionary *)info;
 @end
 
 @implementation PuntaCefPumpHelper
-- (void) pumpNow
-{
-    gCefPumpPending = NO;
-    if (!gCefInitialized || gCefInPump) return;
-    gCefInPump = YES;
-    cef_do_message_loop_work();
-    gCefInPump = NO;
-}
 
 - (void) destroyContainerNum: (NSNumber *)num
 {
@@ -366,11 +357,8 @@ static BOOL gCefPumpPending = NO;
     if (cw == 0) return;
     Display *dpy = puntaCefXDisplay();
     if (!dpy) return;
-    gCefXErr = 0;
-    XErrorHandler prev = XSetErrorHandler(puntaCefXErrHandler);
     XDestroyWindow(dpy, (Window)cw);
     XFlush(dpy);
-    XSetErrorHandler(prev);
 }
 
 - (void) setPopupTitleDict: (NSDictionary *)info
@@ -382,8 +370,6 @@ static BOOL gCefPumpPending = NO;
     if (!dpy) return;
     const char *u8 = [title UTF8String];
     if (!u8) return;
-    gCefXErr = 0;
-    XErrorHandler prev = XSetErrorHandler(puntaCefXErrHandler);
     XStoreName(dpy, (Window)xw, u8);
     Atom netName = XInternAtom(dpy, "_NET_WM_NAME", False);
     Atom utf8 = XInternAtom(dpy, "UTF8_STRING", False);
@@ -392,26 +378,75 @@ static BOOL gCefPumpPending = NO;
                         (const unsigned char *)u8, (int)strlen(u8));
     }
     XFlush(dpy);
-    XSetErrorHandler(prev);
+}
+
+- (void) releaseObjOnMain: (id)obj
+{
+    [obj release];
+}
+
+- (void) addDownloadEntryDict: (NSDictionary *)info
+{
+    if (!info) return;
+    NSMutableArray *list = puntaCEFDownloadsList();
+    NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithDictionary: info];
+    [list insertObject: entry atIndex: 0];
+    puntaCEFNotifyDownloadsChanged();
+}
+
+- (void) updateDownloadEntryDict: (NSDictionary *)info
+{
+    if (!info) return;
+    uint32_t dlId = [[info objectForKey: @"cefId"] unsignedIntValue];
+    cef_download_item_callback_t *newCb = (cef_download_item_callback_t *)[[info objectForKey: @"cefCancelPtr"] pointerValue];
+
+    NSMutableArray *list = puntaCEFDownloadsList();
+    NSMutableDictionary *entry = nil;
+    NSUInteger i;
+    for (i = 0; i < [list count]; i++) {
+        NSMutableDictionary *d = [list objectAtIndex: i];
+        if ([[d objectForKey: @"cefId"] unsignedIntValue] == dlId) {
+            entry = d;
+            break;
+        }
+    }
+    if (!entry) {
+        if (newCb) newCb->base.release(&newCb->base);
+        return;
+    }
+
+    NSString *fullPath = [info objectForKey: @"path"];
+    if (fullPath && [fullPath length] > 0) {
+        [entry setObject: fullPath forKey: @"path"];
+        [entry setObject: [fullPath lastPathComponent] forKey: @"filename"];
+    }
+    NSNumber *rec = [info objectForKey: @"receivedBytes"];
+    NSNumber *tot = [info objectForKey: @"totalBytes"];
+    NSNumber *spd = [info objectForKey: @"speed"];
+    NSNumber *prg = [info objectForKey: @"progress"];
+    if (rec) [entry setObject: rec forKey: @"receivedBytes"];
+    if (tot) [entry setObject: tot forKey: @"totalBytes"];
+    if (spd) [entry setObject: spd forKey: @"speed"];
+    if (prg) [entry setObject: prg forKey: @"progress"];
+
+    cef_download_item_callback_t *oldCb = (cef_download_item_callback_t *)[[entry objectForKey: @"cefCancelPtr"] pointerValue];
+    NSString *status = [info objectForKey: @"status"];
+    if (status) {
+        [entry setObject: status forKey: @"status"];
+    }
+    BOOL isTerminal = (status && ([status isEqualToString: @"Completed"] || [status isEqualToString: @"Cancelled"]));
+    if (isTerminal) {
+        if (oldCb) { oldCb->base.release(&oldCb->base); [entry removeObjectForKey: @"cefCancelPtr"]; }
+        if (newCb) { newCb->base.release(&newCb->base); }
+    } else if (newCb) {
+        if (oldCb) oldCb->base.release(&oldCb->base);
+        [entry setObject: [NSValue valueWithPointer: newCb] forKey: @"cefCancelPtr"];
+    }
+    puntaCEFNotifyDownloadsChanged();
 }
 @end
 
 static PuntaCefPumpHelper *gCefPumpHelper = nil;
-
-static void CEF_CALLBACK bph_on_schedule_pump(
-    cef_browser_process_handler_t *self,
-    int64_t delay_ms)
-{
-    (void)self;
-    (void)delay_ms;
-    if (!gCefInitialized || !gCefPumpHelper) return;
-    if (!gCefPumpPending) {
-        gCefPumpPending = YES;
-        [gCefPumpHelper performSelectorOnMainThread: @selector(pumpNow)
-                                         withObject: nil
-                                      waitUntilDone: NO];
-    }
-}
 
 static cef_browser_process_handler_t gCefBPH;
 static cef_app_t gCefApp;
@@ -433,7 +468,8 @@ static void puntaInitCefAppStruct(void)
     gCefBPH.base.release = app_release;
     gCefBPH.base.has_one_ref = app_has_one_ref;
     gCefBPH.base.has_at_least_one_ref = app_has_at_least_one_ref;
-    gCefBPH.on_schedule_message_pump_work = bph_on_schedule_pump;
+    /* MTML mode (multi_threaded_message_loop = 1): never register external pump callback */
+    gCefBPH.on_schedule_message_pump_work = NULL;
 
     memset(&gCefApp, 0, sizeof(gCefApp));
     gCefApp.base.size = sizeof(cef_app_t);
@@ -531,7 +567,13 @@ void puntaCEFShutdown(void)
     }
     puntaCEFCancelAllDownloads();
     gCefInitialized = NO;
-    usleep(120000);
+    /* Wait for all closing CEF browser clients to finish on_before_close before cef_shutdown() */
+    int waitedMs = 0;
+    while (__sync_fetch_and_add(&gCefLiveClients, 0) > 0 && waitedMs < 2000) {
+        usleep(20000);
+        waitedMs += 20;
+    }
+    usleep(50000);
     cef_shutdown();
 }
 
@@ -556,7 +598,8 @@ typedef struct PuntaCefClient {
     cef_find_handler_t find;
     cef_download_handler_t download;
     volatile int refcount;
-    PuntaWebView *view; /* non-owning; cleared in shutdown/dealloc */
+    pthread_mutex_t viewLock;
+    PuntaWebView *view; /* non-owning; guarded by viewLock, cleared in shutdown/dealloc */
     unsigned long pendingDestroyContainer; /* destroyed on main thread AFTER on_before_close */
 } PuntaCefClient;
 
@@ -568,6 +611,18 @@ static void puntaCefScheduleContainerDestroy(unsigned long cw)
                                   waitUntilDone: NO];
 }
 
+static void pccDispatchToView(PuntaCefClient *pc, SEL sel, id arg)
+{
+    if (!pc) return;
+    pthread_mutex_lock(&pc->viewLock);
+    PuntaWebView *v = pc->view ? [pc->view retain] : nil;
+    pthread_mutex_unlock(&pc->viewLock);
+    if (v) {
+        [v performSelectorOnMainThread: sel withObject: arg waitUntilDone: NO];
+        [v release];
+    }
+}
+
 static void CEF_CALLBACK pcc_add_ref(cef_base_ref_counted_t *base)
 {
     PuntaCefClient *c = (PuntaCefClient *)base;
@@ -577,12 +632,16 @@ static int CEF_CALLBACK pcc_release(cef_base_ref_counted_t *base)
 {
     PuntaCefClient *c = (PuntaCefClient *)base;
     if (__sync_sub_and_fetch(&c->refcount, 1) == 0) {
-        if (c->pendingDestroyContainer != 0) {
-            unsigned long cw = c->pendingDestroyContainer;
-            c->pendingDestroyContainer = 0;
+        pthread_mutex_lock(&c->viewLock);
+        unsigned long cw = c->pendingDestroyContainer;
+        c->pendingDestroyContainer = 0;
+        pthread_mutex_unlock(&c->viewLock);
+        if (cw != 0) {
             puntaCefScheduleContainerDestroy(cw);
         }
+        pthread_mutex_destroy(&c->viewLock);
         free(c);
+        __sync_sub_and_fetch(&gCefLiveClients, 1);
         return 1;
     }
     return 0;
@@ -832,6 +891,7 @@ static int CEF_CALLBACK ls_on_before_popup(
             int ph = (popupFeatures && popupFeatures->heightSet && popupFeatures->height >= 240) ? popupFeatures->height : 680;
             windowInfo->bounds.width = pw;
             windowInfo->bounds.height = ph;
+            cef_string_clear(&windowInfo->window_name);
             puntaCefStrFromC("Sign In — Web", &windowInfo->window_name);
         }
         if (client) {
@@ -841,10 +901,8 @@ static int CEF_CALLBACK ls_on_before_popup(
         [pool release];
         return 0; /* Allow genuine CEF popup with intact window.opener */
     }
-    if (pc->view && [u length] > 0) {
-        [pc->view performSelectorOnMainThread: @selector(_cefOpenPopupURL:)
-                                   withObject: [[u copy] autorelease]
-                                waitUntilDone: NO];
+    if ([u length] > 0) {
+        pccDispatchToView(pc, @selector(_cefOpenPopupURL:), [[u copy] autorelease]);
     }
     [pool release];
     return 1; /* Normal target=_blank link: open in PuntaWeb tab */
@@ -854,11 +912,17 @@ static void CEF_CALLBACK ls_on_after_created(cef_life_span_handler_t *self, cef_
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     PuntaCefClient *pc = ls_parent(self);
-    if (pc->view && browser) {
-        browser->base.add_ref(&browser->base);
-        [pc->view performSelectorOnMainThread: @selector(_cefAfterCreatedBox:)
-                                   withObject: [NSValue valueWithPointer: browser]
-                                waitUntilDone: NO];
+    if (pc && browser) {
+        pthread_mutex_lock(&pc->viewLock);
+        PuntaWebView *v = pc->view ? [pc->view retain] : nil;
+        pthread_mutex_unlock(&pc->viewLock);
+        if (v) {
+            browser->base.add_ref(&browser->base);
+            [v performSelectorOnMainThread: @selector(_cefAfterCreatedBox:)
+                                withObject: [NSValue valueWithPointer: browser]
+                             waitUntilDone: NO];
+            [v release];
+        }
     }
     [pool release];
 }
@@ -868,15 +932,15 @@ static void CEF_CALLBACK ls_on_before_close(cef_life_span_handler_t *self, cef_b
     (void)browser;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     PuntaCefClient *pc = ls_parent(self);
-    if (pc->pendingDestroyContainer != 0) {
+    if (pc) {
+        pthread_mutex_lock(&pc->viewLock);
         unsigned long cw = pc->pendingDestroyContainer;
         pc->pendingDestroyContainer = 0;
-        puntaCefScheduleContainerDestroy(cw);
-    }
-    if (pc->view) {
-        [pc->view performSelectorOnMainThread: @selector(_cefBeforeCloseMain)
-                                   withObject: nil
-                                waitUntilDone: NO];
+        pthread_mutex_unlock(&pc->viewLock);
+        if (cw != 0) {
+            puntaCefScheduleContainerDestroy(cw);
+        }
+        pccDispatchToView(pc, @selector(_cefBeforeCloseMain), nil);
     }
     [pool release];
 }
@@ -888,10 +952,8 @@ static void CEF_CALLBACK dp_on_address_change(cef_display_handler_t *self, cef_b
     (void)browser;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     PuntaCefClient *pc = dp_parent(self);
-    if (pc->view && frame && frame->is_main(frame)) {
-        [pc->view performSelectorOnMainThread: @selector(_cefAddressChanged:)
-                                   withObject: [[puntaNSFromCefStr(url) copy] autorelease]
-                                waitUntilDone: NO];
+    if (frame && frame->is_main(frame)) {
+        pccDispatchToView(pc, @selector(_cefAddressChanged:), [[puntaNSFromCefStr(url) copy] autorelease]);
     }
     [pool release];
 }
@@ -902,11 +964,7 @@ static void CEF_CALLBACK dp_on_title_change(cef_display_handler_t *self, cef_bro
     (void)browser;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     PuntaCefClient *pc = dp_parent(self);
-    if (pc->view) {
-        [pc->view performSelectorOnMainThread: @selector(_cefTitleChanged:)
-                                   withObject: [[puntaNSFromCefStr(title) copy] autorelease]
-                                waitUntilDone: NO];
-    }
+    pccDispatchToView(pc, @selector(_cefTitleChanged:), [[puntaNSFromCefStr(title) copy] autorelease]);
     [pool release];
 }
 
@@ -915,11 +973,7 @@ static void CEF_CALLBACK dp_on_fullscreen_change(cef_display_handler_t *self, ce
     (void)browser;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     PuntaCefClient *pc = dp_parent(self);
-    if (pc->view) {
-        [pc->view performSelectorOnMainThread: @selector(_cefFullscreenChangedNum:)
-                                   withObject: [NSNumber numberWithBool: (fullscreen != 0)]
-                                waitUntilDone: NO];
-    }
+    pccDispatchToView(pc, @selector(_cefFullscreenChangedNum:), [NSNumber numberWithBool: (fullscreen != 0)]);
     [pool release];
 }
 
@@ -928,11 +982,7 @@ static void CEF_CALLBACK dp_on_progress_change(cef_display_handler_t *self, cef_
     (void)browser;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     PuntaCefClient *pc = dp_parent(self);
-    if (pc->view) {
-        [pc->view performSelectorOnMainThread: @selector(_cefProgressChangedNum:)
-                                   withObject: [NSNumber numberWithDouble: progress]
-                                waitUntilDone: NO];
-    }
+    pccDispatchToView(pc, @selector(_cefProgressChangedNum:), [NSNumber numberWithDouble: progress]);
     [pool release];
 }
 
@@ -943,12 +993,10 @@ static int CEF_CALLBACK dp_on_console_msg(cef_display_handler_t *self, cef_brows
     (void)browser; (void)level;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     PuntaCefClient *pc = dp_parent(self);
-    if (pc->view && message) {
+    if (message) {
         NSString *m = [NSString stringWithFormat: @"%@ (%@:%d)",
                        puntaNSFromCefStr(message), puntaNSFromCefStr(source), line];
-        [pc->view performSelectorOnMainThread: @selector(_cefConsoleMessage:)
-                                   withObject: m
-                                waitUntilDone: NO];
+        pccDispatchToView(pc, @selector(_cefConsoleMessage:), m);
     }
     [pool release];
     return 0;
@@ -961,16 +1009,12 @@ static void CEF_CALLBACK ld_on_loading_state_change(cef_load_handler_t *self, ce
     (void)browser;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     PuntaCefClient *pc = ld_parent(self);
-    if (pc->view) {
-        NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
-            [NSNumber numberWithBool: (isLoading != 0)], @"loading",
-            [NSNumber numberWithBool: (canGoBack != 0)], @"back",
-            [NSNumber numberWithBool: (canGoForward != 0)], @"fwd",
-            nil];
-        [pc->view performSelectorOnMainThread: @selector(_cefLoadingStateDict:)
-                                   withObject: info
-                                waitUntilDone: NO];
-    }
+    NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithBool: (isLoading != 0)], @"loading",
+        [NSNumber numberWithBool: (canGoBack != 0)], @"back",
+        [NSNumber numberWithBool: (canGoForward != 0)], @"fwd",
+        nil];
+    pccDispatchToView(pc, @selector(_cefLoadingStateDict:), info);
     [pool release];
 }
 
@@ -982,11 +1026,7 @@ static void CEF_CALLBACK fn_on_find_result(cef_find_handler_t *self, cef_browser
     (void)browser; (void)identifier; (void)selectionRect; (void)activeMatchOrdinal; (void)finalUpdate;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     PuntaCefClient *pc = fn_parent(self);
-    if (pc->view) {
-        [pc->view performSelectorOnMainThread: @selector(_cefFindResultCountNum:)
-                                   withObject: [NSNumber numberWithInt: count]
-                                waitUntilDone: NO];
-    }
+    pccDispatchToView(pc, @selector(_cefFindResultCountNum:), [NSNumber numberWithInt: count]);
     [pool release];
 }
 
@@ -1028,8 +1068,7 @@ static int CEF_CALLBACK dl_on_before_download(cef_download_handler_t *self, cef_
             cef_string_userfree_free(u);
         }
     }
-    NSMutableArray *list = puntaCEFDownloadsList();
-    NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+    NSDictionary *entry = [NSDictionary dictionaryWithObjectsAndKeys:
         [NSNumber numberWithUnsignedInt: dlId], @"cefId",
         [NSNumber numberWithInt: brId], @"ownerBrowserId",
         [dest lastPathComponent], @"filename",
@@ -1041,16 +1080,15 @@ static int CEF_CALLBACK dl_on_before_download(cef_download_handler_t *self, cef_
         [NSNumber numberWithLongLong: 0], @"totalBytes",
         [NSNumber numberWithLongLong: 0], @"speed",
         nil];
-    [list insertObject: entry atIndex: 0];
-    puntaCEFNotifyDownloadsChanged();
+    if (gCefPumpHelper) {
+        [gCefPumpHelper performSelectorOnMainThread: @selector(addDownloadEntryDict:)
+                                         withObject: entry
+                                      waitUntilDone: NO];
+    }
 
     /* If this download was triggered inside a newly-opened blank popup tab, hide/detach
      * the blank tab from the tab bar while keeping its browser alive in the background. */
-    if (pc && pc->view) {
-        [pc->view performSelectorOnMainThread: @selector(_cefDidStartDownloadFromBlankTab)
-                                   withObject: nil
-                                waitUntilDone: NO];
-    }
+    pccDispatchToView(pc, @selector(_cefDidStartDownloadFromBlankTab), nil);
 
     cef_string_t cdest;
     puntaCefStrFromNS(dest, &cdest);
@@ -1064,20 +1102,12 @@ static void CEF_CALLBACK dl_on_download_updated(cef_download_handler_t *self, ce
                                                 cef_download_item_t *item, cef_download_item_callback_t *callback)
 {
     (void)self; (void)browser;
-    if (!item) return;
+    if (!item || !gCefPumpHelper) return;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     uint32_t dlId = item->get_id(item);
-    NSMutableArray *list = puntaCEFDownloadsList();
-    NSMutableDictionary *entry = nil;
-    NSUInteger i;
-    for (i = 0; i < [list count]; i++) {
-        NSMutableDictionary *d = [list objectAtIndex: i];
-        if ([[d objectForKey: @"cefId"] unsignedIntValue] == dlId) {
-            entry = d;
-            break;
-        }
-    }
-    if (!entry) { [pool release]; return; }
+
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    [info setObject: [NSNumber numberWithUnsignedInt: dlId] forKey: @"cefId"];
 
     if (item->get_full_path) {
         cef_string_userfree_t fp = item->get_full_path(item);
@@ -1085,49 +1115,46 @@ static void CEF_CALLBACK dl_on_download_updated(cef_download_handler_t *self, ce
             NSString *fullPath = puntaNSFromCefStr(fp);
             cef_string_userfree_free(fp);
             if ([fullPath length] > 0) {
-                [entry setObject: fullPath forKey: @"path"];
-                [entry setObject: [fullPath lastPathComponent] forKey: @"filename"];
+                [info setObject: fullPath forKey: @"path"];
             }
         }
     }
     int64_t rec = item->get_received_bytes ? item->get_received_bytes(item) : 0;
     int64_t tot = item->get_total_bytes ? item->get_total_bytes(item) : 0;
     int64_t spd = item->get_current_speed ? item->get_current_speed(item) : 0;
-    [entry setObject: [NSNumber numberWithLongLong: rec] forKey: @"receivedBytes"];
-    [entry setObject: [NSNumber numberWithLongLong: tot] forKey: @"totalBytes"];
-    [entry setObject: [NSNumber numberWithLongLong: spd] forKey: @"speed"];
+    [info setObject: [NSNumber numberWithLongLong: rec] forKey: @"receivedBytes"];
+    [info setObject: [NSNumber numberWithLongLong: tot] forKey: @"totalBytes"];
+    [info setObject: [NSNumber numberWithLongLong: spd] forKey: @"speed"];
 
     int pct = item->get_percent_complete(item);
     if (pct >= 0) {
-        [entry setObject: [NSNumber numberWithDouble: (double)pct / 100.0] forKey: @"progress"];
+        [info setObject: [NSNumber numberWithDouble: (double)pct / 100.0] forKey: @"progress"];
     } else if (tot > 0 && rec >= 0) {
-        [entry setObject: [NSNumber numberWithDouble: (double)rec / (double)tot] forKey: @"progress"];
+        [info setObject: [NSNumber numberWithDouble: (double)rec / (double)tot] forKey: @"progress"];
     }
 
-    cef_download_item_callback_t *oldCb = (cef_download_item_callback_t *)[[entry objectForKey: @"cefCancelPtr"] pointerValue];
     if (item->is_complete(item)) {
-        [entry setObject: @"Completed" forKey: @"status"];
-        [entry setObject: [NSNumber numberWithDouble: 1.0] forKey: @"progress"];
-        [entry setObject: [NSNumber numberWithLongLong: 0] forKey: @"speed"];
-        if (oldCb) { oldCb->base.release(&oldCb->base); [entry removeObjectForKey: @"cefCancelPtr"]; }
+        [info setObject: @"Completed" forKey: @"status"];
+        [info setObject: [NSNumber numberWithDouble: 1.0] forKey: @"progress"];
+        [info setObject: [NSNumber numberWithLongLong: 0] forKey: @"speed"];
     } else if (item->is_canceled(item)) {
-        [entry setObject: @"Cancelled" forKey: @"status"];
-        [entry setObject: [NSNumber numberWithLongLong: 0] forKey: @"speed"];
-        if (oldCb) { oldCb->base.release(&oldCb->base); [entry removeObjectForKey: @"cefCancelPtr"]; }
+        [info setObject: @"Cancelled" forKey: @"status"];
+        [info setObject: [NSNumber numberWithLongLong: 0] forKey: @"speed"];
     } else if (item->is_interrupted && item->is_interrupted(item)) {
-        [entry setObject: @"Interrupted" forKey: @"status"];
-        [entry setObject: [NSNumber numberWithLongLong: 0] forKey: @"speed"];
+        [info setObject: @"Interrupted" forKey: @"status"];
+        [info setObject: [NSNumber numberWithLongLong: 0] forKey: @"speed"];
         if (callback) {
-            if (oldCb) oldCb->base.release(&oldCb->base);
             callback->base.add_ref(&callback->base);
-            [entry setObject: [NSValue valueWithPointer: callback] forKey: @"cefCancelPtr"];
+            [info setObject: [NSValue valueWithPointer: callback] forKey: @"cefCancelPtr"];
         }
     } else if (callback) {
-        if (oldCb) oldCb->base.release(&oldCb->base);
         callback->base.add_ref(&callback->base);
-        [entry setObject: [NSValue valueWithPointer: callback] forKey: @"cefCancelPtr"];
+        [info setObject: [NSValue valueWithPointer: callback] forKey: @"cefCancelPtr"];
     }
-    puntaCEFNotifyDownloadsChanged();
+
+    [gCefPumpHelper performSelectorOnMainThread: @selector(updateDownloadEntryDict:)
+                                     withObject: [[info copy] autorelease]
+                                  waitUntilDone: NO];
     [pool release];
 }
 
@@ -1167,6 +1194,8 @@ static PuntaCefClient *puntaCreateCefClient(PuntaWebView *view)
 {
     PuntaCefClient *c = (PuntaCefClient *)calloc(1, sizeof(PuntaCefClient));
     c->refcount = 1;
+    __sync_add_and_fetch(&gCefLiveClients, 1);
+    pthread_mutex_init(&c->viewLock, NULL);
     c->view = view;
 
     c->client.base.size = sizeof(cef_client_t);
@@ -1242,6 +1271,16 @@ static int CEF_CALLBACK sv_release(cef_base_ref_counted_t *b)
 {
     PuntaSourceVisitor *sv = (PuntaSourceVisitor *)b;
     if (__sync_sub_and_fetch(&sv->refcount, 1) == 0) {
+        if (sv->view) {
+            if (gCefPumpHelper) {
+                [gCefPumpHelper performSelectorOnMainThread: @selector(releaseObjOnMain:)
+                                                 withObject: sv->view
+                                              waitUntilDone: NO];
+            } else {
+                [sv->view release];
+            }
+            sv->view = nil;
+        }
         [sv->action release];
         free(sv);
         return 1;
@@ -1255,7 +1294,7 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     PuntaSourceVisitor *sv = (PuntaSourceVisitor *)self;
-    if (sv->view && ![sv->view isShutDown]) {
+    if (sv->view) {
         NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
             puntaNSFromCefStr(str), @"html",
             (sv->action ? sv->action : @""), @"action",
@@ -1305,11 +1344,11 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
     Display *dpy = puntaCefXDisplay();
     if (!dpy) return;
     if (containerXWin == 0) {
-        gCefXErr = 0;
-        XErrorHandler prev = XSetErrorHandler(puntaCefXErrHandler);
+        int errBefore = __sync_fetch_and_add(&gCefXErrSeq, 0);
         Window cw = XCreateSimpleWindow(dpy, (Window)hostXWin, lastX, lastY,
                                         (unsigned int)w, (unsigned int)h, 0, 0, 0xFFFFFF);
-        if (cw != None && gCefXErr == 0) {
+        XSync(dpy, False);
+        if (cw != None && __sync_fetch_and_add(&gCefXErrSeq, 0) == errBefore) {
             XSetWindowAttributes swa;
             swa.bit_gravity = NorthWestGravity;
             XChangeWindowAttributes(dpy, cw, CWBitGravity, &swa);
@@ -1322,7 +1361,6 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
             XSync(dpy, False);
             containerXWin = (unsigned long)cw;
         }
-        XSetErrorHandler(prev);
     }
     PuntaCefClient *pc = puntaCreateCefClient(self);
     cefClient = pc;
@@ -1375,8 +1413,6 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
     if (lastW < 16 || lastH < 16) return;
     Display *dpy = puntaCefXDisplay();
     if (!dpy) return;
-    gCefXErr = 0;
-    XErrorHandler prev = XSetErrorHandler(puntaCefXErrHandler);
     if (containerXWin != 0) {
         XMoveResizeWindow(dpy, (Window)containerXWin, lastX, lastY, (unsigned int)lastW, (unsigned int)lastH);
         XMapWindow(dpy, (Window)containerXWin);
@@ -1436,7 +1472,6 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
         }
     }
     XFlush(dpy);
-    XSetErrorHandler(prev);
     if (cefBrowser && !isShutDown) {
         cef_browser_t *br = (cef_browser_t *)cefBrowser;
         cef_browser_host_t *host = br->get_host(br);
@@ -1494,11 +1529,8 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
     if (browserXWin != 0) {
         Display *dpy = puntaCefXDisplay();
         if (dpy) {
-            gCefXErr = 0;
-            XErrorHandler prev = XSetErrorHandler(puntaCefXErrHandler);
             XSetInputFocus(dpy, (Window)browserXWin, RevertToParent, CurrentTime);
             XFlush(dpy);
-            XSetErrorHandler(prev);
         }
     }
     cef_browser_t *br = (cef_browser_t *)cefBrowser;
@@ -1554,19 +1586,20 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
     BOOL deferContainerDestroy = (cefBrowser != NULL && cefClient != NULL && containerXWin != 0);
     if (cefClient) {
         PuntaCefClient *pc = (PuntaCefClient *)cefClient;
+        pthread_mutex_lock(&pc->viewLock);
         pc->view = nil;
+        if (deferContainerDestroy) {
+            pc->pendingDestroyContainer = containerXWin;
+        }
+        pthread_mutex_unlock(&pc->viewLock);
         if (deferContainerDestroy) {
             /* Lower behind active tab immediately, but keep containerXWin mapped & alive until
              * ls_on_before_close so Chromium's GPU/EGL surface is never destroyed mid-swap! */
             Display *dpy = puntaCefXDisplay();
             if (dpy) {
-                gCefXErr = 0;
-                XErrorHandler prev = XSetErrorHandler(puntaCefXErrHandler);
                 XLowerWindow(dpy, (Window)containerXWin);
                 XFlush(dpy);
-                XSetErrorHandler(prev);
             }
-            pc->pendingDestroyContainer = containerXWin;
             containerXWin = 0;
         }
         pcc_release(&pc->client.base);
@@ -1585,11 +1618,8 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
     if (containerXWin != 0) {
         Display *dpy = puntaCefXDisplay();
         if (dpy) {
-            gCefXErr = 0;
-            XErrorHandler prev = XSetErrorHandler(puntaCefXErrHandler);
             XDestroyWindow(dpy, (Window)containerXWin);
             XFlush(dpy);
-            XSetErrorHandler(prev);
         }
         containerXWin = 0;
     }
@@ -1618,8 +1648,6 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
         if (brValid) {
             Window root = None, parent = None, *children = NULL;
             unsigned int nchild = 0;
-            gCefXErr = 0;
-            XErrorHandler prev = XSetErrorHandler(puntaCefXErrHandler);
             if (XQueryTree(dpy, (Window)browserXWin, &root, &parent, &children, &nchild)) {
                 brParent = (unsigned long)parent;
                 if (children) XFree(children);
@@ -1628,7 +1656,6 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
                 XReparentWindow(dpy, (Window)browserXWin, (Window)containerXWin, 0, 0);
                 XSync(dpy, False);
             }
-            XSetErrorHandler(prev);
         }
     }
     NSLog(@"PuntaWeb CEF: afterCreated host=0x%lx cont=0x%lx br=0x%lx valid=%d brParent=0x%lx rect=%d,%d %dx%d",
@@ -1714,6 +1741,7 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
 
 - (void) _cefSourceReceivedDict: (NSDictionary *)info
 {
+    if (isShutDown) return;
     NSString *html = [info objectForKey: @"html"] ?: @"";
     NSString *act  = [info objectForKey: @"action"] ?: @"";
     if (delegate && [delegate respondsToSelector: @selector(webView:didFinishSourceHTML:action:)]) {
@@ -1893,7 +1921,7 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
     if (!fr) return;
     PuntaSourceVisitor *sv = (PuntaSourceVisitor *)calloc(1, sizeof(PuntaSourceVisitor));
     sv->refcount = 1;
-    sv->view = self;
+    sv->view = [self retain];
     sv->action = [act copy];
     sv->visitor.base.size = sizeof(cef_string_visitor_t);
     sv->visitor.base.add_ref = sv_add_ref;

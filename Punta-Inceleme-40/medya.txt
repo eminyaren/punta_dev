@@ -1,0 +1,10 @@
+playing registered
+[PuntaMedia] {"event":"playing","time":43,"ready":4,"network":1,"buffered":[],"error":null,"frames":null,"dropped":null}
+fullscreenchange absent
+pause absent
+waiting registered
+[PuntaMedia] {"event":"waiting","time":43,"ready":4,"network":1,"buffered":[],"error":null,"frames":null,"dropped":null}
+stalled registered
+[PuntaMedia] {"event":"stalled","time":43,"ready":4,"network":1,"buffered":[],"error":null,"frames":null,"dropped":null}
+playing registered
+[PuntaMedia] {"event":"playing","time":43,"ready":4,"network":1,"buffered":[],"error":null,"frames":null,"dropped":null}

@@ -2,6 +2,7 @@
 #define PuntaFILEOPS_H
 
 #import <AppKit/AppKit.h>
+#import <GNUstepGUI/GSDisplayServer.h>
 #import "PuntaLocalize.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -12,8 +13,12 @@
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <sys/vfs.h>
+#include <sys/wait.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+#include <dlfcn.h>
+#include <X11/Xlib.h>
+#include <X11/Xatom.h>
 
 static NSMutableArray *gPuntaActiveCopyJobs = nil;
 static NSMutableArray *gPuntaPendingCopyJobs = nil;
@@ -1376,6 +1381,181 @@ static inline BOOL puntaCompressPath(NSString *src)
     return ([t terminationStatus] == 0);
 }
 
+static inline BOOL puntaIsArchivePath(NSString *path)
+{
+    if (!path || [path length] == 0) return NO;
+    NSString *lo = [path lowercaseString];
+    if ([lo hasSuffix: @".tar.gz"] || [lo hasSuffix: @".tar.bz2"] ||
+        [lo hasSuffix: @".tar.xz"] || [lo hasSuffix: @".tar.zst"] ||
+        [lo hasSuffix: @".tgz"]    || [lo hasSuffix: @".tbz2"] ||
+        [lo hasSuffix: @".txz"]    || [lo hasSuffix: @".tar"]  ||
+        [lo hasSuffix: @".zip"]    || [lo hasSuffix: @".7z"]   ||
+        [lo hasSuffix: @".rar"]    || [lo hasSuffix: @".gz"]   ||
+        [lo hasSuffix: @".bz2"]    || [lo hasSuffix: @".xz"]) {
+        return YES;
+    }
+    return NO;
+}
+
+static inline BOOL puntaExtractArchiveHere(NSString *arcPath)
+{
+    if (!arcPath || [arcPath length] == 0) return NO;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *parentDir = [arcPath stringByDeletingLastPathComponent];
+    NSString *fname = [arcPath lastPathComponent];
+    NSString *lo = [fname lowercaseString];
+
+    /* Compute clean destination folder name */
+    NSString *stem = fname;
+    NSArray *compound = [NSArray arrayWithObjects: @".tar.gz", @".tar.bz2", @".tar.xz", @".tar.zst", nil];
+    BOOL stripped = NO;
+    NSUInteger ci;
+    for (ci = 0; ci < [compound count]; ci++) {
+        NSString *sfx = [compound objectAtIndex: ci];
+        if ([lo hasSuffix: sfx] && [fname length] > [sfx length]) {
+            stem = [fname substringToIndex: [fname length] - [sfx length]];
+            stripped = YES;
+            break;
+        }
+    }
+    if (!stripped) stem = [fname stringByDeletingPathExtension];
+    if (!stem || [stem length] == 0) stem = @"Extracted";
+
+    NSString *tmpDir = [parentDir stringByAppendingPathComponent:
+        [NSString stringWithFormat: @".punta_extract_%d_%u", (int)getpid(), (unsigned)time(NULL)]];
+    if (![fm createDirectoryAtPath: tmpDir withIntermediateDirectories: YES attributes: nil error: NULL]) {
+        return NO;
+    }
+
+    NSTask *t = nil;
+    @try {
+        if ([lo hasSuffix: @".tar.gz"] || [lo hasSuffix: @".tgz"] ||
+            [lo hasSuffix: @".tar.bz2"] || [lo hasSuffix: @".tbz2"] ||
+            [lo hasSuffix: @".tar.xz"] || [lo hasSuffix: @".txz"] ||
+            [lo hasSuffix: @".tar.zst"] || [lo hasSuffix: @".tar"]) {
+            t = [NSTask launchedTaskWithLaunchPath: @"/bin/tar"
+                                         arguments: [NSArray arrayWithObjects:
+                                             @"--no-same-owner", @"--no-same-permissions",
+                                             @"-xf", arcPath, @"-C", tmpDir, nil]];
+        } else if ([lo hasSuffix: @".zip"]) {
+            t = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/unzip"
+                                         arguments: [NSArray arrayWithObjects: @"-o", @"-q", arcPath, @"-d", tmpDir, nil]];
+        } else if ([lo hasSuffix: @".7z"] || [lo hasSuffix: @".rar"]) {
+            NSString *bin7z = [fm isExecutableFileAtPath: @"/usr/bin/7z"] ? @"/usr/bin/7z" : @"/usr/bin/bsdtar";
+            NSArray *args = [bin7z hasSuffix: @"7z"]
+                ? [NSArray arrayWithObjects: @"x", @"-y", [NSString stringWithFormat: @"-o%@", tmpDir], arcPath, nil]
+                : [NSArray arrayWithObjects: @"-xf", arcPath, @"-C", tmpDir, nil];
+            t = [NSTask launchedTaskWithLaunchPath: bin7z arguments: args];
+        } else if ([lo hasSuffix: @".gz"] || [lo hasSuffix: @".bz2"] || [lo hasSuffix: @".xz"]) {
+            NSString *tool = [lo hasSuffix: @".gz"] ? @"gunzip -c"
+                           : ([lo hasSuffix: @".bz2"] ? @"bunzip2 -c" : @"xz -dc");
+            NSString *outFile = [tmpDir stringByAppendingPathComponent: stem];
+            NSString *shCmd = [NSString stringWithFormat: @"%@ -- \"$1\" > \"$2\"", tool];
+            t = [NSTask launchedTaskWithLaunchPath: @"/bin/sh"
+                                         arguments: [NSArray arrayWithObjects: @"-c", shCmd, @"_", arcPath, outFile, nil]];
+        } else if ([fm isExecutableFileAtPath: @"/usr/bin/bsdtar"]) {
+            t = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/bsdtar"
+                                         arguments: [NSArray arrayWithObjects: @"-xf", arcPath, @"-C", tmpDir, nil]];
+        }
+        if (t) [t waitUntilExit];
+    } @catch (NSException *ex) {
+        t = nil;
+    }
+
+    if (!t || [t terminationStatus] != 0) {
+        [fm removeItemAtPath: tmpDir error: NULL];
+        return NO;
+    }
+
+    /* Smart unwrap: if archive contains a single top-level item, move it directly into parentDir;
+     * otherwise rename tmpDir to stem (unique) so we never clutter parentDir. */
+    NSArray *top = [fm contentsOfDirectoryAtPath: tmpDir error: NULL];
+    BOOL ok = NO;
+    if (top && [top count] == 1) {
+        NSString *only = [top objectAtIndex: 0];
+        NSString *srcOnly = [tmpDir stringByAppendingPathComponent: only];
+        /* Reject top-level escaping symlinks */
+        struct stat lst;
+        if (lstat([srcOnly UTF8String], &lst) == 0 && S_ISLNK(lst.st_mode)) {
+            char lbuf[PATH_MAX];
+            ssize_t ln = readlink([srcOnly UTF8String], lbuf, sizeof(lbuf) - 1);
+            if (ln > 0) {
+                lbuf[ln] = '\0';
+                if (lbuf[0] == '/' || strstr(lbuf, "..") != NULL) {
+                    [fm removeItemAtPath: tmpDir error: NULL];
+                    return NO;
+                }
+            }
+        }
+        NSString *dstOnly = [parentDir stringByAppendingPathComponent: only];
+        int n = 2;
+        while ([fm fileExistsAtPath: dstOnly]) {
+            dstOnly = [parentDir stringByAppendingPathComponent:
+                [NSString stringWithFormat: @"%@_%d", only, n++]];
+        }
+        ok = [fm moveItemAtPath: srcOnly toPath: dstOnly error: NULL];
+        [fm removeItemAtPath: tmpDir error: NULL];
+    } else {
+        NSString *dstDir = [parentDir stringByAppendingPathComponent: stem];
+        int n = 2;
+        while ([fm fileExistsAtPath: dstDir]) {
+            dstDir = [parentDir stringByAppendingPathComponent:
+                [NSString stringWithFormat: @"%@_%d", stem, n++]];
+        }
+        ok = [fm moveItemAtPath: tmpDir toPath: dstDir error: NULL];
+        if (!ok) [fm removeItemAtPath: tmpDir error: NULL];
+    }
+    return ok;
+}
+
+static inline BOOL puntaIsExecutableBinaryOrScript(NSString *path)
+{
+    if (!path || [path length] == 0) return NO;
+    const char *cpath = [path UTF8String];
+    struct stat st;
+    if (stat(cpath, &st) != 0 || !S_ISREG(st.st_mode)) return NO;
+    if ((st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) == 0) return NO;
+    if (access(cpath, X_OK) != 0) return NO;
+
+    /* Skip shared libraries (.so, .so.*) */
+    NSString *fname = [[path lastPathComponent] lowercaseString];
+    if ([fname hasSuffix: @".so"] || [fname rangeOfString: @".so."].location != NSNotFound) return NO;
+
+    /* Verify ELF magic or #! shebang so accidentally chmod +x data files don't try to exec */
+    FILE *fp = fopen(cpath, "rb");
+    if (!fp) return NO;
+    unsigned char hdr[4] = {0, 0, 0, 0};
+    size_t nr = fread(hdr, 1, 4, fp);
+    fclose(fp);
+    if (nr >= 4 && hdr[0] == 0x7f && hdr[1] == 'E' && hdr[2] == 'L' && hdr[3] == 'F') return YES;
+    if (nr >= 2 && hdr[0] == '#' && hdr[1] == '!') return YES;
+    return NO;
+}
+
+static inline BOOL puntaLaunchExecutableFile(NSString *path)
+{
+    if (!path || [path length] == 0) return NO;
+    const char *cpath = [path UTF8String];
+    const char *cdir = [[path stringByDeletingLastPathComponent] UTF8String];
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        pid_t pid2 = fork();
+        if (pid2 == 0) {
+            if (cdir && cdir[0]) (void)chdir(cdir);
+            char *const argv[] = { (char *)cpath, NULL };
+            execv(cpath, argv);
+            _exit(127);
+        }
+        _exit(0);
+    } else if (pid > 0) {
+        int st = 0;
+        waitpid(pid, &st, 0);
+        return YES;
+    }
+    return NO;
+}
+
 static inline BOOL puntaMoveToTrash(NSString *src)
 {
     if (!src) return NO;
@@ -1579,6 +1759,325 @@ static inline BOOL puntaSetPathPermissions(NSString *path, mode_t mode, BOOL rec
         return (puntaRunPrivileged(cmd) == 0);
     }
     return NO;
+}
+
+/* ============================================================================
+ * PuntaKit Global Drag-and-Drop Helpers (Shared across Finder & all Punta apps)
+ * - Always skips current process PID (getpid()) and stale/dead PID plist files
+ *   when scanning /tmp/punta_win_<uid>_*.plist so an app's own windows are never
+ *   hijacked as "external" drop targets.
+ * ============================================================================ */
+static inline BOOL puntaHasDockTargetAtScreenPoint(NSPoint sp)
+{
+    NSString *dpath = [puntaRuntimeDir() stringByAppendingPathComponent: @"dock_rect"];
+    NSString *dstr = [NSString stringWithContentsOfFile: dpath encoding: NSUTF8StringEncoding error: nil];
+    if (dstr) {
+        float dx = 0, dy = 0, dw = 0, dh = 0;
+        if (sscanf([dstr UTF8String], "%f %f %f %f", &dx, &dy, &dw, &dh) == 4 &&
+            NSPointInRect(sp, NSMakeRect(dx, dy, dw, dh))) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static inline pid_t puntaX11GetWindowPidAndType(
+    int (*fnGetProp)(Display*, Window, Atom, long, long, Bool, Atom, Atom*, int*, unsigned long*, unsigned long*, unsigned char**),
+    int (*fnFree)(void*),
+    Display *dpy, Window w, Atom pidAtom, Atom typeAtom, Atom desktopAtom, Atom dockAtom,
+    BOOL *outIsDesktopOrDock)
+{
+    if (outIsDesktopOrDock) *outIsDesktopOrDock = NO;
+    Atom actType = None;
+    int actFmt = 0;
+    unsigned long nitems = 0, bytesAfter = 0;
+    unsigned char *prop = NULL;
+    if (typeAtom != None &&
+        fnGetProp(dpy, w, typeAtom, 0, 8, False, XA_ATOM, &actType, &actFmt, &nitems, &bytesAfter, &prop) == Success && prop) {
+        Atom *atoms = (Atom *)prop;
+        unsigned long ai;
+        for (ai = 0; ai < nitems; ai++) {
+            if (atoms[ai] == desktopAtom || atoms[ai] == dockAtom) {
+                if (outIsDesktopOrDock) *outIsDesktopOrDock = YES;
+                break;
+            }
+        }
+        fnFree(prop);
+        prop = NULL;
+    }
+    if (pidAtom != None &&
+        fnGetProp(dpy, w, pidAtom, 0, 1, False, XA_CARDINAL, &actType, &actFmt, &nitems, &bytesAfter, &prop) == Success && prop) {
+        pid_t pid = (nitems >= 1) ? (pid_t)(*(unsigned long *)prop) : 0;
+        fnFree(prop);
+        return pid;
+    }
+    return 0;
+}
+
+static Window gPuntaDragGhostXWin = None;
+
+static inline void puntaRegisterDragGhostWindow(NSWindow *win)
+{
+    if (!win) { gPuntaDragGhostXWin = None; return; }
+    NSInteger wn = [win windowNumber];
+    if (wn > 0) {
+        void *dev = [GSCurrentServer() windowDevice: (int)wn];
+        gPuntaDragGhostXWin = dev ? (Window)(uintptr_t)dev : None;
+    }
+}
+
+static int puntaDropXErrHandler(Display *d, XErrorEvent *e)
+{
+    (void)d; (void)e;
+    return 0;
+}
+
+/* Query live X11 stacking order (top-to-bottom) for the topmost IsViewable non-override-redirect
+ * managed window under the real X11 root pointer. Returns:
+ *   > 0 : PID of the topmost viewable external Punta app window that accepts global drops
+ *     0 : Desktop / Dock / our own process / non-Punta window is on top (do NOT drop to hidden apps below) */
+static inline pid_t puntaTopmostExternalDropPidAtScreenPoint(NSPoint sp)
+{
+    typedef Display *(*PFN_XOpenDisplay)(const char *);
+    typedef Atom (*PFN_XInternAtom)(Display *, const char *, Bool);
+    typedef Status (*PFN_XQueryTree)(Display *, Window, Window *, Window *, Window **, unsigned int *);
+    typedef Status (*PFN_XGetWindowAttributes)(Display *, Window, XWindowAttributes *);
+    typedef int (*PFN_XGetWindowProperty)(Display *, Window, Atom, long, long, Bool, Atom, Atom *, int *, unsigned long *, unsigned long *, unsigned char **);
+    typedef Bool (*PFN_XQueryPointer)(Display *, Window, Window *, Window *, int *, int *, int *, int *, unsigned int *);
+    typedef XErrorHandler (*PFN_XSetErrorHandler)(XErrorHandler);
+    typedef int (*PFN_XFree)(void *);
+
+    static void *xlib = NULL;
+    static Display *dpy = NULL;
+    static PFN_XOpenDisplay fnOpen = NULL;
+    static PFN_XInternAtom fnIntern = NULL;
+    static PFN_XQueryTree fnTree = NULL;
+    static PFN_XGetWindowAttributes fnAttr = NULL;
+    static PFN_XGetWindowProperty fnProp = NULL;
+    static PFN_XQueryPointer fnPtr = NULL;
+    static PFN_XSetErrorHandler fnErr = NULL;
+    static PFN_XFree fnFree = NULL;
+    static Atom pidAtom = None, typeAtom = None, desktopAtom = None, dockAtom = None;
+    static BOOL triedLoad = NO;
+
+    if (!triedLoad) {
+        triedLoad = YES;
+        xlib = dlopen("libX11.so.6", RTLD_LAZY);
+        if (xlib) {
+            fnOpen   = (PFN_XOpenDisplay)dlsym(xlib, "XOpenDisplay");
+            fnIntern = (PFN_XInternAtom)dlsym(xlib, "XInternAtom");
+            fnTree   = (PFN_XQueryTree)dlsym(xlib, "XQueryTree");
+            fnAttr   = (PFN_XGetWindowAttributes)dlsym(xlib, "XGetWindowAttributes");
+            fnProp   = (PFN_XGetWindowProperty)dlsym(xlib, "XGetWindowProperty");
+            fnPtr    = (PFN_XQueryPointer)dlsym(xlib, "XQueryPointer");
+            fnErr    = (PFN_XSetErrorHandler)dlsym(xlib, "XSetErrorHandler");
+            fnFree   = (PFN_XFree)dlsym(xlib, "XFree");
+            if (fnOpen) {
+                dpy = fnOpen(NULL);
+                if (dpy) {
+                    if (fnErr) fnErr(puntaDropXErrHandler);
+                    if (fnIntern) {
+                        pidAtom     = fnIntern(dpy, "_NET_WM_PID", True);
+                        typeAtom    = fnIntern(dpy, "_NET_WM_WINDOW_TYPE", True);
+                        desktopAtom = fnIntern(dpy, "_NET_WM_WINDOW_TYPE_DESKTOP", True);
+                        dockAtom    = fnIntern(dpy, "_NET_WM_WINDOW_TYPE_DOCK", True);
+                    }
+                }
+            }
+        }
+    }
+    if (!dpy || !fnTree || !fnAttr || !fnProp || !fnFree) {
+        return 0;
+    }
+
+    int scr = DefaultScreen(dpy);
+    int screenH = DisplayHeight(dpy, scr);
+    int x11x = (int)sp.x;
+    int x11y = screenH - (int)sp.y;
+    /* Read real X11 root pointer directly so XRandR resolution changes never cause Y-coordinate drift */
+    if (fnPtr) {
+        Window qr = None, qc = None;
+        int qrx = 0, qry = 0, qwx = 0, qwy = 0;
+        unsigned int qmask = 0;
+        if (fnPtr(dpy, DefaultRootWindow(dpy), &qr, &qc, &qrx, &qry, &qwx, &qwy, &qmask)) {
+            x11x = qrx;
+            x11y = qry;
+        }
+    }
+
+    pid_t myPid = getpid();
+    pid_t foundPid = 0;
+
+    Window rootRet = None, parentRet = None, *children = NULL;
+    unsigned int nchild = 0;
+    if (fnTree(dpy, DefaultRootWindow(dpy), &rootRet, &parentRet, &children, &nchild) && children) {
+        int i;
+        for (i = (int)nchild - 1; i >= 0; i--) {
+            Window w = children[i];
+            if (gPuntaDragGhostXWin != None && w == gPuntaDragGhostXWin) continue;
+            XWindowAttributes attr;
+            if (!fnAttr(dpy, w, &attr)) continue;
+            if (attr.map_state != IsViewable || attr.override_redirect || attr.class == InputOnly) continue;
+            if (attr.width <= 1 || attr.height <= 1) continue;
+            if (x11x < attr.x || x11x >= attr.x + attr.width ||
+                x11y < attr.y || x11y >= attr.y + attr.height) {
+                continue;
+            }
+
+            BOOL isDeskOrDock = NO;
+            BOOL isGhostFrame = NO;
+            pid_t wpid = puntaX11GetWindowPidAndType(fnProp, fnFree, dpy, w, pidAtom, typeAtom, desktopAtom, dockAtom, &isDeskOrDock);
+            if (isDeskOrDock) {
+                /* Hit Desktop or Dock directly: nothing above it */
+                break;
+            }
+            if (wpid == 0) {
+                /* puntawm frame: inspect viewable child client window */
+                Window cr = None, cp = None, *sub = NULL;
+                unsigned int nsub = 0;
+                if (fnTree(dpy, w, &cr, &cp, &sub, &nsub) && sub) {
+                    int si;
+                    for (si = (int)nsub - 1; si >= 0; si--) {
+                        if (gPuntaDragGhostXWin != None && sub[si] == gPuntaDragGhostXWin) {
+                            isGhostFrame = YES;
+                            break;
+                        }
+                        XWindowAttributes sattr;
+                        if (!fnAttr(dpy, sub[si], &sattr) || sattr.map_state != IsViewable) continue;
+                        BOOL subDesk = NO;
+                        pid_t spid = puntaX11GetWindowPidAndType(fnProp, fnFree, dpy, sub[si], pidAtom, typeAtom, desktopAtom, dockAtom, &subDesk);
+                        if (subDesk) { isDeskOrDock = YES; break; }
+                        if (spid > 0) { wpid = spid; break; }
+                    }
+                    fnFree(sub);
+                }
+            }
+            if (isGhostFrame) continue;
+            if (isDeskOrDock) break;
+            if (wpid > 0) {
+                if (wpid == myPid) {
+                    /* Our own process window is topmost at this point */
+                    foundPid = 0;
+                } else {
+                    /* Verify target is a live Punta app registered for global drops */
+                    NSString *plistPath = [NSString stringWithFormat: @"/tmp/punta_win_%d_%d.plist", (int)getuid(), (int)wpid];
+                    if (kill(wpid, 0) == 0 && [[NSFileManager defaultManager] fileExistsAtPath: plistPath]) {
+                        foundPid = wpid;
+                    } else {
+                        foundPid = 0;
+                    }
+                }
+                break; /* Stop at topmost viewable managed window (strict Z-order!) */
+            }
+        }
+        fnFree(children);
+    }
+
+    return foundPid;
+}
+
+static inline BOOL puntaHasExternalAppTargetAtScreenPoint(NSPoint sp)
+{
+    return (puntaTopmostExternalDropPidAtScreenPoint(sp) > 0);
+}
+
+static inline BOOL puntaHasExternalDropTargetAtPoint(NSPoint sp)
+{
+    return puntaHasDockTargetAtScreenPoint(sp) || puntaHasExternalAppTargetAtScreenPoint(sp);
+}
+
+static inline NSWindow *puntaFindInProcessDirectoryWindowAtPoint(NSPoint sp, NSWindow *excludeWin)
+{
+    /* Prefer frontmost key/main window first when multiple directory windows overlap */
+    NSWindow *priority[2] = { [NSApp keyWindow], [NSApp mainWindow] };
+    int pi;
+    for (pi = 0; pi < 2; pi++) {
+        NSWindow *fw = priority[pi];
+        if (!fw || fw == excludeWin || ![fw isVisible] || [fw isMiniaturized]) continue;
+        id del = [fw delegate];
+        if (del && [del respondsToSelector: @selector(currentDirectoryPath)] &&
+            NSPointInRect(sp, [fw frame])) {
+            return fw;
+        }
+    }
+    NSArray *wins = [NSApp windows];
+    NSInteger wi;
+    for (wi = (NSInteger)[wins count] - 1; wi >= 0; wi--) {
+        NSWindow *fw = [wins objectAtIndex: (NSUInteger)wi];
+        if (fw == excludeWin || ![fw isVisible] || [fw isMiniaturized]) continue;
+        id del = [fw delegate];
+        if (del && [del respondsToSelector: @selector(currentDirectoryPath)] &&
+            NSPointInRect(sp, [fw frame])) {
+            return fw;
+        }
+    }
+    return nil;
+}
+
+static inline BOOL puntaHandleDockDropAtScreenPoint(NSArray *srcPaths, BOOL isDisk, NSPoint sp,
+                                                    BOOL (*ejectFn)(NSString *))
+{
+    if (!srcPaths || [srcPaths count] == 0) return NO;
+
+    /* 1. Dock ikonları üzerine bırakıldı mı? */
+    NSString *ipath = [puntaRuntimeDir() stringByAppendingPathComponent: @"dock_items.plist"];
+    NSArray *dockItems = [NSArray arrayWithContentsOfFile: ipath];
+    NSUInteger di;
+    for (di = 0; di < [dockItems count]; di++) {
+        NSDictionary *it = [dockItems objectAtIndex: di];
+        NSRect ir = NSMakeRect([[it objectForKey: @"x"] doubleValue],
+                               [[it objectForKey: @"y"] doubleValue],
+                               [[it objectForKey: @"w"] doubleValue],
+                               [[it objectForKey: @"h"] doubleValue]);
+        if (!NSPointInRect(sp, ir)) continue;
+
+        if ([[it objectForKey: @"isTrash"] boolValue]) {
+            if (isDisk) {
+                return ejectFn ? ejectFn([srcPaths objectAtIndex: 0]) : NO;
+            }
+            BOOL anyMoved = NO;
+            NSUInteger pi;
+            for (pi = 0; pi < [srcPaths count]; pi++) {
+                if (puntaMoveToTrash([srcPaths objectAtIndex: pi])) {
+                    anyMoved = YES;
+                }
+            }
+            return anyMoved;
+        }
+
+        NSString *appName = [it objectForKey: @"appName"];
+        if (appName && [appName length] > 0) {
+            NSMutableArray *args = [NSMutableArray arrayWithObject: appName];
+            [args addObjectsFromArray: srcPaths];
+            [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp" arguments: args];
+            return YES;
+        }
+    }
+
+    /* 2. Dock boş alanına .app sürüklenerek sabitleniyor mu? */
+    if (puntaHasDockTargetAtScreenPoint(sp)) {
+        NSString *first = [srcPaths objectAtIndex: 0];
+        if ([first hasSuffix: @".app"]) {
+            [[NSDistributedNotificationCenter defaultCenter]
+                postNotificationName: @"PuntaDockPinApp"
+                              object: first];
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static inline BOOL puntaHandleExternalAppDropAtScreenPoint(NSArray *srcPaths, NSPoint sp)
+{
+    if (!srcPaths || [srcPaths count] == 0) return NO;
+    pid_t wpid = puntaTopmostExternalDropPidAtScreenPoint(sp);
+    if (wpid <= 0) return NO;
+    NSString *pidStr = [NSString stringWithFormat: @"%d", (int)wpid];
+    [[NSDistributedNotificationCenter defaultCenter]
+        postNotificationName: @"PuntaGlobalDropFiles"
+                      object: pidStr
+                    userInfo: [NSDictionary dictionaryWithObject: srcPaths forKey: @"paths"]];
+    return YES;
 }
 
 #endif /* PuntaFILEOPS_H */
