@@ -371,6 +371,24 @@ if command -v xrandr >/dev/null 2>&1; then
             done
             if xrandr "${_XR_MULTI[@]}" 2>/dev/null; then
                 _APPLIED_MULTI=1
+            else
+                # Retry multi-monitor layout without --rate if a specific refresh rate was rejected
+                _XR_MULTI_NORATE=()
+                _skip_next=0
+                for _tok in "${_XR_MULTI[@]}"; do
+                    if [ "$_skip_next" -eq 1 ]; then
+                        _skip_next=0
+                        continue
+                    fi
+                    if [ "$_tok" = "--rate" ]; then
+                        _skip_next=1
+                        continue
+                    fi
+                    _XR_MULTI_NORATE+=("$_tok")
+                done
+                if [ "${#_XR_MULTI_NORATE[@]}" -gt 0 ] && xrandr "${_XR_MULTI_NORATE[@]}" 2>/dev/null; then
+                    _APPLIED_MULTI=1
+                fi
             fi
         fi
     fi

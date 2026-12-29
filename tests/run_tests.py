@@ -1031,6 +1031,76 @@ def test_regressions():
     else:
         fail(f"Makefile apps target failed or missed apps (rc={r_mk.returncode}, count={len(built_apps)})")
 
+    # Audit #44 regression guards (P44-01..P44-14)
+    wm_main = open(os.path.join(ROOT, "puntawm/main.c"), errors="replace").read()
+    disp_m = open(os.path.join(ROOT, "PuntaPrefPanes/PuntaDisplay/PuntaDisplayPane.m"), errors="replace").read()
+    cef_m = open(os.path.join(ROOT, "PuntaWeb/PuntaCEFBridge.m"), errors="replace").read()
+    sec_h = open(os.path.join(ROOT, "PuntaKit/PuntaSecurity.h"), errors="replace").read()
+    sdk_h = open(os.path.join(ROOT, "PuntaKit/PuntaSDK.h"), errors="replace").read()
+    web_mk = open(os.path.join(ROOT, "PuntaWeb/GNUmakefile"), errors="replace").read()
+    fops_h = open(os.path.join(ROOT, "PuntaKit/PuntaFileOps.h"), errors="replace").read()
+    theme_m = open(os.path.join(ROOT, "PuntaTheme/PuntaTheme.m"), errors="replace").read()
+
+    if (
+        "grab_key_with_locks(XK_l, ControlMask | Mod1Mask)" in wm_main
+        and "Priority 1: Screen lock MUST work" in wm_ev
+        and "AltTabState" in wm_ev
+        and "XMaskEvent" not in wm_ev
+        and "ev->xbutton.button == mr_state.button" in wm_ev
+        and "XK_Escape" in wm_ev
+    ):
+        ok("Audit #44 WM guards pass (lock priority + lock masks, non-blocking Alt+Tab, initiating button, Escape cancel)")
+    else:
+        fail("Audit #44 WM guard failed (P44-01..P44-03)")
+
+    if (
+        "runCapWithStatus" in disp_m
+        and "isPlaceholder" in disp_m
+        and "_isVerifiedHardwareLayout:" in disp_m
+        and "modeRates" in disp_m
+        and "allStillConnected" in disp_m
+        and "_XR_MULTI_NORATE" in sess_txt
+    ):
+        ok("Audit #44 Display guards pass (decimal refresh rate, verified scan/placeholder split, revert recovery)")
+    else:
+        fail("Audit #44 Display guard failed (P44-04..P44-06)")
+
+    if (
+        "PUNTA_CEF_STATE_CLOSING" in cef_m
+        and "gCefOpenPopups" in cef_m
+        and "gCefLiveBrowsers" in cef_m
+        and "pop_on_after_created" in cef_m
+        and "pop_on_before_close" in cef_m
+        and "cefRelsSeen" in cef_m
+        and "_cefAfterCreatedDict:" in cef_m
+    ):
+        ok("Audit #44 CEF guards pass (4-state shutdown, popup tracking, measured ref ownership, generation guard)")
+    else:
+        fail("Audit #44 CEF guard failed (P44-07..P44-09 / WEB-16)")
+
+    if (
+        "puntaVerifyLiveProcessIdentity" in sec_h
+        and "puntaReadProcStatAndTicks" in sec_h
+        and "puntaResolveVerifiedAppPid" in fops_h
+        and "puntaDeliverFilesToRunningPid" in fops_h
+        and "puntaAppSupportsFileDrops" in fops_h
+        and "drop_ack_" in theme_m
+        and "startTicks" in theme_m
+    ):
+        ok("Audit #44 DND guards pass (shared UID/state/startTicks validator, capability check, per-request ack)")
+    else:
+        fail("Audit #44 DND guard failed (P44-10..P44-11)")
+
+    if (
+        "[activeClient isEqual: pendingClient]" not in ms_m
+        and "filter-out clean distclean" in web_mk
+        and "PuntaHandoffResult" in sdk_h
+        and "gPuntaConsumedHandoffKeys" in sdk_h
+    ):
+        ok("Audit #44 P2 guards pass (local DO conn compare, SDK-less clean, verified handoff queue dedup)")
+    else:
+        fail("Audit #44 P2 guard failed (P44-12..P44-14)")
+
 
 def main():
     print("==========================================")

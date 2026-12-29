@@ -3681,8 +3681,21 @@ static int gActiveToastCount = 0;
             return;
         }
     }
-    BOOL sameClient = (activeClient == pendingClient) ||
-                      (activeClient != nil && pendingClient != nil && [activeClient isEqual: pendingClient]);
+    BOOL sameClient = (activeClient == pendingClient);
+    if (!sameClient && activeClient != nil && pendingClient != nil) {
+        @try {
+            NSConnection *ac = [activeClient isProxy] ? [(NSDistantObject *)activeClient connectionForProxy] : nil;
+            NSConnection *pc = [pendingClient isProxy] ? [(NSDistantObject *)pendingClient connectionForProxy] : nil;
+            if (ac != nil && ![ac isValid]) {
+                DESTROY(activeClient);
+            } else if (ac != nil && ac == pc) {
+                sameClient = YES;
+            }
+        } @catch (NSException *ex) {
+            DESTROY(activeClient);
+            sameClient = NO;
+        }
+    }
     if (sameClient && activeAppName && pendingAppName &&
         [activeAppName isEqualToString: pendingAppName] &&
         currentMenuTree && [currentMenuTree isEqual: pendingMenuTree]) {

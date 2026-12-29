@@ -1,6 +1,7 @@
 #import "PuntaTheme.h"
 #import "../PuntaKit/PuntaScreen.h"
 #import "../PuntaKit/PuntaLocalize.h"
+#import "../PuntaKit/PuntaSecurity.h"
 #import "../PuntaKit/PuntaThemeTokens.h"
 #import <objc/runtime.h>
 #include <unistd.h>
@@ -1377,8 +1378,18 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
     if ([rects count] == 0) {
         unlink([wpath UTF8String]);
     } else {
+        unsigned long long myTicks = 0ULL;
+        char myState = '\0';
+        puntaReadProcStatAndTicks(getpid(), &myState, &myTicks);
+        id del = [NSApp delegate];
+        NSWindow *mw = [NSApp modalWindow];
+        BOOL acceptsFiles = (del && ([del respondsToSelector: @selector(application:openFile:)] ||
+                                     [del respondsToSelector: @selector(application:openFiles:)])) ||
+                            (mw && [[mw delegate] respondsToSelector: @selector(puntaNavigateToDroppedFolder:)]);
         NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
             [NSNumber numberWithInt: (int)getpid()], @"pid",
+            [NSNumber numberWithUnsignedLongLong: myTicks], @"startTicks",
+            [NSNumber numberWithBool: acceptsFiles], @"acceptsFiles",
             [[NSProcessInfo processInfo] processName], @"proc",
             rects, @"rects",
             nil];
@@ -1389,29 +1400,67 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
 - (void) _onGlobalDropFiles: (NSNotification *)notif
 {
     NSArray *paths = [[notif userInfo] objectForKey: @"paths"];
+    NSString *reqId = [[notif userInfo] objectForKey: @"reqId"];
     if (!paths || [paths count] == 0) return;
+
     [NSApp unhide: nil];
     [NSApp activateIgnoringOtherApps: YES];
+
+    BOOL supported = NO;
+    NSUInteger accepted = 0;
+    NSMutableArray *failed = [NSMutableArray array];
+    NSFileManager *fm = [NSFileManager defaultManager];
+
     NSWindow *mw = [NSApp modalWindow];
     if (mw && [[mw delegate] respondsToSelector: @selector(puntaNavigateToDroppedFolder:)]) {
-        [mw makeKeyAndOrderFront: nil];
-        [[mw delegate] performSelector: @selector(puntaNavigateToDroppedFolder:) withObject: [paths objectAtIndex: 0]];
-        return;
-    }
-    NSArray *wins = [NSApp windows];
-    NSUInteger i;
-    for (i = 0; i < [wins count]; i++) {
-        NSWindow *w = [wins objectAtIndex: i];
-        if ([w isVisible] && ([w styleMask] & NSTitledWindowMask)) {
-            [w makeKeyAndOrderFront: nil];
-            break;
+        supported = YES;
+        NSString *first = [paths objectAtIndex: 0];
+        if (first && [fm fileExistsAtPath: first]) {
+            [mw makeKeyAndOrderFront: nil];
+            [[mw delegate] performSelector: @selector(puntaNavigateToDroppedFolder:) withObject: first];
+            accepted = 1;
+        } else if (first) {
+            [failed addObject: [first lastPathComponent]];
+        }
+        NSUInteger ri;
+        for (ri = 1; ri < [paths count]; ri++) {
+            [failed addObject: [[paths objectAtIndex: ri] lastPathComponent]];
+        }
+    } else {
+        NSArray *wins = [NSApp windows];
+        NSUInteger i;
+        for (i = 0; i < [wins count]; i++) {
+            NSWindow *w = [wins objectAtIndex: i];
+            if ([w isVisible] && ([w styleMask] & NSTitledWindowMask)) {
+                [w makeKeyAndOrderFront: nil];
+                break;
+            }
+        }
+        id del = [NSApp delegate];
+        if (del && [del respondsToSelector: @selector(application:openFile:)]) {
+            supported = YES;
+            for (i = 0; i < [paths count]; i++) {
+                NSString *p = [paths objectAtIndex: i];
+                if (p && [fm isReadableFileAtPath: p] && [del application: NSApp openFile: p]) {
+                    accepted++;
+                } else {
+                    [failed addObject: (p ? [p lastPathComponent] : @"?")];
+                }
+            }
         }
     }
-    id del = [NSApp delegate];
-    if (del && [del respondsToSelector: @selector(application:openFile:)]) {
-        for (i = 0; i < [paths count]; i++) {
-            [del application: NSApp openFile: [paths objectAtIndex: i]];
-        }
+
+    if (reqId && [reqId length] > 0) {
+        NSString *ackPath = [puntaRuntimeDir() stringByAppendingPathComponent:
+                             [NSString stringWithFormat: @"drop_ack_%@.plist", reqId]];
+        NSDictionary *ack = [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSNumber numberWithInt: (int)getpid()], @"pid",
+            [NSNumber numberWithBool: supported], @"supported",
+            [NSNumber numberWithUnsignedInteger: [paths count]], @"total",
+            [NSNumber numberWithUnsignedInteger: accepted], @"accepted",
+            failed, @"failed",
+            nil];
+        [ack writeToFile: ackPath atomically: YES];
     }
 }
 

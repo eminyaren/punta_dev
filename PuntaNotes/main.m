@@ -403,7 +403,7 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
     CGFloat            fontSize;
     BOOL               isSwitchingTab;
 }
-- (void) openFileAtPath: (NSString *)path;
+- (BOOL) openFileAtPath: (NSString *)path;
 @end
 
 @implementation PuntaNotesApp
@@ -795,10 +795,15 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
     [gutter setNeedsDisplay: YES];
 }
 
-- (void) openFileAtPath: (NSString *)path
+- (BOOL) openFileAtPath: (NSString *)path
 {
     [self buildWindow];
-    if (!path || [path length] == 0) return;
+    if (!path || [path length] == 0) return NO;
+
+    BOOL isDir = NO;
+    if (![[NSFileManager defaultManager] fileExistsAtPath: path isDirectory: &isDir] || isDir) {
+        return NO;
+    }
 
     /* Zaten açık bir sekme varsa ona geç */
     NSUInteger i;
@@ -807,13 +812,13 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
         if (tp && [tp isEqualToString: path]) {
             [self saveCurrentTabState];
             [self loadTabAtIndex: (NSInteger)i];
-            return;
+            return YES;
         }
     }
 
     NSString *txt = [NSString stringWithContentsOfFile: path encoding: NSUTF8StringEncoding error: nil];
     if (!txt) txt = [NSString stringWithContentsOfFile: path encoding: NSISOLatin1StringEncoding error: nil];
-    if (!txt) return;
+    if (!txt) return NO;
 
     [self saveCurrentTabState];
 
@@ -827,7 +832,7 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
         [cur setObject: [NSNumber numberWithBool: NO] forKey: @"dirty"];
         [cur setObject: [NSNumber numberWithUnsignedInteger: 0] forKey: @"selLoc"];
         [self loadTabAtIndex: activeTab];
-        return;
+        return YES;
     }
 
     NSMutableDictionary *nt = [NSMutableDictionary dictionaryWithObjectsAndKeys:
@@ -840,6 +845,7 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
     [self loadTabAtIndex: (NSInteger)([tabs count] - 1)];
     [NSApp activateIgnoringOtherApps: YES];
     [win makeKeyAndOrderFront: nil];
+    return YES;
 }
 
 - (void) _drainPendingOpenRequestsWithFallback: (NSString *)fallbackPath
@@ -912,8 +918,7 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
 
 - (BOOL) application: (NSApplication *)app openFile: (NSString *)filename
 {
-    [self openFileAtPath: filename];
-    return YES;
+    return [self openFileAtPath: filename];
 }
 
 - (void) onSelectTab: (id)sender
@@ -1156,13 +1161,16 @@ int main(int argc, const char *argv[])
         if ([p length] > 0) [argPaths addObject: p];
     }
     NSString *firstPath = ([argPaths count] > 0) ? [argPaths objectAtIndex: 0] : @"";
-    if (!puntaAcquireSingleInstance(@"PuntaNotes", @"PuntaNotesOpenFile", firstPath)) {
+    PuntaHandoffResult firstRes = puntaAcquireSingleInstanceEx(@"PuntaNotes", @"PuntaNotesOpenFile", firstPath);
+    if (firstRes != PuntaHandoffPrimaryAcquired) {
+        BOOL anyFailed = (firstRes == PuntaHandoffFailed);
         NSUInteger k;
         for (k = 1; k < [argPaths count]; k++) {
-            puntaAcquireSingleInstance(@"PuntaNotes", @"PuntaNotesOpenFile", [argPaths objectAtIndex: k]);
+            PuntaHandoffResult r = puntaAcquireSingleInstanceEx(@"PuntaNotes", @"PuntaNotesOpenFile", [argPaths objectAtIndex: k]);
+            if (r == PuntaHandoffFailed) anyFailed = YES;
         }
         [pool release];
-        return 0;
+        return anyFailed ? 1 : 0;
     }
     puntaInstallCrashLogger(@"PuntaNotes");
     [NSApplication sharedApplication];

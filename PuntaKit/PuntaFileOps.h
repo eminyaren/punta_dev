@@ -4,6 +4,7 @@
 #import <AppKit/AppKit.h>
 #import <GNUstepGUI/GSDisplayServer.h>
 #import "PuntaLocalize.h"
+#import "PuntaSecurity.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -1959,10 +1960,22 @@ static inline pid_t puntaTopmostExternalDropPidAtScreenPoint(NSPoint sp)
                     /* Our own process window is topmost at this point */
                     foundPid = 0;
                 } else {
-                    /* Verify target is a live Punta app registered for global drops */
+                    /* Verify target is a live Punta app whose UID, state, startTicks & name match */
                     NSString *plistPath = [NSString stringWithFormat: @"/tmp/punta_win_%d_%d.plist", (int)getuid(), (int)wpid];
-                    if (kill(wpid, 0) == 0 && [[NSFileManager defaultManager] fileExistsAtPath: plistPath]) {
-                        foundPid = wpid;
+                    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile: plistPath];
+                    if (info) {
+                        NSString *iproc = [info objectForKey: @"proc"];
+                        unsigned long long iticks = [[info objectForKey: @"startTicks"] unsignedLongLongValue];
+                        NSNumber *accNum = [info objectForKey: @"acceptsFiles"];
+                        BOOL accepts = (accNum == nil) ? YES : [accNum boolValue];
+                        if (!puntaVerifyLiveProcessIdentity(wpid, iproc, iticks)) {
+                            unlink([plistPath UTF8String]);
+                            foundPid = 0;
+                        } else if (!accepts) {
+                            foundPid = 0;
+                        } else {
+                            foundPid = wpid;
+                        }
                     } else {
                         foundPid = 0;
                     }
@@ -2014,6 +2027,149 @@ static inline NSWindow *puntaFindInProcessDirectoryWindowAtPoint(NSPoint sp, NSW
     return nil;
 }
 
+/* Shared capability check for apps that do not open document files */
+static inline BOOL puntaAppSupportsFileDrops(NSString *appOrProcName)
+{
+    if (!appOrProcName || [appOrProcName length] == 0) return NO;
+    NSString *bn = [appOrProcName lastPathComponent];
+    if ([bn hasSuffix: @".app"]) bn = [bn stringByDeletingPathExtension];
+    if (!bn || [bn length] == 0) return NO;
+    static NSSet *noDropApps = nil;
+    if (!noDropApps) {
+        noDropApps = [[NSSet alloc] initWithObjects:
+            @"Activity", @"PuntaActivity",
+            @"Calendar", @"PuntaCalendar",
+            @"DiskUtility", @"PuntaDiskUtility",
+            @"Installer", @"PuntaInstaller",
+            @"Greeter", @"PuntaGreeter",
+            @"Dock", @"PuntaDock",
+            @"MenuServer", @"PuntaMenuServer",
+            @"EdenMath", @"Calculator",
+            nil];
+    }
+    return ![noDropApps containsObject: bn];
+}
+
+/* Resolve a single verified live PID for procName (UID + non-zombie + startTicks + exe/comm match). */
+static inline pid_t puntaResolveVerifiedAppPid(NSString *procName, BOOL requireAcceptsFiles, BOOL *outKnownRejectsFiles)
+{
+    if (outKnownRejectsFiles) *outKnownRejectsFiles = NO;
+    if (!procName || [procName length] == 0) return 0;
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *prefix = [NSString stringWithFormat: @"punta_win_%d_", (int)getuid()];
+    NSArray *tmpFiles = [fm directoryContentsAtPath: @"/tmp"];
+    NSUInteger i;
+    for (i = 0; i < [tmpFiles count]; i++) {
+        NSString *fn = [tmpFiles objectAtIndex: i];
+        if (![fn hasPrefix: prefix] || ![fn hasSuffix: @".plist"]) continue;
+        NSString *full = [@"/tmp" stringByAppendingPathComponent: fn];
+        NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile: full];
+        if (!info) continue;
+        NSString *p = [info objectForKey: @"proc"];
+        pid_t wpid = (pid_t)[[info objectForKey: @"pid"] intValue];
+        unsigned long long ticks = [[info objectForKey: @"startTicks"] unsignedLongLongValue];
+        if (!p || ![p isEqualToString: procName]) continue;
+        if (!puntaVerifyLiveProcessIdentity(wpid, procName, ticks)) {
+            unlink([full UTF8String]);
+            continue;
+        }
+        NSNumber *accNum = [info objectForKey: @"acceptsFiles"];
+        if (requireAcceptsFiles && accNum != nil && ![accNum boolValue]) {
+            if (outKnownRejectsFiles) *outKnownRejectsFiles = YES;
+            return 0;
+        }
+        return wpid;
+    }
+
+    /* Fallback scan of /proc with full UID + state + identity check */
+    uid_t myUid = getuid();
+    DIR *dir = opendir("/proc");
+    if (!dir) return 0;
+    pid_t found = 0;
+    struct dirent *de;
+    while ((de = readdir(dir)) != NULL) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        pid_t pid = (pid_t)atoi(de->d_name);
+        if (pid <= 0) continue;
+        char pbuf[64];
+        snprintf(pbuf, sizeof(pbuf), "/proc/%d", (int)pid);
+        struct stat st;
+        if (stat(pbuf, &st) != 0 || st.st_uid != myUid) continue;
+        if (puntaVerifyLiveProcessIdentity(pid, procName, 0ULL)) {
+            found = pid;
+            break;
+        }
+    }
+    closedir(dir);
+    return found;
+}
+
+static inline void puntaReportPartialDropFailure(NSUInteger okCount, NSUInteger totalCount, NSArray *failedNames)
+{
+    NSString *failList = (failedNames && [failedNames count] > 0)
+        ? [failedNames componentsJoinedByString: @", "] : @"";
+    NSString *msg = [NSString stringWithFormat: @"%lu/%lu%@",
+        (unsigned long)okCount, (unsigned long)totalCount,
+        ([failList length] > 0 ? [NSString stringWithFormat: @" — %@", failList] : @"")];
+    [[NSDistributedNotificationCenter defaultCenter]
+        postNotificationName: @"PuntaShowNotification"
+                      object: nil
+                    userInfo: [NSDictionary dictionaryWithObjectsAndKeys:
+                        PUNTAL(@"OperationFailed", @"Operation failed."), @"title",
+                        msg, @"message",
+                        nil]];
+    fprintf(stderr, "PuntaDrop: partial/failed delivery %s\n", [msg UTF8String]);
+}
+
+/* Deliver files to a verified running PID and wait briefly for its per-request receipt ack. */
+static inline BOOL puntaDeliverFilesToRunningPid(pid_t targetPid, NSArray *srcPaths)
+{
+    if (targetPid <= 0 || !srcPaths || [srcPaths count] == 0) return NO;
+    if (!puntaVerifyLiveProcessIdentity(targetPid, nil, 0ULL)) return NO;
+
+    static unsigned long gDropReqSeq = 0;
+    gDropReqSeq++;
+    NSString *reqId = [NSString stringWithFormat: @"%d_%lu_%lld",
+                       (int)getpid(), gDropReqSeq, (long long)time(NULL)];
+    NSString *ackPath = [puntaRuntimeDir() stringByAppendingPathComponent:
+                         [NSString stringWithFormat: @"drop_ack_%@.plist", reqId]];
+    unlink([ackPath UTF8String]);
+
+    NSString *pidStr = [NSString stringWithFormat: @"%d", (int)targetPid];
+    NSDictionary *uinfo = [NSDictionary dictionaryWithObjectsAndKeys:
+        srcPaths, @"paths",
+        reqId, @"reqId",
+        nil];
+    [[NSDistributedNotificationCenter defaultCenter]
+        postNotificationName: @"PuntaGlobalDropFiles"
+                      object: pidStr
+                    userInfo: uinfo
+          deliverImmediately: YES];
+
+    /* Wait up to 400ms in 10ms runloop slices for receiver ack */
+    NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 0.40;
+    NSDictionary *ack = nil;
+    while ([NSDate timeIntervalSinceReferenceDate] < deadline) {
+        ack = [NSDictionary dictionaryWithContentsOfFile: ackPath];
+        if (ack) break;
+        if (!puntaVerifyLiveProcessIdentity(targetPid, nil, 0ULL)) break;
+        [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.01]];
+    }
+    unlink([ackPath UTF8String]);
+
+    if (!ack) return NO;
+    BOOL supported = [[ack objectForKey: @"supported"] boolValue];
+    NSUInteger accepted = [[ack objectForKey: @"accepted"] unsignedIntegerValue];
+    NSArray *failed = [ack objectForKey: @"failed"];
+    if (!supported || accepted == 0) return NO;
+    if (accepted < [srcPaths count]) {
+        puntaReportPartialDropFailure(accepted, [srcPaths count], failed);
+        return NO;
+    }
+    return YES;
+}
+
 static inline BOOL puntaHandleDockDropAtScreenPoint(NSArray *srcPaths, BOOL isDisk, NSPoint sp,
                                                     BOOL (*ejectFn)(NSString *))
 {
@@ -2035,22 +2191,35 @@ static inline BOOL puntaHandleDockDropAtScreenPoint(NSArray *srcPaths, BOOL isDi
             if (isDisk) {
                 return ejectFn ? ejectFn([srcPaths objectAtIndex: 0]) : NO;
             }
-            BOOL anyMoved = NO;
+            NSUInteger moved = 0;
+            NSMutableArray *failed = [NSMutableArray array];
             NSUInteger pi;
             for (pi = 0; pi < [srcPaths count]; pi++) {
-                if (puntaMoveToTrash([srcPaths objectAtIndex: pi])) {
-                    anyMoved = YES;
+                NSString *spth = [srcPaths objectAtIndex: pi];
+                if (puntaMoveToTrash(spth)) {
+                    moved++;
+                } else {
+                    [failed addObject: [spth lastPathComponent]];
                 }
             }
-            return anyMoved;
+            if (moved > 0 && [failed count] > 0) {
+                puntaReportPartialDropFailure(moved, [srcPaths count], failed);
+                return NO;
+            }
+            return (moved == [srcPaths count] && moved > 0);
         }
 
         NSString *appName = [it objectForKey: @"appName"];
         if (appName && [appName length] > 0) {
+            if (!puntaAppSupportsFileDrops(appName)) return NO;
             NSMutableArray *args = [NSMutableArray arrayWithObject: appName];
             [args addObjectsFromArray: srcPaths];
-            [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp" arguments: args];
-            return YES;
+            @try {
+                NSTask *t = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp" arguments: args];
+                return (t != nil);
+            } @catch (NSException *ex) {
+                return NO;
+            }
         }
     }
 
@@ -2072,12 +2241,7 @@ static inline BOOL puntaHandleExternalAppDropAtScreenPoint(NSArray *srcPaths, NS
     if (!srcPaths || [srcPaths count] == 0) return NO;
     pid_t wpid = puntaTopmostExternalDropPidAtScreenPoint(sp);
     if (wpid <= 0) return NO;
-    NSString *pidStr = [NSString stringWithFormat: @"%d", (int)wpid];
-    [[NSDistributedNotificationCenter defaultCenter]
-        postNotificationName: @"PuntaGlobalDropFiles"
-                      object: pidStr
-                    userInfo: [NSDictionary dictionaryWithObject: srcPaths forKey: @"paths"]];
-    return YES;
+    return puntaDeliverFilesToRunningPid(wpid, srcPaths);
 }
 
 #endif /* PuntaFILEOPS_H */

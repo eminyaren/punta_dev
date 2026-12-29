@@ -104,11 +104,24 @@ static inline NSString *puntaResolveAbsolutePath(NSString *rawPath)
     return [[cwd stringByAppendingPathComponent: rawPath] stringByStandardizingPath];
 }
 
+typedef enum {
+    PuntaHandoffPrimaryAcquired = 0,
+    PuntaHandoffQueuedAndNotified = 1,
+    PuntaHandoffQueuedOnly = 2,
+    PuntaHandoffNotifyOnly = 3,
+    PuntaHandoffFailed = 4
+} PuntaHandoffResult;
+
 /* Drain any queued single-instance handoff payloads written while the primary
- * process was starting up or busy. Returns payloads in FIFO order. */
+ * process was starting up or busy. Returns payloads in FIFO order, guaranteeing
+ * at-most-once delivery even if unlink() fails on a stuck entry. */
 static inline NSArray *puntaDrainSingleInstancePayloads(NSString *appId)
 {
     if (!appId || [appId length] == 0) return [NSArray array];
+    static NSMutableSet *gPuntaConsumedHandoffKeys = nil;
+    if (!gPuntaConsumedHandoffKeys) {
+        gPuntaConsumedHandoffKeys = [[NSMutableSet alloc] init];
+    }
     NSString *qDir = [puntaRuntimeDir() stringByAppendingPathComponent:
         [NSString stringWithFormat: @"handoff_%@", appId]];
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -121,11 +134,27 @@ static inline NSArray *puntaDrainSingleInstancePayloads(NSString *appId)
         NSString *fn = [sorted objectAtIndex: i];
         if (![fn hasSuffix: @".req"]) continue;
         NSString *fp = [qDir stringByAppendingPathComponent: fn];
+        const char *fpc = [fp UTF8String];
+        struct stat st;
+        if (lstat(fpc, &st) != 0) continue;
+        NSString *ckey = [NSString stringWithFormat: @"%llu:%@", (unsigned long long)st.st_ino, fp];
+        if ([gPuntaConsumedHandoffKeys containsObject: ckey]) {
+            unlink(fpc);
+            continue;
+        }
+
         NSData *rawData = [NSData dataWithContentsOfFile: fp];
         if (rawData == nil) {
             NSString *badPath = [fp stringByAppendingString: @".bad"];
-            rename([fp UTF8String], [badPath UTF8String]);
-            puntaLog(appId, @"Single-instance handoff unreadable, moved to %@", [badPath lastPathComponent]);
+            if (rename(fpc, [badPath UTF8String]) != 0) {
+                int rerr = errno;
+                puntaLog(appId, @"Single-instance handoff unreadable and rename failed (%s): %@",
+                         strerror(rerr), fn);
+                unlink(fpc);
+            } else {
+                puntaLog(appId, @"Single-instance handoff unreadable, moved to %@", [badPath lastPathComponent]);
+            }
+            [gPuntaConsumedHandoffKeys addObject: ckey];
             continue;
         }
         NSString *content = nil;
@@ -136,30 +165,47 @@ static inline NSArray *puntaDrainSingleInstancePayloads(NSString *appId)
         }
         if (content == nil) {
             NSString *badPath = [fp stringByAppendingString: @".bad"];
-            rename([fp UTF8String], [badPath UTF8String]);
-            puntaLog(appId, @"Single-instance handoff invalid UTF-8 (%lu bytes), moved to %@",
-                     (unsigned long)[rawData length], [badPath lastPathComponent]);
+            if (rename(fpc, [badPath UTF8String]) != 0) {
+                int rerr = errno;
+                puntaLog(appId, @"Single-instance handoff invalid UTF-8 (%lu bytes) and rename failed (%s): %@",
+                         (unsigned long)[rawData length], strerror(rerr), fn);
+                unlink(fpc);
+            } else {
+                puntaLog(appId, @"Single-instance handoff invalid UTF-8 (%lu bytes), moved to %@",
+                         (unsigned long)[rawData length], [badPath lastPathComponent]);
+            }
+            [gPuntaConsumedHandoffKeys addObject: ckey];
             continue;
         }
-        unlink([fp UTF8String]);
+        if (unlink(fpc) != 0) {
+            int uerr = errno;
+            NSString *donePath = [fp stringByAppendingString: @".done"];
+            if (rename(fpc, [donePath UTF8String]) != 0) {
+                puntaLog(appId, @"ERROR: Single-instance handoff unlink failed (%s) and rename failed (%s): %@",
+                         strerror(uerr), strerror(errno), fn);
+            } else {
+                puntaLog(appId, @"ERROR: Single-instance handoff unlink failed (%s), moved to %@",
+                         strerror(uerr), [donePath lastPathComponent]);
+            }
+        }
+        [gPuntaConsumedHandoffKeys addObject: ckey];
         [out addObject: content];
     }
     return out;
 }
 
-/* Single-instance lock: if another instance is already running, enqueue payload
- * atomically in runtime handoff dir, notify via NSDistributedNotificationCenter,
- * and return NO so the secondary process exits cleanly without losing cold-start opens. */
-static inline BOOL puntaAcquireSingleInstance(NSString *appId, NSString *notifName, NSString *payload)
+/* Single-instance lock returning explicit handoff status so callers distinguish
+ * queued delivery, notify-only fallback, and total failure. */
+static inline PuntaHandoffResult puntaAcquireSingleInstanceEx(NSString *appId, NSString *notifName, NSString *payload)
 {
-    if (!appId || [appId length] == 0) return YES;
+    if (!appId || [appId length] == 0) return PuntaHandoffPrimaryAcquired;
     NSString *lockPath = [puntaRuntimeDir() stringByAppendingPathComponent:
         [NSString stringWithFormat: @"%@.lock", appId]];
     int fd = open([lockPath UTF8String], O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-    if (fd < 0) return YES;
+    if (fd < 0) return PuntaHandoffPrimaryAcquired;
     if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
         /* Keep fd open for process lifetime; kernel releases flock automatically on exit/crash */
-        return YES;
+        return PuntaHandoffPrimaryAcquired;
     }
     close(fd);
 
@@ -170,29 +216,57 @@ static inline BOOL puntaAcquireSingleInstance(NSString *appId, NSString *notifNa
     struct timespec ts;
     memset(&ts, 0, sizeof(ts));
     clock_gettime(CLOCK_REALTIME, &ts);
-    NSString *baseName = [NSString stringWithFormat: @"%012ld_%09ld_%d",
-                          (long)ts.tv_sec, (long)ts.tv_nsec, (int)getpid()];
+    static unsigned long gHandoffSeq = 0;
+    gHandoffSeq++;
+    NSString *baseName = [NSString stringWithFormat: @"%012ld_%09ld_%lu_%d",
+                          (long)ts.tv_sec, (long)ts.tv_nsec, gHandoffSeq, (int)getpid()];
     NSString *tmpPath = [qDir stringByAppendingPathComponent: [baseName stringByAppendingString: @".tmp"]];
     NSString *reqPath = [qDir stringByAppendingPathComponent: [baseName stringByAppendingString: @".req"]];
+    BOOL queuedOk = NO;
     NSError *writeErr = nil;
     if ([safePayload writeToFile: tmpPath atomically: NO encoding: NSUTF8StringEncoding error: &writeErr]) {
-        if (rename([tmpPath UTF8String], [reqPath UTF8String]) != 0) {
+        if (rename([tmpPath UTF8String], [reqPath UTF8String]) == 0) {
+            queuedOk = YES;
+        } else {
+            int rerr = errno;
             unlink([tmpPath UTF8String]);
-            puntaLog(appId, @"Single-instance handoff rename failed: %s", strerror(errno));
+            puntaLog(appId, @"Single-instance handoff rename failed: %s", strerror(rerr));
         }
     } else {
         puntaLog(appId, @"Single-instance handoff write failed: %@", writeErr);
     }
 
+    BOOL notifiedOk = NO;
     if (notifName && [notifName length] > 0) {
-        [[NSDistributedNotificationCenter defaultCenter]
-            postNotificationName: notifName
-                          object: safePayload
-                        userInfo: nil
-              deliverImmediately: YES];
-        [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.08]];
+        @try {
+            [[NSDistributedNotificationCenter defaultCenter]
+                postNotificationName: notifName
+                              object: safePayload
+                            userInfo: nil
+                  deliverImmediately: YES];
+            [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.08]];
+            notifiedOk = YES;
+        } @catch (NSException *ex) {
+            puntaLog(appId, @"Single-instance handoff notification failed: %@", ex);
+        }
     }
-    return NO;
+
+    if (queuedOk && notifiedOk) return PuntaHandoffQueuedAndNotified;
+    if (queuedOk) return PuntaHandoffQueuedOnly;
+    if (notifiedOk) {
+        puntaLog(appId, @"WARNING: Single-instance handoff queue failed; sent notification only");
+        return PuntaHandoffNotifyOnly;
+    }
+    puntaLog(appId, @"ERROR: Single-instance handoff failed completely for payload %@", safePayload);
+    return PuntaHandoffFailed;
+}
+
+/* Single-instance lock: if another instance is already running, enqueue payload
+ * atomically in runtime handoff dir, notify via NSDistributedNotificationCenter,
+ * and return NO so the secondary process exits cleanly without losing cold-start opens. */
+static inline BOOL puntaAcquireSingleInstance(NSString *appId, NSString *notifName, NSString *payload)
+{
+    return (puntaAcquireSingleInstanceEx(appId, notifName, payload) == PuntaHandoffPrimaryAcquired);
 }
 
 /* Standard Punta OS app bootstrap helper for main() */

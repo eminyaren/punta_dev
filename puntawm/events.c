@@ -272,6 +272,8 @@ typedef enum {
 typedef struct {
     MoveResizeMode mode;
     Window target_win;
+    unsigned int button;
+    bool esc_grabbed;
     long dir;
     int start_rx, start_ry;
     int orig_x, orig_y, orig_w, orig_h;
@@ -281,19 +283,45 @@ typedef struct {
     bool has_pending_resize;
 } MoveResizeState;
 
-static MoveResizeState mr_state = { .mode = MR_NONE };
+typedef struct {
+    bool active;
+    bool kb_grabbed;
+    Window hud;
+    Window sel_win; /* Always XID, re-resolved via client_from_window() */
+    int w, h;
+} AltTabState;
 
-static void finish_moveresize(bool apply_commit) {
+static MoveResizeState mr_state = { .mode = MR_NONE };
+static AltTabState alttab_state = { .active = false };
+
+static void finish_moveresize(bool apply_commit, bool restore_orig) {
     if (mr_state.mode == MR_NONE) return;
     MoveResizeState st = mr_state;
     mr_state.mode = MR_NONE;
     mr_state.target_win = None;
+    mr_state.button = 0;
+    mr_state.esc_grabbed = false;
     mr_state.has_pending_resize = false;
+    if (st.esc_grabbed) {
+        KeyCode ekc = XKeysymToKeycode(dpy, XK_Escape);
+        if (ekc) XUngrabKey(dpy, ekc, AnyModifier, root);
+    }
     XUngrabPointer(dpy, CurrentTime);
 
-    if (!apply_commit) return;
     Client *c = client_from_window(st.target_win);
     if (!c) return;
+
+    if (restore_orig) {
+        if (c->x != st.orig_x || c->y != st.orig_y) {
+            client_move(c, st.orig_x, st.orig_y);
+        }
+        if (st.mode != MR_CLASSIC_MOVE && (c->w != st.orig_w || c->h != st.orig_h)) {
+            client_resize(c, st.orig_w, st.orig_h);
+        }
+        return;
+    }
+
+    if (!apply_commit) return;
 
     if (st.mode == MR_CLASSIC_RESIZE) {
         if (st.has_pending_resize) {
@@ -318,8 +346,9 @@ static void finish_moveresize(bool apply_commit) {
     }
 }
 
-static bool start_moveresize(MoveResizeMode mode, Client *c, long dir, int start_rx, int start_ry) {
-    if (mr_state.mode != MR_NONE) return false;
+static bool start_moveresize(MoveResizeMode mode, Client *c, long dir,
+                             int start_rx, int start_ry, unsigned int initiator_btn) {
+    if (mr_state.mode != MR_NONE || alttab_state.active) return false;
     if (!c || c->is_fullscreen) return false;
     if (mode == MR_CLASSIC_RESIZE && c->is_shaded) return false;
 
@@ -331,18 +360,38 @@ static bool start_moveresize(MoveResizeMode mode, Client *c, long dir, int start
         return false;
     }
 
-    /* Verify a mouse button is still physically held (guards against async release race) */
+    /* Verify the initiating mouse button is still physically held (guards against async release race) */
     Window qroot = None, qchild = None;
     int qrx = 0, qry = 0, qwx = 0, qwy = 0;
     unsigned int qmask = 0;
-    if (!XQueryPointer(dpy, root, &qroot, &qchild, &qrx, &qry, &qwx, &qwy, &qmask) ||
-        (qmask & (Button1Mask | Button2Mask | Button3Mask)) == 0) {
+    if (!XQueryPointer(dpy, root, &qroot, &qchild, &qrx, &qry, &qwx, &qwy, &qmask)) {
+        XUngrabPointer(dpy, CurrentTime);
+        return false;
+    }
+    if (initiator_btn == 0) {
+        if (qmask & Button1Mask) initiator_btn = Button1;
+        else if (qmask & Button2Mask) initiator_btn = Button2;
+        else if (qmask & Button3Mask) initiator_btn = Button3;
+    }
+    unsigned int req_mask = (initiator_btn == Button1) ? Button1Mask
+                          : (initiator_btn == Button2) ? Button2Mask
+                          : (initiator_btn == Button3) ? Button3Mask : 0;
+    if (req_mask == 0 || (qmask & req_mask) == 0) {
         XUngrabPointer(dpy, CurrentTime);
         return false;
     }
 
+    bool esc_grabbed = false;
+    KeyCode ekc = XKeysymToKeycode(dpy, XK_Escape);
+    if (ekc) {
+        XGrabKey(dpy, ekc, AnyModifier, root, True, GrabModeAsync, GrabModeAsync);
+        esc_grabbed = true;
+    }
+
     mr_state.mode = mode;
     mr_state.target_win = c->win;
+    mr_state.button = initiator_btn;
+    mr_state.esc_grabbed = esc_grabbed;
     mr_state.dir = dir;
     mr_state.start_rx = start_rx;
     mr_state.start_ry = start_ry;
@@ -359,12 +408,115 @@ static bool start_moveresize(MoveResizeMode mode, Client *c, long dir, int start
     return true;
 }
 
-static void handle_interactive_move(Client *c, int start_x, int start_y) {
-    start_moveresize(MR_CLASSIC_MOVE, c, 8, start_x, start_y);
+static void handle_interactive_move(Client *c, int start_x, int start_y, unsigned int btn) {
+    start_moveresize(MR_CLASSIC_MOVE, c, 8, start_x, start_y, btn);
 }
 
-static void show_alttab_hud(void) {
+static void finish_alttab(bool commit_focus) {
+    if (!alttab_state.active) return;
+    AltTabState st = alttab_state;
+    alttab_state.active = false;
+    alttab_state.kb_grabbed = false;
+    alttab_state.hud = None;
+    alttab_state.sel_win = None;
+
+    if (st.kb_grabbed) {
+        XUngrabKeyboard(dpy, CurrentTime);
+    }
+    if (st.hud != None) {
+        XDestroyWindow(dpy, st.hud);
+    }
+    if (commit_focus && st.sel_win != None) {
+        Client *sel = client_from_window(st.sel_win);
+        if (sel) {
+            if (sel->is_minimized) {
+                sel->is_minimized = false;
+                XMapWindow(dpy, sel->frame);
+                if (!sel->is_shaded) XMapWindow(dpy, sel->win);
+            }
+            client_focus(sel);
+        }
+    }
+    XFlush(dpy);
+}
+
+static void render_alttab_hud(void) {
+    if (!alttab_state.active || alttab_state.hud == None) return;
+    int count = 0;
+    for (Client *c = clients; c != NULL; c = c->next) count++;
+    if (count == 0) {
+        finish_alttab(false);
+        return;
+    }
+
+    Client *sel = client_from_window(alttab_state.sel_win);
+    if (!sel) {
+        sel = clients;
+        alttab_state.sel_win = sel->win;
+    }
+
+    int sw = 0, sh = 0;
+    get_live_screen_size(&sw, &sh);
+    int w = 340;
+    int row_h = 26;
+    int max_h = (sh > 120) ? (sh - 48) : 200;
+    int h = 16 + count * row_h;
+    if (h > max_h) h = max_h;
+    int hx = (sw - w) / 2;
+    int hy = (sh - h) / 2;
+    alttab_state.w = w;
+    alttab_state.h = h;
+    XMoveResizeWindow(dpy, alttab_state.hud, hx, hy, (unsigned int)w, (unsigned int)h);
+
+    cairo_surface_t *surf = cairo_xlib_surface_create(dpy, alttab_state.hud,
+                                                      DefaultVisual(dpy, screen), w, h);
+    cairo_t *cr = cairo_create(surf);
+    cairo_set_source_rgb(cr, 0.93, 0.93, 0.95);
+    cairo_rectangle(cr, 0, 0, w, h);
+    cairo_fill(cr);
+    cairo_set_source_rgb(cr, 0.20, 0.20, 0.25);
+    cairo_set_line_width(cr, 1.5);
+    cairo_rectangle(cr, 0.5, 0.5, w - 1.0, h - 1.0);
+    cairo_stroke(cr);
+
+    cairo_select_font_face(cr, "Inter", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 12.0);
+    int idx = 0;
+    for (Client *c = clients; c != NULL; c = c->next, idx++) {
+        int ry = 8 + idx * row_h;
+        if (ry + row_h > h - 4) break;
+        if (c == sel) {
+            cairo_set_source_rgb(cr, 0.20, 0.44, 0.75);
+            cairo_rectangle(cr, 6, ry, w - 12, row_h - 2);
+            cairo_fill(cr);
+            cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+        } else {
+            cairo_set_source_rgb(cr, 0.12, 0.12, 0.16);
+        }
+        const char *nm = c->name ? c->name : "Untitled";
+        char buf[128];
+        if (c->is_minimized) snprintf(buf, sizeof(buf), "%s [Minimized]", nm);
+        else snprintf(buf, sizeof(buf), "%s", nm);
+        cairo_move_to(cr, 14, ry + 16);
+        cairo_show_text(cr, buf);
+    }
+    cairo_destroy(cr);
+    cairo_surface_destroy(surf);
+    XFlush(dpy);
+}
+
+static void start_alttab_hud(void) {
+    if (mr_state.mode != MR_NONE) return;
     if (!clients) return;
+
+    if (alttab_state.active) {
+        Client *sel = client_from_window(alttab_state.sel_win);
+        sel = (sel && sel->next) ? sel->next : clients;
+        alttab_state.sel_win = sel->win;
+        render_alttab_hud();
+        return;
+    }
+
     int count = 0;
     for (Client *c = clients; c != NULL; c = c->next) count++;
     if (count == 0) return;
@@ -383,87 +535,47 @@ static void show_alttab_hud(void) {
     XSetWindowAttributes swa;
     swa.override_redirect = True;
     swa.background_pixel = WhitePixel(dpy, screen);
-    Window hud = XCreateWindow(dpy, root, hx, hy, w, h, 1,
+    swa.event_mask = ExposureMask;
+    Window hud = XCreateWindow(dpy, root, hx, hy, (unsigned int)w, (unsigned int)h, 1,
                                DefaultDepth(dpy, screen), InputOutput,
                                DefaultVisual(dpy, screen),
-                               CWOverrideRedirect | CWBackPixel, &swa);
-    XMapRaised(dpy, hud);
-    XGrabKeyboard(dpy, root, True, GrabModeAsync, GrabModeAsync, CurrentTime);
+                               CWOverrideRedirect | CWBackPixel | CWEventMask, &swa);
+    if (hud == None) return;
 
-    while (1) {
-        cairo_surface_t *surf = cairo_xlib_surface_create(dpy, hud, DefaultVisual(dpy, screen), w, h);
-        cairo_t *cr = cairo_create(surf);
-        cairo_set_source_rgb(cr, 0.93, 0.93, 0.95);
-        cairo_rectangle(cr, 0, 0, w, h);
-        cairo_fill(cr);
-        cairo_set_source_rgb(cr, 0.20, 0.20, 0.25);
-        cairo_set_line_width(cr, 1.5);
-        cairo_rectangle(cr, 0.5, 0.5, w - 1.0, h - 1.0);
-        cairo_stroke(cr);
-
-        cairo_select_font_face(cr, "Inter", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-        cairo_set_font_size(cr, 12.0);
-        int idx = 0;
-        for (Client *c = clients; c != NULL; c = c->next, idx++) {
-            int ry = 8 + idx * row_h;
-            if (c == sel) {
-                cairo_set_source_rgb(cr, 0.20, 0.44, 0.75);
-                cairo_rectangle(cr, 6, ry, w - 12, row_h - 2);
-                cairo_fill(cr);
-                cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-            } else {
-                cairo_set_source_rgb(cr, 0.12, 0.12, 0.16);
-            }
-            const char *nm = c->name ? c->name : "Untitled";
-            char buf[128];
-            if (c->is_minimized) snprintf(buf, sizeof(buf), "%s [Minimized]", nm);
-            else snprintf(buf, sizeof(buf), "%s", nm);
-            cairo_move_to(cr, 14, ry + 16);
-            cairo_show_text(cr, buf);
-        }
-        cairo_destroy(cr);
-        cairo_surface_destroy(surf);
+    if (XGrabKeyboard(dpy, root, True, GrabModeAsync, GrabModeAsync, CurrentTime) != GrabSuccess) {
+        /* Keyboard grab rejected: clean up HUD immediately without blocking */
+        XDestroyWindow(dpy, hud);
         XFlush(dpy);
-
-        XEvent kev;
-        XMaskEvent(dpy, KeyPressMask | KeyReleaseMask, &kev);
-        if (kev.type == KeyRelease) {
-            KeySym rks = XLookupKeysym(&kev.xkey, 0);
-            if (rks == XK_Alt_L || rks == XK_Alt_R || rks == XK_Meta_L || rks == XK_Meta_R) {
-                break;
-            }
-        } else if (kev.type == KeyPress) {
-            KeySym pks = XLookupKeysym(&kev.xkey, 0);
-            if (pks == XK_Tab) {
-                sel = (sel && sel->next) ? sel->next : clients;
-            } else if (pks == XK_Escape) {
-                sel = focused_client;
-                break;
-            } else if (pks == XK_Return) {
-                break;
-            }
-        }
+        return;
     }
 
-    XUngrabKeyboard(dpy, CurrentTime);
-    XDestroyWindow(dpy, hud);
-    if (sel) client_focus(sel);
+    XMapRaised(dpy, hud);
+    alttab_state.active = true;
+    alttab_state.kb_grabbed = true;
+    alttab_state.hud = hud;
+    alttab_state.sel_win = sel->win;
+    alttab_state.w = w;
+    alttab_state.h = h;
+    render_alttab_hud();
 }
 
-static void handle_interactive_resize(Client *c, int start_x, int start_y) {
-    start_moveresize(MR_CLASSIC_RESIZE, c, 4, start_x, start_y);
+static void handle_interactive_resize(Client *c, int start_x, int start_y, unsigned int btn) {
+    start_moveresize(MR_CLASSIC_RESIZE, c, 4, start_x, start_y, btn);
 }
 
 void handle_event(XEvent *ev) {
     if (randr_event_base >= 0 &&
         (ev->type == randr_event_base + RRScreenChangeNotify ||
          ev->type == randr_event_base + RRNotify)) {
-        if (mr_state.mode != MR_NONE) finish_moveresize(false);
+        if (mr_state.mode != MR_NONE) finish_moveresize(false, false);
         XRRUpdateConfiguration(ev);
         int sw = 0, sh = 0;
         get_live_screen_size(&sw, &sh);
         if (sw > 0 && sh > 0) {
             handle_screen_resize(sw, sh);
+        }
+        if (alttab_state.active) {
+            render_alttab_hud();
         }
         return;
     }
@@ -490,6 +602,7 @@ void handle_event(XEvent *ev) {
                 }
                 if (!is_cef_embed) {
                     client_manage(w);
+                    if (alttab_state.active) render_alttab_hud();
                 }
             }
             break;
@@ -509,7 +622,7 @@ void handle_event(XEvent *ev) {
             }
             Client *c = client_from_window(mr_state.target_win);
             if (!c) {
-                finish_moveresize(false);
+                finish_moveresize(false, false);
                 break;
             }
             mr_state.last_rx = ev->xmotion.x_root;
@@ -561,10 +674,10 @@ void handle_event(XEvent *ev) {
         }
 
         case ButtonRelease: {
-            if (mr_state.mode != MR_NONE) {
+            if (mr_state.mode != MR_NONE && ev->xbutton.button == mr_state.button) {
                 mr_state.last_rx = ev->xbutton.x_root;
                 mr_state.last_ry = ev->xbutton.y_root;
-                finish_moveresize(true);
+                finish_moveresize(true, false);
             }
             break;
         }
@@ -572,7 +685,7 @@ void handle_event(XEvent *ev) {
         case DestroyNotify: {
             Window dw = ev->xdestroywindow.window;
             if (mr_state.mode != MR_NONE && dw == mr_state.target_win) {
-                finish_moveresize(false);
+                finish_moveresize(false, false);
             }
             if (dw == dock_win) dock_win = None;
             if (dw == menu_server_win) menu_server_win = None;
@@ -581,17 +694,25 @@ void handle_event(XEvent *ev) {
             if (c) {
                 client_unmanage(c, false);
             }
+            if (alttab_state.active) {
+                if (!clients) finish_alttab(false);
+                else render_alttab_hud();
+            }
             break;
         }
 
         case UnmapNotify: {
             Window uw = ev->xunmap.window;
             if (mr_state.mode != MR_NONE && uw == mr_state.target_win) {
-                finish_moveresize(false);
+                finish_moveresize(false, false);
             }
             Client *c = client_from_window(uw);
             if (c && !c->is_shaded && !c->is_minimized) {
                 client_unmanage(c, true);
+                if (alttab_state.active) {
+                    if (!clients) finish_alttab(false);
+                    else render_alttab_hud();
+                }
             }
             break;
         }
@@ -651,11 +772,18 @@ void handle_event(XEvent *ev) {
         case ConfigureNotify: {
             if (ev->xconfigure.window == root) {
                 handle_screen_resize(ev->xconfigure.width, ev->xconfigure.height);
+                if (alttab_state.active) {
+                    render_alttab_hud();
+                }
             }
             break;
         }
 
         case Expose: {
+            if (alttab_state.active && ev->xexpose.window == alttab_state.hud && ev->xexpose.count == 0) {
+                render_alttab_hud();
+                break;
+            }
             Client *c = client_from_frame(ev->xexpose.window);
             if (c && ev->xexpose.count == 0) {
                 render_frame(c);
@@ -668,6 +796,7 @@ void handle_event(XEvent *ev) {
             if (c && (ev->xproperty.atom == XA_WM_NAME || ev->xproperty.atom == net_wm_name)) {
                 update_client_name(c);
                 render_frame(c);
+                if (alttab_state.active) render_alttab_hud();
             }
             break;
         }
@@ -679,7 +808,9 @@ void handle_event(XEvent *ev) {
             if (rc) {
                 XAllowEvents(dpy, AsyncPointer, be->time);
                 client_focus(rc);
-                handle_interactive_resize(rc, be->x_root, be->y_root);
+                if (be->button == Button1) {
+                    handle_interactive_resize(rc, be->x_root, be->y_root, be->button);
+                }
                 break;
             }
             bool on_frame = false;
@@ -749,7 +880,7 @@ void handle_event(XEvent *ev) {
                 last_click_win = be->window;
 
                 /* 5. Pencereyi Sürükleme */
-                handle_interactive_move(c, be->x_root, be->y_root);
+                handle_interactive_move(c, be->x_root, be->y_root, be->button);
             }
             /* Sağ Alt Köşe (Grow Box) veya Gerçek Çerçeve Kenarı -> Boyutlandırma (pasif scrollbar'ı çalmaz) */
             else if (!c->is_csd && !c->is_shaded &&
@@ -757,7 +888,9 @@ void handle_event(XEvent *ev) {
                       (on_frame && (fx >= (fw - bw) || fy >= (fh - bw))))) {
                 XAllowEvents(dpy, AsyncPointer, be->time);
                 client_focus(c);
-                handle_interactive_resize(c, be->x_root, be->y_root);
+                if (be->button == Button1) {
+                    handle_interactive_resize(c, be->x_root, be->y_root, be->button);
+                }
             }
             /* Pencere gövdesine tıklama -> Öne getir, tıklamayı uygulamaya ilet! */
             else {
@@ -811,18 +944,21 @@ void handle_event(XEvent *ev) {
                 long dir = ev->xclient.data.l[2];
                 if (dir == 11) {
                     if (mr_state.mode != MR_NONE && target_win == mr_state.target_win) {
-                        finish_moveresize(false);
+                        finish_moveresize(false, true);
                     }
                     break;
                 }
-                if (mr_state.mode != MR_NONE) break;
+                if (mr_state.mode != MR_NONE || alttab_state.active) break;
                 Client *c = client_from_window(target_win);
                 /* Only accept pointer-driven moveresize directions 0..8 (reject keyboard 9/10) */
                 if (c && dir >= 0 && dir <= 8 && !c->is_fullscreen) {
+                    long btn = ev->xclient.data.l[3];
+                    unsigned int ibtn = (btn >= 1 && btn <= 3) ? (unsigned int)btn : 0;
                     client_focus(c);
                     start_moveresize(MR_EWMH_MOVERESIZE, c, dir,
                                      (int)ev->xclient.data.l[0],
-                                     (int)ev->xclient.data.l[1]);
+                                     (int)ev->xclient.data.l[1],
+                                     ibtn);
                 }
             } else if (ev->xclient.message_type == net_current_desktop) {
                 switch_desktop((int)ev->xclient.data.l[0]);
@@ -841,32 +977,73 @@ void handle_event(XEvent *ev) {
             break;
         }
 
-        case KeyPress: {
-            if (mr_state.mode != MR_NONE) break;
-            char lpath[256];
-            const char *xdg = getenv("XDG_RUNTIME_DIR");
-            if (xdg && xdg[0] == '/') {
-                snprintf(lpath, sizeof(lpath), "%s/punta/screen_locked", xdg);
-            } else {
-                snprintf(lpath, sizeof(lpath), "/tmp/punta-rt-%d/screen_locked", (int)getuid());
+        case KeyRelease: {
+            if (alttab_state.active) {
+                KeySym rks = XLookupKeysym(&ev->xkey, 0);
+                if (rks == XK_Alt_L || rks == XK_Alt_R || rks == XK_Meta_L || rks == XK_Meta_R) {
+                    finish_alttab(true);
+                }
             }
+            break;
+        }
+
+        case KeyPress: {
+            char lpath[256];
+            punta_runtime_path(lpath, sizeof(lpath), "screen_locked");
             if (access(lpath, F_OK) == 0) {
+                if (alttab_state.active) finish_alttab(false);
+                if (mr_state.mode != MR_NONE) finish_moveresize(false, false);
                 break;
             }
             KeySym ks = XLookupKeysym(&ev->xkey, 0);
-            if ((ev->xkey.state & Mod1Mask) && ks == XK_Return) {
+            unsigned int mods = ev->xkey.state & (ShiftMask | ControlMask | Mod1Mask | Mod4Mask);
+
+            /* Priority 1: Screen lock MUST work even during active drag, resize, or Alt+Tab */
+            if ((mods & ControlMask) && (mods & Mod1Mask) && (ks == XK_l || ks == XK_L)) {
+                if (alttab_state.active) finish_alttab(false);
+                if (mr_state.mode != MR_NONE) finish_moveresize(false, false);
+                enqueue_shortcut_cmd('L');
+                break;
+            }
+
+            /* Priority 2: Active non-blocking Alt+Tab state machine */
+            if (alttab_state.active) {
+                if (ks == XK_Tab) {
+                    start_alttab_hud();
+                } else if (ks == XK_Escape) {
+                    finish_alttab(false);
+                } else if (ks == XK_Return) {
+                    finish_alttab(true);
+                }
+                break;
+            }
+
+            /* Priority 3: Active drag/resize — allow Escape cancel and media/screenshot keys */
+            if (mr_state.mode != MR_NONE) {
+                if (ks == XK_Escape) {
+                    finish_moveresize(false, true);
+                } else if (ks == XF86XK_AudioRaiseVolume || ks == XF86XK_AudioLowerVolume || ks == XF86XK_AudioMute) {
+                    char ch = (ks == XF86XK_AudioRaiseVolume) ? '+' : (ks == XF86XK_AudioLowerVolume) ? '-' : 'M';
+                    enqueue_shortcut_cmd(ch);
+                } else if (ks == XK_Print) {
+                    enqueue_shortcut_cmd((mods & ControlMask) ? 'F' : 'P');
+                }
+                break;
+            }
+
+            if ((mods & Mod1Mask) && ks == XK_Return) {
                 if (fork() == 0) {
                     execlp("openapp", "openapp", "Terminal", NULL);
                     execlp("xterm", "xterm", "-title", "Terminal", NULL);
                     _exit(1);
                 }
-            } else if ((ev->xkey.state & Mod1Mask) && ks == XK_Tab) {
-                show_alttab_hud();
-            } else if ((ev->xkey.state & Mod1Mask) && ks == XK_F11) {
+            } else if ((mods & Mod1Mask) && ks == XK_Tab) {
+                start_alttab_hud();
+            } else if ((mods & Mod1Mask) && ks == XK_F11) {
                 if (focused_client != NULL) {
                     client_set_fullscreen(focused_client, !focused_client->is_fullscreen);
                 }
-            } else if ((ev->xkey.state & ControlMask) && (ev->xkey.state & Mod1Mask) &&
+            } else if ((mods & ControlMask) && (mods & Mod1Mask) &&
                        (ks == XK_Left || ks == XK_Right || ks == XK_Up)) {
                 if (focused_client != NULL) {
                     int mx = 0, my = 0, mw = 0, mh = 0;
@@ -887,23 +1064,20 @@ void handle_event(XEvent *ev) {
                         client_resize(focused_client, mw - mw / 2 - 2 * BORDER_WIDTH, mh - bar_h - TITLEBAR_HEIGHT - BORDER_WIDTH);
                     }
                 }
-            } else if ((ev->xkey.state & ControlMask) && (ev->xkey.state & Mod1Mask) &&
+            } else if ((mods & ControlMask) && (mods & Mod1Mask) &&
                        (ks == XK_1 || ks == XK_2 || ks == XK_3 || ks == XK_4)) {
                 switch_desktop((int)(ks - XK_1));
-            } else if ((ev->xkey.state & ControlMask) && (ev->xkey.state & Mod1Mask) &&
-                       (ks == XK_l || ks == XK_L)) {
-                enqueue_shortcut_cmd('L');
-            } else if ((ev->xkey.state & ControlMask) && ks == XK_space) {
+            } else if ((mods & ControlMask) && ks == XK_space) {
                 enqueue_shortcut_cmd('S');
             } else if (ks == XK_Print) {
-                enqueue_shortcut_cmd((ev->xkey.state & ControlMask) ? 'F' : 'P');
+                enqueue_shortcut_cmd((mods & ControlMask) ? 'F' : 'P');
             } else if (ks == XF86XK_AudioRaiseVolume || ks == XF86XK_AudioLowerVolume || ks == XF86XK_AudioMute) {
                 char ch = (ks == XF86XK_AudioRaiseVolume) ? '+' : (ks == XF86XK_AudioLowerVolume) ? '-' : 'M';
                 enqueue_shortcut_cmd(ch);
-            } else if ((ev->xkey.state & Mod1Mask) && (ev->xkey.state & ShiftMask) &&
+            } else if ((mods & Mod1Mask) && (mods & ShiftMask) &&
                        (ks == XK_q || ks == XK_Q)) {
                 running = false;
-            } else if ((ev->xkey.state & Mod1Mask) &&
+            } else if ((mods & Mod1Mask) &&
                        (ks == XK_q || ks == XK_h || ks == XK_n || ks == XK_w)) {
                 if (focused_client != NULL) {
                     XEvent fwd = *ev;

@@ -5,8 +5,9 @@
 #import "../../PuntaKit/PuntaLocalize.h"
 #import "../../PuntaKit/PuntaSecurity.h"
 
-static NSString *runCap(NSString *cmd)
+static NSString *runCapWithStatus(NSString *cmd, int *outStatus)
 {
+    if (outStatus) *outStatus = -1;
     NSTask *t = [[[NSTask alloc] init] autorelease];
     [t setLaunchPath: @"/bin/sh"];
     [t setArguments: [NSArray arrayWithObjects: @"-c", cmd, nil]];
@@ -17,10 +18,17 @@ static NSString *runCap(NSString *cmd)
         [t launch];
         NSData *d = [[p fileHandleForReading] readDataToEndOfFile];
         [t waitUntilExit];
+        if (outStatus) *outStatus = [t terminationStatus];
         return [[[NSString alloc] initWithData: d encoding: NSUTF8StringEncoding] autorelease];
     } @catch (NSException *e) {
+        if (outStatus) *outStatus = -1;
         return @"";
     }
+}
+
+static NSString *runCap(NSString *cmd)
+{
+    return runCapWithStatus(cmd, NULL);
 }
 
 @interface PuntaDispFlatButton : NSButton
@@ -525,18 +533,37 @@ static NSString *runCap(NSString *cmd)
     return snap;
 }
 
-- (void) _scanXrandr
+- (BOOL) _isVerifiedHardwareLayout: (NSArray *)layout
 {
-    [outputs removeAllObjects];
-    NSString *xr = runCap(@"xrandr --query");
-    NSArray *lines = [xr componentsSeparatedByString: @"\n"];
+    if (!layout || [layout count] == 0) return NO;
+    NSUInteger i;
+    for (i = 0; i < [layout count]; i++) {
+        NSDictionary *d = [layout objectAtIndex: i];
+        if (![d isKindOfClass: [NSDictionary class]]) return NO;
+        if ([[d objectForKey: @"isPlaceholder"] boolValue]) return NO;
+        NSString *nm = [d objectForKey: @"name"];
+        if (!nm || [nm length] == 0) return NO;
+    }
+    return YES;
+}
+
+- (BOOL) _scanXrandr
+{
+    int xrStatus = -1;
+    NSString *xr = runCapWithStatus(@"xrandr --query", &xrStatus);
+    NSMutableArray *parsed = [NSMutableArray array];
+    NSArray *lines = [xr ? xr : @"" componentsSeparatedByString: @"\n"];
     NSMutableDictionary *cur = nil;
     NSUInteger i;
     for (i = 0; i < [lines count]; i++) {
         NSString *line = [lines objectAtIndex: i];
         if ([line rangeOfString: @" connected"].location != NSNotFound) {
             NSArray *parts = [line componentsSeparatedByString: @" "];
-            NSString *name = [parts count] > 0 ? [parts objectAtIndex: 0] : @"Virtual-1";
+            NSString *name = [parts count] > 0 ? [parts objectAtIndex: 0] : @"";
+            if ([name length] == 0) {
+                cur = nil;
+                continue;
+            }
             BOOL isPrimary = ([line rangeOfString: @" primary "].location != NSNotFound);
             int x = 0, y = 0, w = 1024, h = 768;
             BOOL hasGeom = NO;
@@ -579,28 +606,65 @@ static NSString *runCap(NSString *cmd)
                 rot, @"rotate",
                 @"", @"rate",
                 [NSMutableArray array], @"modes",
+                [NSMutableDictionary dictionary], @"modeRates",
                 @"", @"currentMode",
+                [NSNumber numberWithBool: NO], @"isPlaceholder",
                 nil];
-            [outputs addObject: cur];
+            [parsed addObject: cur];
         } else if ([line rangeOfString: @" disconnected"].location != NSNotFound) {
             cur = nil;
-        } else if (cur && [line hasPrefix: @"   "]) {
+        } else if (cur && [line hasPrefix: @"  "]) {
             NSString *trim = [line stringByTrimmingCharactersInSet:
                               [NSCharacterSet whitespaceCharacterSet]];
-            NSArray *parts = [trim componentsSeparatedByString: @" "];
+            NSArray *rawParts = [trim componentsSeparatedByCharactersInSet:
+                                 [NSCharacterSet whitespaceCharacterSet]];
+            NSMutableArray *parts = [NSMutableArray array];
+            NSUInteger pi;
+            for (pi = 0; pi < [rawParts count]; pi++) {
+                NSString *tok = [rawParts objectAtIndex: pi];
+                if ([tok length] > 0) [parts addObject: tok];
+            }
             if ([parts count] > 0) {
                 NSString *m = [parts objectAtIndex: 0];
                 if ([m rangeOfString: @"x"].location != NSNotFound) {
                     NSMutableArray *modes = [cur objectForKey: @"modes"];
+                    NSMutableDictionary *modeRates = [cur objectForKey: @"modeRates"];
                     if (![modes containsObject: m]) [modes addObject: m];
-                    if ([line rangeOfString: @"*"].location != NSNotFound) {
-                        [cur setObject: m forKey: @"currentMode"];
+                    NSMutableArray *ratesForMode = [modeRates objectForKey: m];
+                    if (!ratesForMode) {
+                        ratesForMode = [NSMutableArray array];
+                        [modeRates setObject: ratesForMode forKey: m];
+                    }
+                    for (pi = 1; pi < [parts count]; pi++) {
+                        NSString *tok = [parts objectAtIndex: pi];
+                        BOOL isActive = ([tok rangeOfString: @"*"].location != NSNotFound);
+                        NSString *cleanRate = [tok stringByReplacingOccurrencesOfString: @"*" withString: @""];
+                        cleanRate = [cleanRate stringByReplacingOccurrencesOfString: @"+" withString: @""];
+                        if ([cleanRate length] == 0) continue;
+                        double hz = [cleanRate doubleValue];
+                        if (hz >= 20.0 && hz <= 500.0) {
+                            if (![ratesForMode containsObject: cleanRate]) {
+                                [ratesForMode addObject: cleanRate];
+                            }
+                            if (isActive) {
+                                [cur setObject: m forKey: @"currentMode"];
+                                [cur setObject: cleanRate forKey: @"rate"];
+                            }
+                        }
                     }
                 }
             }
         }
     }
-    if ([outputs count] == 0) {
+    if (xrStatus == 0 && [parsed count] > 0) {
+        [outputs setArray: parsed];
+        if (selectedIndex < 0 || selectedIndex >= (NSInteger)[outputs count]) {
+            selectedIndex = 0;
+        }
+        return YES;
+    }
+    /* Failed query or zero connected displays: preserve last verified hardware list if available */
+    if (![self _isVerifiedHardwareLayout: outputs] && [outputs count] == 0) {
         [outputs addObject: [NSMutableDictionary dictionaryWithObjectsAndKeys:
             @"Virtual-1", @"name",
             [NSNumber numberWithBool: YES], @"primary",
@@ -611,12 +675,68 @@ static NSString *runCap(NSString *cmd)
             @"normal", @"rotate",
             @"", @"rate",
             [NSMutableArray arrayWithObjects: @"1920x1080", @"1600x900", @"1440x900", @"1280x800", @"1024x768", nil], @"modes",
+            [NSMutableDictionary dictionary], @"modeRates",
             @"1024x768", @"currentMode",
+            [NSNumber numberWithBool: YES], @"isPlaceholder",
             nil]];
     }
     if (selectedIndex < 0 || selectedIndex >= (NSInteger)[outputs count]) {
         selectedIndex = 0;
     }
+    return NO;
+}
+
+- (void) _syncHzPopupForOutput: (NSDictionary *)d mode: (NSString *)mode
+{
+    if (!hzPopup) return;
+    [hzPopup removeAllItems];
+    [hzPopup addItemWithTitle: PUNTAL(@"Auto Hz", @"Auto Hz")];
+
+    NSDictionary *modeRates = [d objectForKey: @"modeRates"];
+    NSArray *rates = (mode && modeRates) ? [modeRates objectForKey: mode] : nil;
+    if (rates && [rates count] > 0) {
+        NSUInteger ri;
+        for (ri = 0; ri < [rates count]; ri++) {
+            NSString *r = [rates objectAtIndex: ri];
+            [hzPopup addItemWithTitle: [NSString stringWithFormat: @"%@ Hz", r]];
+        }
+    } else {
+        [hzPopup addItemsWithTitles: [NSArray arrayWithObjects: @"60 Hz", @"75 Hz", @"120 Hz", @"144 Hz", nil]];
+    }
+
+    NSString *curRate = [d objectForKey: @"rate"];
+    if (curRate && [curRate length] > 0) {
+        NSString *exactTitle = [NSString stringWithFormat: @"%@ Hz", curRate];
+        if ([hzPopup itemWithTitle: exactTitle]) {
+            [hzPopup selectItemWithTitle: exactTitle];
+        } else {
+            double targetHz = [curRate doubleValue];
+            NSInteger bestIdx = 0;
+            double bestDiff = 0.05;
+            NSInteger ti, tc = [hzPopup numberOfItems];
+            for (ti = 1; ti < tc; ti++) {
+                NSString *itTitle = [hzPopup itemTitleAtIndex: ti];
+                double val = [itTitle doubleValue];
+                double diff = fabs(val - targetHz);
+                if (diff <= bestDiff) {
+                    bestDiff = diff;
+                    bestIdx = ti;
+                }
+            }
+            [hzPopup selectItemAtIndex: bestIdx];
+        }
+    } else {
+        [hzPopup selectItemAtIndex: 0];
+    }
+}
+
+- (void) onModePopupChanged: (id)sender
+{
+    (void)sender;
+    if ([outputs count] == 0) return;
+    NSDictionary *d = [outputs objectAtIndex: selectedIndex];
+    NSString *selMode = [resPopup titleOfSelectedItem];
+    [self _syncHzPopupForOutput: d mode: selMode];
 }
 
 - (void) _syncControlsForSelection
@@ -645,6 +765,7 @@ static NSString *runCap(NSString *cmd)
     if (curMode && [curMode length] > 0 && [resPopup itemWithTitle: curMode]) {
         [resPopup selectItemWithTitle: curMode];
     }
+    [self _syncHzPopupForOutput: d mode: [resPopup titleOfSelectedItem]];
 
     NSString *rot = [d objectForKey: @"rotate"];
     if ([rot isEqualToString: @"left"]) [rotPopup selectItemAtIndex: 1];
@@ -713,6 +834,8 @@ static NSString *runCap(NSString *cmd)
     [v addSubview: t1];
 
     resPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(20, 38, 140, 26) pullsDown: NO] autorelease];
+    [resPopup setTarget: self];
+    [resPopup setAction: @selector(onModePopupChanged:)];
     [v addSubview: resPopup];
 
     rotPopup = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(168, 38, 106, 26) pullsDown: NO] autorelease];
@@ -757,7 +880,7 @@ static NSString *runCap(NSString *cmd)
 
 - (void) _publishScreenBoundsFromLayout: (NSArray *)layout
 {
-    if (!layout || [layout count] == 0) return;
+    if (![self _isVerifiedHardwareLayout: layout]) return;
     int maxX = 0, maxY = 0;
     int px = 0, py = 0, pw = 0, ph = 0;
     BOOL foundPrim = NO;
@@ -876,8 +999,8 @@ static NSString *runCap(NSString *cmd)
     }
 
     /* Always re-query actual active XRandR geometry; only publish verified hardware state */
-    [self _scanXrandr];
-    if (appliedOk) {
+    BOOL scanOk = [self _scanXrandr];
+    if (appliedOk && scanOk) {
         [self _publishScreenBoundsFromLayout: outputs];
         return YES;
     }
@@ -887,7 +1010,7 @@ static NSString *runCap(NSString *cmd)
 
 - (void) _saveFullLayout: (NSArray *)layout
 {
-    if (!layout || [layout count] == 0) return;
+    if (![self _isVerifiedHardwareLayout: layout]) return;
 
     NSMutableString *conf = [NSMutableString stringWithString:
         @"# Punta OS Multi-Monitor Layout\n# output|mode|x|y|rotate|rate|primary\n"];
@@ -942,8 +1065,9 @@ static NSString *runCap(NSString *cmd)
     [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xsetroot"
                              arguments: [NSArray arrayWithObjects: @"-solid", hex, nil]];
 
-    [self _scanXrandr];
-    [self _publishScreenBoundsFromLayout: outputs];
+    if ([self _scanXrandr]) {
+        [self _publishScreenBoundsFromLayout: outputs];
+    }
 
     [[NSDistributedNotificationCenter defaultCenter]
         postNotificationName: @"PuntaScreenResized" object: mode];
@@ -1051,10 +1175,63 @@ static NSString *runCap(NSString *cmd)
 - (void) onRevertResolution: (id)sender
 {
     [self _closeConfirmPanel];
-    if (prevLayoutSnapshot && [prevLayoutSnapshot count] > 0) {
-        [self _applyLayout: prevLayoutSnapshot];
-        [self performSelector: @selector(_finishResChange:) withObject: (prevSummary ?: @"revert") afterDelay: 0.35];
+    BOOL revOk = NO;
+    BOOL hasConnected = [self _scanXrandr];
+    if (prevLayoutSnapshot && [prevLayoutSnapshot count] > 0 && hasConnected) {
+        NSMutableSet *liveNames = [NSMutableSet set];
+        NSUInteger li;
+        for (li = 0; li < [outputs count]; li++) {
+            NSString *nm = [[outputs objectAtIndex: li] objectForKey: @"name"];
+            if (nm && [nm length] > 0) [liveNames addObject: nm];
+        }
+        BOOL allStillConnected = YES;
+        for (li = 0; li < [prevLayoutSnapshot count]; li++) {
+            NSString *nm = [[prevLayoutSnapshot objectAtIndex: li] objectForKey: @"name"];
+            if (!nm || ![liveNames containsObject: nm]) {
+                allStillConnected = NO;
+                break;
+            }
+        }
+        if (allStillConnected) {
+            revOk = [self _applyLayout: prevLayoutSnapshot];
+        }
     }
+    if (!revOk) {
+        /* Fallback: restore safe --auto layout on all currently connected displays */
+        if (hasConnected && [outputs count] > 0) {
+            NSMutableArray *autoArgs = [NSMutableArray array];
+            NSString *prevName = nil;
+            NSUInteger ai;
+            for (ai = 0; ai < [outputs count]; ai++) {
+                NSString *nm = [[outputs objectAtIndex: ai] objectForKey: @"name"];
+                if (!nm || [nm length] == 0) continue;
+                [autoArgs addObject: @"--output"]; [autoArgs addObject: nm];
+                [autoArgs addObject: @"--auto"];
+                if (!prevName) {
+                    [autoArgs addObject: @"--pos"]; [autoArgs addObject: @"0x0"];
+                    [autoArgs addObject: @"--rotate"]; [autoArgs addObject: @"normal"];
+                    [autoArgs addObject: @"--primary"];
+                } else {
+                    [autoArgs addObject: @"--right-of"]; [autoArgs addObject: prevName];
+                }
+                prevName = nm;
+            }
+            if ([autoArgs count] > 0) {
+                @try {
+                    NSTask *xrAuto = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xrandr" arguments: autoArgs];
+                    [xrAuto waitUntilExit];
+                    if ([xrAuto terminationStatus] == 0 && [self _scanXrandr]) {
+                        [self _publishScreenBoundsFromLayout: outputs];
+                    }
+                } @catch (NSException *ex) {
+                }
+            }
+        }
+        NSRunAlertPanel(PUNTAL(@"Punta Display", @"Display"),
+                        PUNTAL(@"OperationFailed", @"Operation failed."),
+                        PUNTAL(@"OK", @"OK"), nil, nil);
+    }
+    [self performSelector: @selector(_finishResChange:) withObject: (prevSummary ?: @"revert") afterDelay: 0.35];
 }
 
 - (void) _onConfirmTick: (NSTimer *)t
@@ -1127,12 +1304,17 @@ static NSString *runCap(NSString *cmd)
     else if ([rotSel hasPrefix: @"180"]) rot = @"inverted";
     else if ([rotSel hasPrefix: @"270"]) rot = @"right";
 
-    NSString *hzSel = [hzPopup titleOfSelectedItem];
     NSString *rateVal = @"";
-    if ([hzSel hasPrefix: @"60"]) rateVal = @"60";
-    else if ([hzSel hasPrefix: @"75"]) rateVal = @"75";
-    else if ([hzSel hasPrefix: @"120"]) rateVal = @"120";
-    else if ([hzSel hasPrefix: @"144"]) rateVal = @"144";
+    if ([hzPopup indexOfSelectedItem] > 0) {
+        NSString *hzSel = [hzPopup titleOfSelectedItem];
+        if (hzSel && [hzSel length] > 0) {
+            NSString *num = [hzSel stringByReplacingOccurrencesOfString: @" Hz" withString: @""];
+            num = [num stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceCharacterSet]];
+            if ([num doubleValue] >= 20.0 && [num doubleValue] <= 500.0) {
+                rateVal = num;
+            }
+        }
+    }
 
     NSString *curMode = [curOut objectForKey: @"currentMode"];
     if (!curMode || [curMode length] == 0) {

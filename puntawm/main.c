@@ -126,6 +126,15 @@ static void scan_existing_windows(void) {
     }
 }
 
+static void grab_key_with_locks(KeySym sym, unsigned int mods) {
+    KeyCode kc = XKeysymToKeycode(dpy, sym);
+    if (!kc) return;
+    const unsigned int locks[4] = { 0, Mod2Mask, LockMask, Mod2Mask | LockMask };
+    for (int i = 0; i < 4; i++) {
+        XGrabKey(dpy, kc, mods | locks[i], root, True, GrabModeAsync, GrabModeAsync);
+    }
+}
+
 int main(int argc, char **argv) {
     signal(SIGINT, sig_handler);
     signal(SIGTERM, sig_handler);
@@ -160,46 +169,26 @@ int main(int argc, char **argv) {
     setup_atoms();
     scan_existing_windows();
 
-    /* Global kısayollar: Alt+Enter, Alt+Tab, Alt+Shift+Q ve GNUstep Alt+Q/H/N/W */
-    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_Return), Mod1Mask, root,
-             True, GrabModeAsync, GrabModeAsync);
-    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_Tab), Mod1Mask, root,
-             True, GrabModeAsync, GrabModeAsync);
-    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_F11), Mod1Mask, root,
-             True, GrabModeAsync, GrabModeAsync);
-    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_q), Mod1Mask, root,
-             True, GrabModeAsync, GrabModeAsync);
-    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_h), Mod1Mask, root,
-             True, GrabModeAsync, GrabModeAsync);
-    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_n), Mod1Mask, root,
-             True, GrabModeAsync, GrabModeAsync);
-    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_w), Mod1Mask, root,
-             True, GrabModeAsync, GrabModeAsync);
-    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_q), Mod1Mask | ShiftMask, root,
-             True, GrabModeAsync, GrabModeAsync);
-    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_l), ControlMask | Mod1Mask, root,
-             True, GrabModeAsync, GrabModeAsync);
-    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_Left), ControlMask | Mod1Mask, root,
-             True, GrabModeAsync, GrabModeAsync);
-    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_Right), ControlMask | Mod1Mask, root,
-             True, GrabModeAsync, GrabModeAsync);
-    XGrabKey(dpy, XKeysymToKeycode(dpy, XK_Up), ControlMask | Mod1Mask, root,
-             True, GrabModeAsync, GrabModeAsync);
+    /* Global kısayollar: Alt+Enter, Alt+Tab, Alt+Shift+Q, Ctrl+Alt+L ve GNUstep Alt+Q/H/N/W (NumLock/CapsLock uyumlu) */
+    grab_key_with_locks(XK_Return, Mod1Mask);
+    grab_key_with_locks(XK_Tab, Mod1Mask);
+    grab_key_with_locks(XK_F11, Mod1Mask);
+    grab_key_with_locks(XK_q, Mod1Mask);
+    grab_key_with_locks(XK_h, Mod1Mask);
+    grab_key_with_locks(XK_n, Mod1Mask);
+    grab_key_with_locks(XK_w, Mod1Mask);
+    grab_key_with_locks(XK_q, Mod1Mask | ShiftMask);
+    grab_key_with_locks(XK_l, ControlMask | Mod1Mask);
+    grab_key_with_locks(XK_Left, ControlMask | Mod1Mask);
+    grab_key_with_locks(XK_Right, ControlMask | Mod1Mask);
+    grab_key_with_locks(XK_Up, ControlMask | Mod1Mask);
     {
         KeySym desk_keys[] = { XK_1, XK_2, XK_3, XK_4 };
         for (int di = 0; di < NUM_DESKTOPS; di++) {
-            KeyCode kc = XKeysymToKeycode(dpy, desk_keys[di]);
-            if (kc) XGrabKey(dpy, kc, ControlMask | Mod1Mask, root, True, GrabModeAsync, GrabModeAsync);
+            grab_key_with_locks(desk_keys[di], ControlMask | Mod1Mask);
         }
     }
-    {
-        KeyCode sp = XKeysymToKeycode(dpy, XK_space);
-        unsigned int locks[] = { 0, Mod2Mask, LockMask, Mod2Mask | LockMask };
-        for (int li = 0; li < 4; li++) {
-            XGrabKey(dpy, sp, ControlMask | locks[li], root,
-                     True, GrabModeAsync, GrabModeAsync);
-        }
-    }
+    grab_key_with_locks(XK_space, ControlMask);
     {
         KeySym extras[] = { XK_Print, XF86XK_AudioRaiseVolume, XF86XK_AudioLowerVolume, XF86XK_AudioMute };
         for (int ei = 0; ei < 4; ei++) {

@@ -591,65 +591,17 @@ static DockItem *puntaDockItemFromSender(id obj)
     [self _activateDockItem: item];
 }
 
-static pid_t puntaFirstAlivePidForProcName(NSString *procName)
-{
-    if (!procName || [procName length] == 0) return 0;
-    const char *want = [procName UTF8String];
-    uid_t myUid = getuid();
-    DIR *dir = opendir("/proc");
-    if (!dir) return 0;
-    pid_t found = 0;
-    struct dirent *de;
-    while ((de = readdir(dir)) != NULL) {
-        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
-        pid_t pid = (pid_t)atoi(de->d_name);
-        if (pid <= 0) continue;
-        char pbuf[64];
-        snprintf(pbuf, sizeof(pbuf), "/proc/%d", (int)pid);
-        struct stat st;
-        if (stat(pbuf, &st) != 0 || st.st_uid != myUid) continue;
-        snprintf(pbuf, sizeof(pbuf), "/proc/%d/comm", (int)pid);
-        FILE *cf = fopen(pbuf, "r");
-        if (!cf) continue;
-        char cbuf[64] = {0};
-        BOOL match = (fgets(cbuf, sizeof(cbuf), cf) != NULL);
-        fclose(cf);
-        if (!match) continue;
-        size_t len = strlen(cbuf);
-        while (len > 0 && (cbuf[len - 1] == '\n' || cbuf[len - 1] == '\r')) cbuf[--len] = '\0';
-        if (strcmp(cbuf, want) != 0) continue;
-        snprintf(pbuf, sizeof(pbuf), "/proc/%d/stat", (int)pid);
-        FILE *sf = fopen(pbuf, "r");
-        if (sf) {
-            char sbuf[256] = {0};
-            if (fgets(sbuf, sizeof(sbuf), sf)) {
-                char *rp = strrchr(sbuf, ')');
-                if (rp && rp[1] == ' ' && rp[2] == 'Z') {
-                    fclose(sf);
-                    continue;
-                }
-            }
-            fclose(sf);
-        }
-        found = pid;
-        break;
-    }
-    closedir(dir);
-    return found;
-}
-
 - (void) onContextNewWindow: (id)obj
 {
     DockItem *item = puntaDockItemFromSender(obj);
     if (!item) return;
     if ([item isRunning]) {
-        pid_t targetPid = puntaFirstAlivePidForProcName([item procName]);
-        NSString *targetObj = (targetPid > 0)
-            ? [NSString stringWithFormat: @"%d", (int)targetPid]
-            : [item procName];
-        [[NSDistributedNotificationCenter defaultCenter]
-            postNotificationName: @"PuntaNewWindow"
-                          object: targetObj];
+        pid_t targetPid = puntaResolveVerifiedAppPid([item procName], NO, NULL);
+        if (targetPid > 0) {
+            [[NSDistributedNotificationCenter defaultCenter]
+                postNotificationName: @"PuntaNewWindow"
+                              object: [NSString stringWithFormat: @"%d", (int)targetPid]];
+        }
     } else {
         puntaDockLaunchDetached([item appName], nil);
     }
@@ -804,37 +756,6 @@ static pid_t puntaFirstAlivePidForProcName(NSString *procName)
     }
 }
 
-static pid_t puntaDockResolveSingleLivePid(NSString *procName)
-{
-    if (!procName || [procName length] == 0) return 0;
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *prefix = [NSString stringWithFormat: @"punta_win_%d_", (int)getuid()];
-    NSArray *tmpFiles = [fm directoryContentsAtPath: @"/tmp"];
-    NSUInteger i;
-    for (i = 0; i < [tmpFiles count]; i++) {
-        NSString *fn = [tmpFiles objectAtIndex: i];
-        if (![fn hasPrefix: prefix] || ![fn hasSuffix: @".plist"]) continue;
-        NSString *full = [@"/tmp" stringByAppendingPathComponent: fn];
-        NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile: full];
-        if (!info) continue;
-        NSString *p = [info objectForKey: @"proc"];
-        pid_t pid = (pid_t)[[info objectForKey: @"pid"] intValue];
-        if (pid > 0 && p && [p isEqualToString: procName] && kill(pid, 0) == 0) {
-            return pid;
-        }
-    }
-    NSString *cmd = [NSString stringWithFormat: @"pgrep -u %d -x %@ 2>/dev/null | head -n1",
-                     (int)getuid(), puntaShellQuote(procName)];
-    FILE *fp = popen([cmd UTF8String], "r");
-    pid_t pid = 0;
-    if (fp) {
-        int v = 0;
-        if (fscanf(fp, "%d", &v) == 1 && v > 0 && kill((pid_t)v, 0) == 0) pid = (pid_t)v;
-        pclose(fp);
-    }
-    return pid;
-}
-
 - (NSDragOperation) _dragOpForInfo: (id<NSDraggingInfo>)sender
 {
     NSPasteboard *pb = [sender draggingPasteboard];
@@ -852,8 +773,17 @@ static pid_t puntaDockResolveSingleLivePid(NSString *procName)
     }
     NSDragOperation srcMask = [sender draggingSourceOperationMask];
     DockItem *item = [items objectAtIndex: (NSUInteger)idx];
-    if ([[item procName] isEqualToString: @"PuntaTrash"]) {
+    NSString *pName = [item procName];
+    if ([pName isEqualToString: @"PuntaTrash"]) {
         return (srcMask & NSDragOperationMove) ? NSDragOperationMove : NSDragOperationNone;
+    }
+    if (!puntaAppSupportsFileDrops(pName)) {
+        return NSDragOperationNone;
+    }
+    if ([item isRunning]) {
+        BOOL rejects = NO;
+        puntaResolveVerifiedAppPid(pName, YES, &rejects);
+        if (rejects) return NSDragOperationNone;
     }
     if (srcMask & NSDragOperationCopy) return NSDragOperationCopy;
     if (srcMask & NSDragOperationGeneric) return NSDragOperationGeneric;
@@ -896,51 +826,80 @@ static pid_t puntaDockResolveSingleLivePid(NSString *procName)
     NSString *pName = [item procName];
     NSString *target = [item appName];
 
-    /* Çöp Kutusu simgesine bırakılan dosyaları yalnızca Move izinliyse çöpe taşı */
+    /* Çöp Kutusu simgesine bırakılan dosyaları yalnızca Move izinliyse çöpe taşı; kısmi başarıyı ayrı bildir */
     if ([pName isEqualToString: @"PuntaTrash"]) {
         if ((srcMask & NSDragOperationMove) == 0) return NO;
-        BOOL anyMoved = NO;
+        NSUInteger moved = 0;
+        NSMutableArray *failed = [NSMutableArray array];
         NSUInteger i;
         for (i = 0; i < [files count]; i++) {
             NSString *fp = [files objectAtIndex: i];
-            if (puntaMoveToTrash(fp)) anyMoved = YES;
+            if (puntaMoveToTrash(fp)) {
+                moved++;
+            } else {
+                [failed addObject: (fp ? [fp lastPathComponent] : @"?")];
+            }
         }
-        if (anyMoved) {
+        if (moved > 0) {
             [[NSDistributedNotificationCenter defaultCenter]
                 postNotificationName: @"PuntaDesktopReload" object: nil];
         }
-        return anyMoved;
+        if (moved > 0 && [failed count] > 0) {
+            puntaReportPartialDropFailure(moved, [files count], failed);
+            return NO;
+        }
+        return (moved == [files count] && moved > 0);
     }
 
     if ((srcMask & (NSDragOperationCopy | NSDragOperationGeneric | NSDragOperationLink)) == 0) {
         return NO;
     }
-
-    /* Uygulama çalışıyorsa yalnızca tek bir canlı PID'ye teslim et (process adı yayını yapma) */
-    if ([item isRunning] && pName && [pName length] > 0) {
-        pid_t targetPid = puntaDockResolveSingleLivePid(pName);
-        if (targetPid > 0 && kill(targetPid, 0) == 0) {
-            [[NSDistributedNotificationCenter defaultCenter]
-                postNotificationName: @"PuntaGlobalDropFiles"
-                              object: [NSString stringWithFormat: @"%d", (int)targetPid]
-                            userInfo: [NSDictionary dictionaryWithObject: files forKey: @"paths"]];
-            return YES;
-        }
+    if (!puntaAppSupportsFileDrops(pName)) {
         return NO;
     }
 
-    /* Uygulama çalışmıyorsa bırakılan dosyalarla birlikte doğrudan başlat ve sonucu döndür */
+    /* Uygulama çalışıyorsa yalnızca tek doğrulanmış canlı PID'ye teslim et ve alıcı onayını bekle */
+    if ([item isRunning] && pName && [pName length] > 0) {
+        BOOL rejects = NO;
+        pid_t targetPid = puntaResolveVerifiedAppPid(pName, YES, &rejects);
+        if (rejects || targetPid <= 0) return NO;
+        return puntaDeliverFilesToRunningPid(targetPid, files);
+    }
+
+    /* Uygulama çalışmıyorsa okunabilir dosyaları doğrula, başlat ve kısmi hatayı bildir */
     NSString *launchTarget = (target && [target length] > 0) ? target : pName;
-    if (!launchTarget || [launchTarget length] == 0) return NO;
-    if (![[NSFileManager defaultManager] isExecutableFileAtPath: @"/usr/bin/openapp"]) return NO;
+    if (!launchTarget || [launchTarget length] == 0 || !puntaAppSupportsFileDrops(launchTarget)) return NO;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm isExecutableFileAtPath: @"/usr/bin/openapp"]) return NO;
+
+    NSMutableArray *validFiles = [NSMutableArray array];
+    NSMutableArray *failedFiles = [NSMutableArray array];
+    NSUInteger fi;
+    for (fi = 0; fi < [files count]; fi++) {
+        NSString *fp = [files objectAtIndex: fi];
+        if (fp && [fm isReadableFileAtPath: fp]) {
+            [validFiles addObject: fp];
+        } else {
+            [failedFiles addObject: (fp ? [fp lastPathComponent] : @"?")];
+        }
+    }
+    if ([validFiles count] == 0) return NO;
+
     NSMutableArray *args = [NSMutableArray arrayWithObject: launchTarget];
-    [args addObjectsFromArray: files];
+    [args addObjectsFromArray: validFiles];
+    BOOL launched = NO;
     @try {
         NSTask *t = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp" arguments: args];
-        return (t != nil);
+        launched = (t != nil);
     } @catch (NSException *ex) {
+        launched = NO;
+    }
+    if (!launched) return NO;
+    if ([failedFiles count] > 0) {
+        puntaReportPartialDropFailure([validFiles count], [files count], failedFiles);
         return NO;
     }
+    return YES;
 }
 
 - (void) mouseUp: (NSEvent *)event

@@ -104,7 +104,6 @@ for pair in PuntaWeb:Web PuntaActivity:Activity PuntaNotes:Notes PuntaTerminal:T
     app="${pair##*:}"
     echo "  -> [Applications] $app ($src_dir)"
     cd "$SRC_ROOT/$src_dir"
-    make clean
     CEF_MAKE_ARGS=""
     CEF_SRC=""
     if [ "$app" = "Web" ]; then
@@ -121,6 +120,7 @@ for pair in PuntaWeb:Web PuntaActivity:Activity PuntaNotes:Notes PuntaTerminal:T
         fi
         CEF_MAKE_ARGS="CEF_DIR=$CEF_SRC"
     fi
+    make $CEF_MAKE_ARGS clean
     make $CEF_MAKE_ARGS
     make $CEF_MAKE_ARGS GNUSTEP_INSTALLATION_DOMAIN=LOCAL GNUSTEP_LOCAL_APPS=/Applications install
     if [ ! -x "/Applications/$app.app/$app" ]; then

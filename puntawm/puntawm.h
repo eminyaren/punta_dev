@@ -14,6 +14,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define TITLEBAR_HEIGHT 26
@@ -132,12 +133,15 @@ void get_monitor_for_point(int cx, int cy, int *mx, int *my, int *mw, int *mh, b
 void setup_atoms(void);
 
 static inline void punta_runtime_path(char *buf, size_t sz, const char *name) {
+    char dir[256];
     const char *xdg = getenv("XDG_RUNTIME_DIR");
     if (xdg && xdg[0] == '/') {
-        snprintf(buf, sz, "%s/punta/%s", xdg, name);
+        snprintf(dir, sizeof(dir), "%s/punta", xdg);
     } else {
-        snprintf(buf, sz, "/tmp/punta-rt-%d/%s", (int)getuid(), name);
+        snprintf(dir, sizeof(dir), "/tmp/punta-rt-%d", (int)getuid());
     }
+    mkdir(dir, 0700);
+    snprintf(buf, sz, "%s/%s", dir, name);
 }
 
 #endif /* PuntaWM_H */
