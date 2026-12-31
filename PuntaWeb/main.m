@@ -1297,12 +1297,16 @@ static NSColor *puntaWebAccentColor(void)
          * then sync active tab last so it stays raised on top! */
         NSUInteger ti;
         PuntaWebView *actWV = [self activeWebView];
+        int inactiveX = (actWV && [actWV hasContextError]) ? -(ew + 256) : ex;
         for (ti = 0; ti < [tabs count]; ti++) {
             PuntaWebView *tw = [tabs objectAtIndex: ti];
             if (tw == actWV || [tw isSleeping]) continue;
-            [tw syncHostWindow: win x: ex y: ey w: ew h: eh];
+            [tw syncHostWindow: win x: inactiveX y: ey w: ew h: eh];
         }
         [actWV syncHostWindow: win x: ex y: ey w: ew h: eh];
+        if (actWV && [actWV hasContextError]) {
+            [actWV setNeedsDisplay: YES];
+        }
     }
 }
 
@@ -1759,7 +1763,13 @@ static NSColor *puntaWebAccentColor(void)
             [(html ? html : @"") writeToFile: [sp filename] atomically: YES encoding: NSUTF8StringEncoding error: NULL];
         }
     } else if ([act isEqualToString: @"print"]) {
-        NSString *tmpHtml = [puntaRuntimeDir() stringByAppendingPathComponent: @"web_print.html"];
+        NSString *tmpHtml = puntaRuntimePath(@"web_print.html");
+        if (!tmpHtml) {
+            NSRunAlertPanel(PUNTAL(@"Print Page", @"Print Page"),
+                            @"%@", PUNTAL(@"OK", @"OK"), nil, nil,
+                            @"Runtime directory unavailable for print export.");
+            return;
+        }
         [(html ? html : @"") writeToFile: tmpHtml atomically: YES encoding: NSUTF8StringEncoding error: NULL];
         NSAlert *al = [[[NSAlert alloc] init] autorelease];
         [al setMessageText: PUNTAL(@"Print Page", @"Print Page")];
@@ -2610,7 +2620,10 @@ static NSColor *puntaWebAccentColor(void)
     }
     [detachedDownloadTabs removeAllObjects];
     puntaCEFCancelAllDownloads();
-    puntaCEFShutdown();
+    if (!puntaCEFShutdown()) {
+        puntaLog(@"PuntaWeb", @"ERROR: CEF shutdown failed (%@)", puntaCEFShutdownDiagnostic());
+        _exit(2);
+    }
 }
 
 - (BOOL) applicationShouldTerminateAfterLastWindowClosed: (NSApplication *)app
@@ -2669,8 +2682,11 @@ int main(int argc, const char **argv)
     [NSApp setDelegate: ctrl];
     [NSApp run];
 
-    puntaCEFShutdown();
+    BOOL cefShutdownOk = puntaCEFShutdown();
+    if (!cefShutdownOk) {
+        puntaLog(@"PuntaWeb", @"ERROR: CEF shutdown failed (%@)", puntaCEFShutdownDiagnostic());
+    }
     RELEASE(ctrl);
     RELEASE(pool);
-    return 0;
+    return cefShutdownOk ? 0 : 2;
 }

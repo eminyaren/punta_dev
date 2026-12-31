@@ -321,6 +321,8 @@ static NSString *runCap(NSString *cmd)
     for (i = 0; i < count; i++) {
         if ((NSInteger)i == idx) continue;
         NSDictionary *o = [_outputs objectAtIndex: i];
+        NSNumber *oAct = [o objectForKey: @"active"];
+        if (oAct != nil && ![oAct boolValue]) continue;
         int ox = [[o objectForKey: @"x"] intValue];
         int oy = [[o objectForKey: @"y"] intValue];
         int ow = [[o objectForKey: @"w"] intValue];
@@ -367,6 +369,8 @@ static NSString *runCap(NSString *cmd)
             for (i = 0; i < count; i++) {
                 if ((NSInteger)i == idx) continue;
                 NSDictionary *o = [_outputs objectAtIndex: i];
+                NSNumber *oAct = [o objectForKey: @"active"];
+                if (oAct != nil && ![oAct boolValue]) continue;
                 int ox = [[o objectForKey: @"x"] intValue];
                 int oy = [[o objectForKey: @"y"] intValue];
                 int ow = [[o objectForKey: @"w"] intValue];
@@ -399,19 +403,23 @@ static NSString *runCap(NSString *cmd)
         [cur setObject: [NSNumber numberWithInt: y] forKey: @"y"];
     }
 
-    /* Normalize so bounding box starts at (0, 0) for xrandr */
+    /* Normalize active outputs so bounding box starts at (0, 0) for xrandr */
     int minX = INT_MAX, minY = INT_MAX;
     NSUInteger i;
     for (i = 0; i < count; i++) {
         NSDictionary *d = [_outputs objectAtIndex: i];
+        NSNumber *actNum = [d objectForKey: @"active"];
+        if (actNum != nil && ![actNum boolValue]) continue;
         int x = [[d objectForKey: @"x"] intValue];
         int y = [[d objectForKey: @"y"] intValue];
         if (x < minX) minX = x;
         if (y < minY) minY = y;
     }
-    if (minX != 0 || minY != 0) {
+    if (minX != INT_MAX && minY != INT_MAX && (minX != 0 || minY != 0)) {
         for (i = 0; i < count; i++) {
             NSMutableDictionary *d = [_outputs objectAtIndex: i];
+            NSNumber *actNum = [d objectForKey: @"active"];
+            if (actNum != nil && ![actNum boolValue]) continue;
             int x = [[d objectForKey: @"x"] intValue] - minX;
             int y = [[d objectForKey: @"y"] intValue] - minY;
             [d setObject: [NSNumber numberWithInt: x] forKey: @"x"];
@@ -536,6 +544,7 @@ static NSString *runCap(NSString *cmd)
 - (BOOL) _isVerifiedHardwareLayout: (NSArray *)layout
 {
     if (!layout || [layout count] == 0) return NO;
+    BOOL hasActiveOutput = NO;
     NSUInteger i;
     for (i = 0; i < [layout count]; i++) {
         NSDictionary *d = [layout objectAtIndex: i];
@@ -543,14 +552,24 @@ static NSString *runCap(NSString *cmd)
         if ([[d objectForKey: @"isPlaceholder"] boolValue]) return NO;
         NSString *nm = [d objectForKey: @"name"];
         if (!nm || [nm length] == 0) return NO;
+        NSNumber *actNum = [d objectForKey: @"active"];
+        BOOL isActive = (actNum == nil) ? YES : [actNum boolValue];
+        if (isActive) {
+            int w = [[d objectForKey: @"w"] intValue];
+            int h = [[d objectForKey: @"h"] intValue];
+            if (w >= 320 && h >= 240) {
+                hasActiveOutput = YES;
+            }
+        }
     }
-    return YES;
+    return hasActiveOutput;
 }
 
-- (BOOL) _scanXrandr
+- (NSMutableArray *) _queryXrandrOutputsWithStatus: (int *)outStatus
 {
     int xrStatus = -1;
     NSString *xr = runCapWithStatus(@"xrandr --query", &xrStatus);
+    if (outStatus) *outStatus = xrStatus;
     NSMutableArray *parsed = [NSMutableArray array];
     NSArray *lines = [xr ? xr : @"" componentsSeparatedByString: @"\n"];
     NSMutableDictionary *cur = nil;
@@ -565,7 +584,7 @@ static NSString *runCap(NSString *cmd)
                 continue;
             }
             BOOL isPrimary = ([line rangeOfString: @" primary "].location != NSNotFound);
-            int x = 0, y = 0, w = 1024, h = 768;
+            int x = 0, y = 0, w = 0, h = 0;
             BOOL hasGeom = NO;
             NSString *rot = @"normal";
             NSUInteger p;
@@ -577,19 +596,24 @@ static NSString *runCap(NSString *cmd)
                     NSArray *plus = [tok componentsSeparatedByString: @"+"];
                     if ([plus count] >= 3) {
                         NSArray *wh = [[plus objectAtIndex: 0] componentsSeparatedByString: @"x"];
+                        int pw = 0, ph = 0;
                         if ([wh count] == 2) {
-                            w = [[wh objectAtIndex: 0] intValue];
-                            h = [[wh objectAtIndex: 1] intValue];
+                            pw = [[wh objectAtIndex: 0] intValue];
+                            ph = [[wh objectAtIndex: 1] intValue];
                         }
-                        x = [[plus objectAtIndex: 1] intValue];
-                        y = [[plus objectAtIndex: 2] intValue];
-                        hasGeom = YES;
-                        if (p + 1 < [parts count]) {
-                            NSString *nextTok = [parts objectAtIndex: p + 1];
-                            if ([nextTok isEqualToString: @"left"] ||
-                                [nextTok isEqualToString: @"right"] ||
-                                [nextTok isEqualToString: @"inverted"]) {
-                                rot = nextTok;
+                        if (pw >= 320 && ph >= 240) {
+                            w = pw;
+                            h = ph;
+                            x = [[plus objectAtIndex: 1] intValue];
+                            y = [[plus objectAtIndex: 2] intValue];
+                            hasGeom = YES;
+                            if (p + 1 < [parts count]) {
+                                NSString *nextTok = [parts objectAtIndex: p + 1];
+                                if ([nextTok isEqualToString: @"left"] ||
+                                    [nextTok isEqualToString: @"right"] ||
+                                    [nextTok isEqualToString: @"inverted"]) {
+                                    rot = nextTok;
+                                }
                             }
                         }
                     }
@@ -599,6 +623,7 @@ static NSString *runCap(NSString *cmd)
             cur = [NSMutableDictionary dictionaryWithObjectsAndKeys:
                 name, @"name",
                 [NSNumber numberWithBool: isPrimary], @"primary",
+                [NSNumber numberWithBool: hasGeom], @"active",
                 [NSNumber numberWithInt: x], @"x",
                 [NSNumber numberWithInt: y], @"y",
                 [NSNumber numberWithInt: w], @"w",
@@ -646,7 +671,7 @@ static NSString *runCap(NSString *cmd)
                             if (![ratesForMode containsObject: cleanRate]) {
                                 [ratesForMode addObject: cleanRate];
                             }
-                            if (isActive) {
+                            if (isActive && [[cur objectForKey: @"active"] boolValue]) {
                                 [cur setObject: m forKey: @"currentMode"];
                                 [cur setObject: cleanRate forKey: @"rate"];
                             }
@@ -656,7 +681,14 @@ static NSString *runCap(NSString *cmd)
             }
         }
     }
-    if (xrStatus == 0 && [parsed count] > 0) {
+    return parsed;
+}
+
+- (BOOL) _scanXrandr
+{
+    int xrStatus = -1;
+    NSMutableArray *parsed = [self _queryXrandrOutputsWithStatus: &xrStatus];
+    if (xrStatus == 0 && [self _isVerifiedHardwareLayout: parsed]) {
         [outputs setArray: parsed];
         if (selectedIndex < 0 || selectedIndex >= (NSInteger)[outputs count]) {
             selectedIndex = 0;
@@ -739,6 +771,22 @@ static NSString *runCap(NSString *cmd)
     [self _syncHzPopupForOutput: d mode: selMode];
 }
 
+- (BOOL) _isOutputActive: (NSDictionary *)d
+{
+    if (!d) return NO;
+    NSNumber *actNum = [d objectForKey: @"active"];
+    return (actNum == nil) ? YES : [actNum boolValue];
+}
+
+- (NSUInteger) _activeOutputCount
+{
+    NSUInteger cnt = 0, i;
+    for (i = 0; i < [outputs count]; i++) {
+        if ([self _isOutputActive: [outputs objectAtIndex: i]]) cnt++;
+    }
+    return cnt;
+}
+
 - (void) _syncControlsForSelection
 {
     if ([outputs count] == 0) return;
@@ -749,11 +797,14 @@ static NSString *runCap(NSString *cmd)
     int w = [[d objectForKey: @"w"] intValue];
     int h = [[d objectForKey: @"h"] intValue];
     BOOL prim = [[d objectForKey: @"primary"] boolValue];
+    BOOL selActive = [self _isOutputActive: d];
 
     [selectedLabel setStringValue: [NSString stringWithFormat:
-        @"Display %ld/%lu — %@ (%dx%d @ %d,%d)%@",
+        @"Display %ld/%lu — %@ (%dx%d @ %d,%d)%@%@",
         (long)(selectedIndex + 1), (unsigned long)[outputs count],
-        name, w, h, x, y, prim ? @"  [Primary]" : @""]];
+        name, w, h, x, y,
+        prim ? @"  [Primary]" : @"",
+        selActive ? @"" : PUNTAL(@"DisplayInactiveTag", @"  [Off]")]];
 
     [resPopup removeAllItems];
     NSArray *modes = [d objectForKey: @"modes"];
@@ -773,10 +824,10 @@ static NSString *runCap(NSString *cmd)
     else if ([rot isEqualToString: @"right"]) [rotPopup selectItemAtIndex: 3];
     else [rotPopup selectItemAtIndex: 0];
 
-    BOOL multi = ([outputs count] >= 2);
-    [extendBtn setEnabled: multi];
-    [mirrorBtn setEnabled: multi];
-    [primaryBtn setEnabled: !prim];
+    BOOL multiActive = ([self _activeOutputCount] >= 2);
+    [extendBtn setEnabled: multiActive];
+    [mirrorBtn setEnabled: multiActive];
+    [primaryBtn setEnabled: (selActive && !prim)];
 
     [arrangeView setOutputs: outputs selectedIndex: selectedIndex];
 }
@@ -887,12 +938,14 @@ static NSString *runCap(NSString *cmd)
     NSUInteger i;
     for (i = 0; i < [layout count]; i++) {
         NSDictionary *d = [layout objectAtIndex: i];
+        NSNumber *actNum = [d objectForKey: @"active"];
+        BOOL isActive = (actNum == nil) ? YES : [actNum boolValue];
+        if (!isActive) continue;
         int x = [[d objectForKey: @"x"] intValue];
         int y = [[d objectForKey: @"y"] intValue];
         int w = [[d objectForKey: @"w"] intValue];
         int h = [[d objectForKey: @"h"] intValue];
-        if (w <= 0) w = 1024;
-        if (h <= 0) h = 768;
+        if (w < 320 || h < 240) continue;
         if (x + w > maxX) maxX = x + w;
         if (y + h > maxY) maxY = y + h;
         if ([[d objectForKey: @"primary"] boolValue] || !foundPrim) {
@@ -901,6 +954,7 @@ static NSString *runCap(NSString *cmd)
         }
     }
     NSString *rtDir = puntaRuntimeDir();
+    if (!rtDir) return;
     if (maxX >= 320 && maxY >= 240) {
         NSString *szStr = [NSString stringWithFormat: @"%d %d\n", maxX, maxY];
         [szStr writeToFile: [rtDir stringByAppendingPathComponent: @"screen_size"]
@@ -914,6 +968,8 @@ static NSString *runCap(NSString *cmd)
     NSMutableString *monBuf = [NSMutableString string];
     for (i = 0; i < [layout count]; i++) {
         NSDictionary *d = [layout objectAtIndex: i];
+        NSNumber *actNum = [d objectForKey: @"active"];
+        if (actNum != nil && ![actNum boolValue]) continue;
         int x = [[d objectForKey: @"x"] intValue];
         int y = [[d objectForKey: @"y"] intValue];
         int w = [[d objectForKey: @"w"] intValue];
@@ -941,6 +997,19 @@ static NSString *runCap(NSString *cmd)
         NSDictionary *d = [layout objectAtIndex: i];
         NSString *name = [d objectForKey: @"name"];
         if (!name || [name length] == 0) continue;
+        NSNumber *actNum = [d objectForKey: @"active"];
+        BOOL isActive = (actNum == nil) ? YES : [actNum boolValue];
+
+        [args addObject: @"--output"]; [args addObject: name];
+        [fallbackArgs addObject: @"--output"]; [fallbackArgs addObject: name];
+
+        if (!isActive) {
+            /* Preserve disabled connected outputs explicitly instead of turning them on via --auto (P45-04 / SYS-15) */
+            [args addObject: @"--off"];
+            [fallbackArgs addObject: @"--off"];
+            continue;
+        }
+
         NSString *mode = [d objectForKey: @"currentMode"];
         int x = [[d objectForKey: @"x"] intValue];
         int y = [[d objectForKey: @"y"] intValue];
@@ -952,9 +1021,6 @@ static NSString *runCap(NSString *cmd)
         BOOL prim = [[d objectForKey: @"primary"] boolValue];
 
         NSString *posStr = [NSString stringWithFormat: @"%dx%d", x, y];
-
-        [args addObject: @"--output"]; [args addObject: name];
-        [fallbackArgs addObject: @"--output"]; [fallbackArgs addObject: name];
 
         if (mode && [mode length] > 0) {
             [args addObject: @"--mode"]; [args addObject: mode];
@@ -1019,12 +1085,14 @@ static NSString *runCap(NSString *cmd)
     for (i = 0; i < [layout count]; i++) {
         NSDictionary *d = [layout objectAtIndex: i];
         NSString *name = [d objectForKey: @"name"] ?: @"";
-        NSString *mode = [d objectForKey: @"currentMode"] ?: @"";
-        int x = [[d objectForKey: @"x"] intValue];
-        int y = [[d objectForKey: @"y"] intValue];
-        NSString *rot = [d objectForKey: @"rotate"] ?: @"normal";
-        NSString *rate = [d objectForKey: @"rate"] ?: @"";
-        int prim = [[d objectForKey: @"primary"] boolValue] ? 1 : 0;
+        NSNumber *actNum = [d objectForKey: @"active"];
+        BOOL isActive = (actNum == nil) ? YES : [actNum boolValue];
+        NSString *mode = isActive ? ([d objectForKey: @"currentMode"] ?: @"") : @"off";
+        int x = isActive ? [[d objectForKey: @"x"] intValue] : 0;
+        int y = isActive ? [[d objectForKey: @"y"] intValue] : 0;
+        NSString *rot = isActive ? ([d objectForKey: @"rotate"] ?: @"normal") : @"normal";
+        NSString *rate = isActive ? ([d objectForKey: @"rate"] ?: @"") : @"";
+        int prim = (isActive && [[d objectForKey: @"primary"] boolValue]) ? 1 : 0;
         NSString *line = [NSString stringWithFormat: @"%@|%@|%d|%d|%@|%@|%d",
                           name, mode, x, y, rot, rate, prim];
         [conf appendFormat: @"%@\n", line];
@@ -1033,14 +1101,20 @@ static NSString *runCap(NSString *cmd)
 
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [ud setObject: serialized forKey: @"PuntaDisplayLayout"];
-    /* Also keep legacy single-output keys synced to primary monitor */
-    NSDictionary *pOut = [layout objectAtIndex: 0];
+    /* Also keep legacy single-output keys synced to active primary monitor */
+    NSDictionary *pOut = nil;
     for (i = 0; i < [layout count]; i++) {
-        if ([[[layout objectAtIndex: i] objectForKey: @"primary"] boolValue]) {
-            pOut = [layout objectAtIndex: i];
+        NSDictionary *cand = [layout objectAtIndex: i];
+        NSNumber *actNum = [cand objectForKey: @"active"];
+        BOOL isActive = (actNum == nil) ? YES : [actNum boolValue];
+        if (!isActive) continue;
+        if (!pOut) pOut = cand;
+        if ([[cand objectForKey: @"primary"] boolValue]) {
+            pOut = cand;
             break;
         }
     }
+    if (!pOut) pOut = [layout objectAtIndex: 0];
     [ud setObject: ([pOut objectForKey: @"name"] ?: @"") forKey: @"PuntaDisplayOutput"];
     [ud setObject: ([pOut objectForKey: @"currentMode"] ?: @"") forKey: @"PuntaDisplayMode"];
     [ud setObject: ([pOut objectForKey: @"rotate"] ?: @"normal") forKey: @"PuntaDisplayRotate"];
@@ -1098,13 +1172,19 @@ static NSString *runCap(NSString *cmd)
 
 - (void) onExtendRow: (id)sender
 {
-    if ([outputs count] < 2) return;
+    if ([self _activeOutputCount] < 2) return;
     int curX = 0;
     NSUInteger i;
     for (i = 0; i < [outputs count]; i++) {
         NSMutableDictionary *d = [outputs objectAtIndex: i];
+        /* P46-08 / SYS-26: Only active outputs reserve horizontal space */
+        if (![self _isOutputActive: d]) {
+            [d setObject: [NSNumber numberWithInt: 0] forKey: @"x"];
+            [d setObject: [NSNumber numberWithInt: 0] forKey: @"y"];
+            continue;
+        }
         int w = [[d objectForKey: @"w"] intValue];
-        if (w <= 0) w = 1024;
+        if (w < 320) continue;
         [d setObject: [NSNumber numberWithInt: curX] forKey: @"x"];
         [d setObject: [NSNumber numberWithInt: 0] forKey: @"y"];
         curX += w;
@@ -1117,10 +1197,16 @@ static NSString *runCap(NSString *cmd)
 
 - (void) onArrangeMirror: (id)sender
 {
-    if ([outputs count] < 2) return;
+    if ([self _activeOutputCount] < 2) {
+        NSRunAlertPanel(PUNTAL(@"Punta Display", @"Display"),
+                        PUNTAL(@"DisplayMirrorNeedsTwoActiveMsg", @"At least two active displays are required for mirroring. Enable the disabled display with Apply first."),
+                        PUNTAL(@"OK", @"OK"), nil, nil);
+        return;
+    }
     NSUInteger i;
     for (i = 0; i < [outputs count]; i++) {
         NSMutableDictionary *d = [outputs objectAtIndex: i];
+        if (![self _isOutputActive: d]) continue;
         [d setObject: [NSNumber numberWithInt: 0] forKey: @"x"];
         [d setObject: [NSNumber numberWithInt: 0] forKey: @"y"];
     }
@@ -1132,7 +1218,15 @@ static NSString *runCap(NSString *cmd)
 
 - (void) onSetPrimary: (id)sender
 {
-    if ([outputs count] == 0) return;
+    if ([outputs count] == 0 || selectedIndex < 0 || selectedIndex >= (NSInteger)[outputs count]) return;
+    NSDictionary *selOut = [outputs objectAtIndex: (NSUInteger)selectedIndex];
+    if (![self _isOutputActive: selOut]) {
+        /* P46-08 / SYS-27: Refuse setting an inactive output as primary without explicit activation */
+        NSRunAlertPanel(PUNTAL(@"Punta Display", @"Display"),
+                        PUNTAL(@"DisplayInactivePrimaryMsg", @"Enable this display with Apply before setting it as Primary."),
+                        PUNTAL(@"OK", @"OK"), nil, nil);
+        return;
+    }
     NSUInteger i;
     for (i = 0; i < [outputs count]; i++) {
         NSMutableDictionary *d = [outputs objectAtIndex: i];
@@ -1176,12 +1270,14 @@ static NSString *runCap(NSString *cmd)
 {
     [self _closeConfirmPanel];
     BOOL revOk = NO;
-    BOOL hasConnected = [self _scanXrandr];
-    if (prevLayoutSnapshot && [prevLayoutSnapshot count] > 0 && hasConnected) {
+    int qStatus = -1;
+    NSMutableArray *liveConnected = [self _queryXrandrOutputsWithStatus: &qStatus];
+    BOOL hasConnected = (qStatus == 0 && [liveConnected count] > 0);
+    if (prevLayoutSnapshot && [self _isVerifiedHardwareLayout: prevLayoutSnapshot] && hasConnected) {
         NSMutableSet *liveNames = [NSMutableSet set];
         NSUInteger li;
-        for (li = 0; li < [outputs count]; li++) {
-            NSString *nm = [[outputs objectAtIndex: li] objectForKey: @"name"];
+        for (li = 0; li < [liveConnected count]; li++) {
+            NSString *nm = [[liveConnected objectAtIndex: li] objectForKey: @"name"];
             if (nm && [nm length] > 0) [liveNames addObject: nm];
         }
         BOOL allStillConnected = YES;
@@ -1193,45 +1289,83 @@ static NSString *runCap(NSString *cmd)
             }
         }
         if (allStillConnected) {
-            revOk = [self _applyLayout: prevLayoutSnapshot];
+            revOk = [self _applyLayout: prevLayoutSnapshot] && [self _isVerifiedHardwareLayout: outputs];
         }
     }
-    if (!revOk) {
-        /* Fallback: restore safe --auto layout on all currently connected displays */
-        if (hasConnected && [outputs count] > 0) {
-            NSMutableArray *autoArgs = [NSMutableArray array];
-            NSString *prevName = nil;
-            NSUInteger ai;
-            for (ai = 0; ai < [outputs count]; ai++) {
-                NSString *nm = [[outputs objectAtIndex: ai] objectForKey: @"name"];
-                if (!nm || [nm length] == 0) continue;
-                [autoArgs addObject: @"--output"]; [autoArgs addObject: nm];
-                [autoArgs addObject: @"--auto"];
-                if (!prevName) {
-                    [autoArgs addObject: @"--pos"]; [autoArgs addObject: @"0x0"];
-                    [autoArgs addObject: @"--rotate"]; [autoArgs addObject: @"normal"];
-                    [autoArgs addObject: @"--primary"];
-                } else {
-                    [autoArgs addObject: @"--right-of"]; [autoArgs addObject: prevName];
-                }
-                prevName = nm;
+    if (revOk) {
+        [self performSelector: @selector(_finishResChange:) withObject: (prevSummary ?: @"revert") afterDelay: 0.35];
+        return;
+    }
+
+    /* Fallback (SYS-16): try safe --auto layout and verify at least one active geometry exists */
+    BOOL autoRecovered = NO;
+    if (hasConnected) {
+        NSMutableArray *autoArgs = [NSMutableArray array];
+        NSString *prevName = nil;
+        NSString *firstName = nil;
+        NSUInteger ai;
+        for (ai = 0; ai < [liveConnected count]; ai++) {
+            NSString *nm = [[liveConnected objectAtIndex: ai] objectForKey: @"name"];
+            if (!nm || [nm length] == 0) continue;
+            if (!firstName) firstName = nm;
+            [autoArgs addObject: @"--output"]; [autoArgs addObject: nm];
+            [autoArgs addObject: @"--auto"];
+            if (!prevName) {
+                [autoArgs addObject: @"--pos"]; [autoArgs addObject: @"0x0"];
+                [autoArgs addObject: @"--rotate"]; [autoArgs addObject: @"normal"];
+                [autoArgs addObject: @"--primary"];
+            } else {
+                [autoArgs addObject: @"--right-of"]; [autoArgs addObject: prevName];
             }
-            if ([autoArgs count] > 0) {
-                @try {
-                    NSTask *xrAuto = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xrandr" arguments: autoArgs];
-                    [xrAuto waitUntilExit];
-                    if ([xrAuto terminationStatus] == 0 && [self _scanXrandr]) {
-                        [self _publishScreenBoundsFromLayout: outputs];
-                    }
-                } @catch (NSException *ex) {
+            prevName = nm;
+        }
+        if ([autoArgs count] > 0) {
+            @try {
+                NSTask *xrAuto = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xrandr" arguments: autoArgs];
+                [xrAuto waitUntilExit];
+                if ([xrAuto terminationStatus] == 0 && [self _scanXrandr] &&
+                    [self _isVerifiedHardwareLayout: outputs]) {
+                    autoRecovered = YES;
                 }
+            } @catch (NSException *ex) {
             }
         }
-        NSRunAlertPanel(PUNTAL(@"Punta Display", @"Display"),
-                        PUNTAL(@"OperationFailed", @"Operation failed."),
-                        PUNTAL(@"OK", @"OK"), nil, nil);
+        if (!autoRecovered && firstName) {
+            NSArray *singleArgs = [NSArray arrayWithObjects:
+                @"--output", firstName, @"--auto", @"--pos", @"0x0",
+                @"--rotate", @"normal", @"--primary", nil];
+            @try {
+                NSTask *xrOne = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/xrandr" arguments: singleArgs];
+                [xrOne waitUntilExit];
+                if ([xrOne terminationStatus] == 0 && [self _scanXrandr] &&
+                    [self _isVerifiedHardwareLayout: outputs]) {
+                    autoRecovered = YES;
+                }
+            } @catch (NSException *ex) {
+            }
+        }
     }
-    [self performSelector: @selector(_finishResChange:) withObject: (prevSummary ?: @"revert") afterDelay: 0.35];
+
+    NSRunAlertPanel(PUNTAL(@"Punta Display", @"Display"),
+                    PUNTAL(@"OperationFailed", @"Operation failed."),
+                    PUNTAL(@"OK", @"OK"), nil, nil);
+    if (autoRecovered) {
+        [self _publishScreenBoundsFromLayout: outputs];
+        NSString *actualMode = @"revert";
+        NSUInteger oi;
+        for (oi = 0; oi < [outputs count]; oi++) {
+            NSDictionary *od = [outputs objectAtIndex: oi];
+            if ([[od objectForKey: @"active"] boolValue]) {
+                NSString *cm = [od objectForKey: @"currentMode"];
+                if (cm && [cm length] > 0) actualMode = cm;
+                if ([[od objectForKey: @"primary"] boolValue]) break;
+            }
+        }
+        [self performSelector: @selector(_finishResChange:) withObject: actualMode afterDelay: 0.35];
+    } else {
+        /* Never publish prevSummary when recovery failed to establish any active output */
+        [self _syncControlsForSelection];
+    }
 }
 
 - (void) _onConfirmTick: (NSTimer *)t
@@ -1337,6 +1471,7 @@ static NSString *runCap(NSString *cmd)
         [curOut setObject: [NSNumber numberWithInt: mw] forKey: @"w"];
         [curOut setObject: [NSNumber numberWithInt: mh] forKey: @"h"];
     }
+    [curOut setObject: [NSNumber numberWithBool: YES] forKey: @"active"];
     [curOut setObject: mode forKey: @"currentMode"];
     [curOut setObject: rot forKey: @"rotate"];
     [curOut setObject: rateVal forKey: @"rate"];

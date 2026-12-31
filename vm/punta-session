@@ -9,6 +9,37 @@ mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || export XDG_RUNTIME_DIR="/tmp/punta-ru
 mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 LOG_DIR="$XDG_RUNTIME_DIR/punta-${USER:-$UID_NUM}"
+_punta_resolve_rt_dir() {
+    local _uid="${UID_NUM:-$(id -u)}"
+    local _cand=""
+    if [ -n "${PUNTA_RT:-}" ] && [ ! -L "$PUNTA_RT" ] && [ -d "$PUNTA_RT" ] && [ -O "$PUNTA_RT" ] && [ -r "$PUNTA_RT" ] && [ -w "$PUNTA_RT" ] && [ -x "$PUNTA_RT" ]; then
+        chmod 700 "$PUNTA_RT" 2>/dev/null || true
+        return 0
+    fi
+    PUNTA_RT=""
+    if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ ! -L "$XDG_RUNTIME_DIR" ] && [ -d "$XDG_RUNTIME_DIR" ] && [ -O "$XDG_RUNTIME_DIR" ]; then
+        _cand="${XDG_RUNTIME_DIR}/punta"
+        mkdir -p "$_cand" 2>/dev/null || true
+        if [ ! -L "$_cand" ] && [ -d "$_cand" ] && [ -O "$_cand" ]; then
+            chmod 700 "$_cand" 2>/dev/null || true
+            if [ -r "$_cand" ] && [ -w "$_cand" ] && [ -x "$_cand" ]; then
+                PUNTA_RT="$_cand"
+                return 0
+            fi
+        fi
+    fi
+    _cand="/tmp/punta-rt-${_uid}"
+    mkdir -p "$_cand" 2>/dev/null || true
+    if [ ! -L "$_cand" ] && [ -d "$_cand" ] && [ -O "$_cand" ]; then
+        chmod 700 "$_cand" 2>/dev/null || true
+        if [ -r "$_cand" ] && [ -w "$_cand" ] && [ -x "$_cand" ]; then
+            PUNTA_RT="$_cand"
+            return 0
+        fi
+    fi
+    return 1
+}
+_punta_resolve_rt_dir || true
 # Eski ~/GNUstep, ~/Library/Defaults ve ~/Library/PuntaWeb dizinlerinden güvenli (sıfır veri kayıplı) taşıma
 _punta_map_legacy_path() {
     local p="$1"
@@ -318,6 +349,111 @@ fi
 # Masaüstü Arka Planı, Çoklu Ekran Düzeni, İmleç ve Kayıtlı Klavye Düzeni
 xhost +SI:localuser:root >/dev/null 2>&1 || true
 if command -v xrandr >/dev/null 2>&1; then
+    _punta_resolve_rt_dir || true
+    _has_active_xrandr_geom() {
+        xrandr --query 2>/dev/null | awk '
+            / connected/ {
+                for (i = 2; i <= NF; i++) {
+                    if ($i ~ /^[0-9]+x[0-9]+\+[0-9]+\+[0-9]+$/) {
+                        split($i, a, /[x+]/)
+                        if (a[1] + 0 >= 320 && a[2] + 0 >= 240) { found = 1; exit 0 }
+                    }
+                }
+            }
+            END { exit (found ? 0 : 1) }
+        '
+    }
+    _evaluate_xrandr_plan() {
+        local want_specs="$1"
+        local want_off="$2"
+        xrandr --query 2>/dev/null | awk -v specs="$want_specs" -v offs="$want_off" '
+            BEGIN {
+                ns = split(specs, slines, "\n")
+                for (i = 1; i <= ns; i++) {
+                    if (slines[i] == "") continue
+                    split(slines[i], sp, "|")
+                    out = sp[1]
+                    if (out == "") continue
+                    w_active[out] = 1
+                    w_mode[out] = sp[2]
+                    w_rate[out] = sp[3]
+                }
+                no = split(offs, oarr, " ")
+                for (i = 1; i <= no; i++) {
+                    if (oarr[i] != "") w_off[oarr[i]] = 1
+                }
+            }
+            / connected/ {
+                cur = $1
+                connected[cur] = 1
+                for (i = 2; i <= NF; i++) {
+                    if ($i ~ /^[0-9]+x[0-9]+\+[0-9]+\+[0-9]+$/) {
+                        split($i, a, /[x+]/)
+                        if (a[1] + 0 >= 320 && a[2] + 0 >= 240) {
+                            a_on[cur] = 1
+                            a_mode[cur] = a[1] "x" a[2]
+                            active_count++
+                        }
+                        break
+                    }
+                }
+                next
+            }
+            / disconnected/ { cur = ""; next }
+            cur != "" && /^[[:space:]]+[0-9]+x[0-9]+/ {
+                m = $1
+                for (i = 2; i <= NF; i++) {
+                    if (index($i, "*") > 0) {
+                        r = $i
+                        gsub(/[*+]/, "", r)
+                        a_sel_mode[cur] = m
+                        a_rate[cur] = r
+                    }
+                }
+            }
+            END {
+                if (active_count == 0) {
+                    print "NONE"
+                    exit 0
+                }
+                summary = ""
+                for (o in a_on) {
+                    m = (a_sel_mode[o] != "" ? a_sel_mode[o] : a_mode[o])
+                    r = (a_rate[o] != "" ? a_rate[o] : "?")
+                    summary = summary (summary == "" ? "" : ",") o "=" m "@" r "Hz"
+                }
+                bad_out = 0; bad_mode = 0; bad_rate = 0
+                for (o in w_active) {
+                    if (!a_on[o]) {
+                        bad_out = 1
+                        continue
+                    }
+                    if (w_mode[o] != "" && w_mode[o] != "auto" && a_mode[o] != w_mode[o] && a_sel_mode[o] != w_mode[o]) {
+                        bad_mode = 1
+                    }
+                    if (w_rate[o] != "") {
+                        wr = w_rate[o] + 0
+                        ar = (a_rate[o] != "" ? a_rate[o] + 0 : -1)
+                        diff = wr - ar
+                        if (diff < 0) diff = -diff
+                        if (ar < 0 || diff > 0.05) bad_rate = 1
+                    }
+                }
+                for (o in w_off) {
+                    if (a_on[o]) bad_out = 1
+                }
+                reasons = ""
+                if (bad_out)  reasons = reasons (reasons == "" ? "" : ",") "output_mismatch"
+                if (bad_mode) reasons = reasons (reasons == "" ? "" : ",") "mode_mismatch"
+                if (bad_rate) reasons = reasons (reasons == "" ? "" : ",") "rate_mismatch"
+                if (reasons == "") {
+                    print "EXACT " summary
+                } else {
+                    print "PARTIAL " reasons " " summary
+                }
+            }
+        '
+    }
     # Hibrit çift GPU (Intel + NVIDIA / AMD) laptoplarda harici HDMI/DP çıkışlarını birincil GPU'ya bağla (Reverse-PRIME)
     _PROV_CNT=$(xrandr --listproviders 2>/dev/null | grep -c '^Provider ' || echo 0)
     if [ "${_PROV_CNT:-0}" -ge 2 ]; then
@@ -333,13 +469,27 @@ if command -v xrandr >/dev/null 2>&1; then
     fi
 
     _APPLIED_MULTI=0
+    _LAYOUT_STATUS="NONE"
+    _LAYOUT_DETAIL=""
     if [ -n "$_LAYOUT_FILE" ] && [ -n "$_CONN_MONS" ]; then
         _XR_MULTI=()
         _APPLIED_LIST=" "
         _LAST_OUT=""
+        _FIRST_CONN=$(printf '%s\n' "$_CONN_MONS" | awk 'NF{print; exit}')
+        _PLANNED_ACTIVE=0
+        _SAVED_OFF_LIST=" "
+        _WANT_SPECS=""
+        _WANT_OFF_LIST=""
         while IFS='|' read -r _lout _lmode _lx _ly _lrot _lrate _lprim; do
             case "$_lout" in ""|\#*) continue ;; esac
             if printf '%s\n' "$_CONN_MONS" | grep -Fxq "$_lout"; then
+                if [ "$_lmode" = "off" ]; then
+                    _XR_MULTI+=(--output "$_lout" --off)
+                    _APPLIED_LIST="${_APPLIED_LIST}${_lout} "
+                    _SAVED_OFF_LIST="${_SAVED_OFF_LIST}${_lout} "
+                    _WANT_OFF_LIST="${_WANT_OFF_LIST} ${_lout}"
+                    continue
+                fi
                 _XR_MULTI+=(--output "$_lout")
                 if [ -n "$_lmode" ]; then
                     _XR_MULTI+=(--mode "$_lmode")
@@ -351,49 +501,110 @@ if command -v xrandr >/dev/null 2>&1; then
                 [ "$_lprim" = "1" ] && _XR_MULTI+=(--primary)
                 _APPLIED_LIST="${_APPLIED_LIST}${_lout} "
                 _LAST_OUT="$_lout"
+                _PLANNED_ACTIVE=$((_PLANNED_ACTIVE + 1))
+                _WANT_SPECS="${_WANT_SPECS}${_lout}|${_lmode}|${_lrate}"$'\n'
             fi
         done < "$_LAYOUT_FILE"
 
-        if [ "${#_XR_MULTI[@]}" -gt 0 ]; then
-            # Yeni takılan ve kayıtta olmayan monitörleri son monitörün sağına ekle
+        # Yeni takılan ve kayıtta olmayan monitörleri son monitörün sağına ekle
+        for _MON in $_CONN_MONS; do
+            case "$_APPLIED_LIST" in
+                *" $_MON "*) ;;
+                *)
+                    if [ -n "$_LAST_OUT" ]; then
+                        _XR_MULTI+=(--output "$_MON" --auto --right-of "$_LAST_OUT")
+                    else
+                        _XR_MULTI+=(--output "$_MON" --auto --pos 0x0 --rotate normal --primary)
+                    fi
+                    _LAST_OUT="$_MON"
+                    _PLANNED_ACTIVE=$((_PLANNED_ACTIVE + 1))
+                    _WANT_SPECS="${_WANT_SPECS}${_MON}|auto|"$'\n'
+                    ;;
+            esac
+        done
+
+        # P46-01 / SYS-21: Kayıtta bağlı kalan TÜM ekranlar "off" ise asla hepsini kapatma;
+        # ilk bağlı çıkışı (örn. dizüstü dahili ekranı) otomatik etkinleştir!
+        if [ "$_PLANNED_ACTIVE" -eq 0 ] && [ -n "$_FIRST_CONN" ]; then
+            echo "punta-session: WARNING: all connected outputs were saved as off; enabling $_FIRST_CONN automatically" >&2
+            _XR_MULTI=(--output "$_FIRST_CONN" --auto --pos 0x0 --rotate normal --primary)
+            _WANT_SPECS="${_FIRST_CONN}|auto|"$'\n'
+            _WANT_OFF_LIST=""
             for _MON in $_CONN_MONS; do
-                case "$_APPLIED_LIST" in
-                    *" $_MON "*) ;;
-                    *)
-                        if [ -n "$_LAST_OUT" ]; then
-                            _XR_MULTI+=(--output "$_MON" --auto --right-of "$_LAST_OUT")
-                        else
-                            _XR_MULTI+=(--output "$_MON" --auto)
-                        fi
-                        _LAST_OUT="$_MON"
-                        ;;
-                esac
-            done
-            if xrandr "${_XR_MULTI[@]}" 2>/dev/null; then
-                _APPLIED_MULTI=1
-            else
-                # Retry multi-monitor layout without --rate if a specific refresh rate was rejected
-                _XR_MULTI_NORATE=()
-                _skip_next=0
-                for _tok in "${_XR_MULTI[@]}"; do
-                    if [ "$_skip_next" -eq 1 ]; then
-                        _skip_next=0
-                        continue
-                    fi
-                    if [ "$_tok" = "--rate" ]; then
-                        _skip_next=1
-                        continue
-                    fi
-                    _XR_MULTI_NORATE+=("$_tok")
-                done
-                if [ "${#_XR_MULTI_NORATE[@]}" -gt 0 ] && xrandr "${_XR_MULTI_NORATE[@]}" 2>/dev/null; then
-                    _APPLIED_MULTI=1
+                if [ "$_MON" != "$_FIRST_CONN" ]; then
+                    case "$_SAVED_OFF_LIST" in
+                        *" $_MON "*)
+                            _XR_MULTI+=(--output "$_MON" --off)
+                            _WANT_OFF_LIST="${_WANT_OFF_LIST} ${_MON}"
+                            ;;
+                    esac
                 fi
+            done
+            _PLANNED_ACTIVE=1
+        fi
+
+        if [ "${#_XR_MULTI[@]}" -gt 0 ] && [ "$_PLANNED_ACTIVE" -gt 0 ]; then
+            _XR_OK=0
+            xrandr "${_XR_MULTI[@]}" 2>/dev/null && _XR_OK=1
+            _EVAL=$(_evaluate_xrandr_plan "$_WANT_SPECS" "$_WANT_OFF_LIST")
+            if [ "$_XR_OK" -eq 1 ] && [[ "$_EVAL" == EXACT* ]]; then
+                _APPLIED_MULTI=1
+                _LAYOUT_STATUS="EXACT"
+                _LAYOUT_DETAIL="$_EVAL"
+            else
+                # Retry multi-monitor layout without --rate if first call failed, returned NONE, or rate mismatched
+                _NEED_NORATE=0
+                if [ "$_XR_OK" -eq 0 ] || [ "$_EVAL" = "NONE" ] || [[ "$_EVAL" == *rate_mismatch* ]]; then
+                    _NEED_NORATE=1
+                fi
+                if [ "$_NEED_NORATE" -eq 1 ]; then
+                    _XR_MULTI_NORATE=()
+                    _skip_next=0
+                    for _tok in "${_XR_MULTI[@]}"; do
+                        if [ "$_skip_next" -eq 1 ]; then
+                            _skip_next=0
+                            continue
+                        fi
+                        if [ "$_tok" = "--rate" ]; then
+                            _skip_next=1
+                            continue
+                        fi
+                        _XR_MULTI_NORATE+=("$_tok")
+                    done
+                    if [ "${#_XR_MULTI_NORATE[@]}" -gt 0 ] && xrandr "${_XR_MULTI_NORATE[@]}" 2>/dev/null; then
+                        _EVAL=$(_evaluate_xrandr_plan "$_WANT_SPECS" "$_WANT_OFF_LIST")
+                        if [[ "$_EVAL" == EXACT* ]]; then
+                            _APPLIED_MULTI=1
+                            _LAYOUT_STATUS="EXACT"
+                            _LAYOUT_DETAIL="$_EVAL"
+                        elif [[ "$_EVAL" == PARTIAL* ]]; then
+                            # P47-07 / SYS-30..31: Usable screen exists, keep it alive and report PARTIAL (never claim full success!)
+                            _APPLIED_MULTI=0
+                            _LAYOUT_STATUS="PARTIAL"
+                            _LAYOUT_DETAIL="$_EVAL"
+                        fi
+                    fi
+                fi
+                if [ "$_LAYOUT_STATUS" = "NONE" ] && [[ "$_EVAL" == PARTIAL* ]]; then
+                    _APPLIED_MULTI=0
+                    _LAYOUT_STATUS="PARTIAL"
+                    _LAYOUT_DETAIL="$_EVAL"
+                fi
+            fi
+
+            if [ "$_LAYOUT_STATUS" = "PARTIAL" ]; then
+                mkdir -p "$LOG_DIR" 2>/dev/null || true
+                echo "punta-session: WARNING: display layout applied partially — $_LAYOUT_DETAIL" | tee -a "$LOG_DIR/display-recovery.log" >&2
+                if [ -n "${PUNTA_RT:-}" ] && [ -d "$PUNTA_RT" ] && [ -w "$PUNTA_RT" ]; then
+                    printf '%s\n' "$_LAYOUT_DETAIL" > "$PUNTA_RT/display_layout_status" 2>/dev/null || true
+                fi
+            elif [ "$_LAYOUT_STATUS" = "EXACT" ] && [ -n "${PUNTA_RT:-}" ] && [ -d "$PUNTA_RT" ] && [ -w "$PUNTA_RT" ]; then
+                printf '%s\n' "$_LAYOUT_DETAIL" > "$PUNTA_RT/display_layout_status" 2>/dev/null || true
             fi
         fi
     fi
 
-    if [ "$_APPLIED_MULTI" -eq 0 ]; then
+    if [ "$_APPLIED_MULTI" -eq 0 ] && [ "$_LAYOUT_STATUS" != "PARTIAL" ]; then
         _OUT=$(_nsg_val PuntaDisplayOutput)
         _MODE=$(_nsg_val PuntaDisplayMode)
         _ROT=$(_nsg_val PuntaDisplayRotate)
@@ -404,7 +615,8 @@ if command -v xrandr >/dev/null 2>&1; then
             _ROT=$(awk -F= '$1=="rotate"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
             _RATE=$(awk -F= '$1=="rate"{print $2}' /Library/Preferences/display.conf | tr -d '\r')
         fi
-        if [ -n "$_OUT" ] && [ -n "$_MODE" ]; then
+        if [ -n "$_OUT" ] && [ -n "$_MODE" ] && [ "$_MODE" != "off" ] &&
+           printf '%s\n' "$_CONN_MONS" | grep -Fxq "$_OUT"; then
             _XR_ARGS=(--output "$_OUT" --mode "$_MODE" --rotate "${_ROT:-normal}")
             [ -n "$_RATE" ] && _XR_ARGS+=(--rate "$_RATE")
             xrandr "${_XR_ARGS[@]}" 2>/dev/null || true
@@ -419,6 +631,38 @@ if command -v xrandr >/dev/null 2>&1; then
                 _PREV_OUT="$_MON"
             fi
         done
+        # P46-01 / SYS-22: Uygulama sonrasında etkin geometri yoksa güvenli --auto kurtarması dene ve doğrula
+        if [ -n "$_CONN_MONS" ] && ! _has_active_xrandr_geom; then
+            _REC_ARGS=()
+            _PREV_REC=""
+            _FIRST_REC=""
+            for _MON in $_CONN_MONS; do
+                if [ -z "$_PREV_REC" ]; then
+                    _FIRST_REC="$_MON"
+                    _REC_ARGS+=(--output "$_MON" --auto --pos 0x0 --rotate normal --primary)
+                else
+                    _REC_ARGS+=(--output "$_MON" --auto --right-of "$_PREV_REC")
+                fi
+                _PREV_REC="$_MON"
+            done
+            xrandr "${_REC_ARGS[@]}" 2>/dev/null || true
+            if ! _has_active_xrandr_geom && [ -n "$_FIRST_REC" ]; then
+                xrandr --output "$_FIRST_REC" --auto --pos 0x0 --rotate normal --primary 2>/dev/null || true
+            fi
+        fi
+    fi
+
+    # P47-09 / SYS-32: Bütün çıkış yollarında kurtarma işaretini son doğrulanmış duruma göre güncelle
+    if [ -n "$_CONN_MONS" ]; then
+        if _has_active_xrandr_geom; then
+            [ -n "${PUNTA_RT:-}" ] && rm -f "$PUNTA_RT/display_recovery_failed" 2>/dev/null || true
+        else
+            mkdir -p "$LOG_DIR" 2>/dev/null || true
+            echo "punta-session: ERROR: display recovery failed — no active XRandR geometry detected" | tee -a "$LOG_DIR/display-recovery.log" >&2
+            if [ -n "${PUNTA_RT:-}" ] && [ -d "$PUNTA_RT" ] && [ -w "$PUNTA_RT" ]; then
+                printf 'FAILED\n' > "$PUNTA_RT/display_recovery_failed" 2>/dev/null || true
+            fi
+        fi
     fi
 fi
 BG_COLOR=$(_nsg_val PuntaDesktopColor | awk '{print $NF}')
@@ -519,16 +763,16 @@ fi
     done
     xmodmap -e "pointer = $PTR_MAP" 2>/dev/null || true
 
-    # Sync double-click & titlebar double-click preferences into tmpfs runtime dir for puntawm/PuntaKit
-    _PUNTA_RT="${XDG_RUNTIME_DIR:-/tmp/punta-rt-$(id -u)}/punta"
-    mkdir -p "$_PUNTA_RT" 2>/dev/null || true
-    DBL_MS=$(_nsg_val PuntaDoubleClickMs | awk '{print $NF}')
-    if [ -n "$DBL_MS" ] && [ "$DBL_MS" -ge 200 ] 2>/dev/null && [ "$DBL_MS" -le 950 ] 2>/dev/null; then
-        printf '%s\n' "$DBL_MS" > "$_PUNTA_RT/double_click_ms" 2>/dev/null || true
-    fi
-    TB_DBL=$(_nsg_val PuntaTitlebarDblClick | awk '{print $NF}')
-    if [ "$TB_DBL" = "zoom" ] || [ "$TB_DBL" = "shade" ]; then
-        printf '%s\n' "$TB_DBL" > "$_PUNTA_RT/titlebar_dblclick" 2>/dev/null || true
+    # Sync double-click & titlebar double-click preferences into verified runtime dir for puntawm/PuntaKit
+    if [ -n "${PUNTA_RT:-}" ] && [ -d "$PUNTA_RT" ] && [ -w "$PUNTA_RT" ]; then
+        DBL_MS=$(_nsg_val PuntaDoubleClickMs | awk '{print $NF}')
+        if [ -n "$DBL_MS" ] && [ "$DBL_MS" -ge 200 ] 2>/dev/null && [ "$DBL_MS" -le 950 ] 2>/dev/null; then
+            printf '%s\n' "$DBL_MS" > "$PUNTA_RT/double_click_ms" 2>/dev/null || true
+        fi
+        TB_DBL=$(_nsg_val PuntaTitlebarDblClick | awk '{print $NF}')
+        if [ "$TB_DBL" = "zoom" ] || [ "$TB_DBL" = "shade" ]; then
+            printf '%s\n' "$TB_DBL" > "$PUNTA_RT/titlebar_dblclick" 2>/dev/null || true
+        fi
     fi
 
     SLEEP_MINS=$(_nsg_val PuntaDisplaySleepMins)

@@ -530,8 +530,10 @@ static NSString *instRunCap(NSString *cmd)
     isInstalling = NO;
     installSucceeded = [okNum boolValue];
     NSString *fullLog = [logView string] ?: @"";
-    NSString *logFile = [puntaRuntimeDir() stringByAppendingPathComponent: @"install.log"];
-    [fullLog writeToFile: logFile atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+    NSString *logFile = puntaRuntimePath(@"install.log");
+    if (logFile) {
+        [fullLog writeToFile: logFile atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+    }
 
     if (installSucceeded) {
         [doneLbl setStringValue: PUNTAL(@"InstSuccessBody",

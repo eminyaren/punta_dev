@@ -318,13 +318,13 @@ def test_puntawm_syntax():
         return
 
     srcs = [os.path.join(ROOT, "puntawm", f) for f in ("main.c", "client.c", "events.c", "render.c")]
-    r = subprocess.run([gcc, "-fsyntax-only", "-Wall"] + inc_flags + srcs, capture_output=True, text=True)
+    r = subprocess.run([gcc, "-fsyntax-only", "-Wall", "-Wextra"] + inc_flags + srcs, capture_output=True, text=True)
     if r.returncode != 0:
         fail(f"puntawm syntax check failed:\n{r.stderr.strip()}")
     elif r.stderr.strip():
         fail(f"puntawm compiler warnings:\n{r.stderr.strip()}")
     else:
-        ok("puntawm/*.c: gcc -fsyntax-only -Wall passed with 0 errors, 0 warnings")
+        ok("puntawm/*.c: gcc -fsyntax-only -Wall -Wextra passed with 0 errors, 0 warnings")
 
 
 def test_security_api_presence():
@@ -1095,11 +1095,222 @@ def test_regressions():
         "[activeClient isEqual: pendingClient]" not in ms_m
         and "filter-out clean distclean" in web_mk
         and "PuntaHandoffResult" in sdk_h
-        and "gPuntaConsumedHandoffKeys" in sdk_h
+        and "puntaDrainSingleInstancePayloads" in sdk_h
     ):
         ok("Audit #44 P2 guards pass (local DO conn compare, SDK-less clean, verified handoff queue dedup)")
     else:
         fail("Audit #44 P2 guard failed (P44-12..P44-14)")
+
+    # Audit #45 regression guards (P45-01..P45-10)
+    dock_m = open(os.path.join(ROOT, "PuntaDock/main.m"), errors="replace").read()
+    notes_m = open(os.path.join(ROOT, "PuntaNotes/main.m"), errors="replace").read()
+    web_h = open(os.path.join(ROOT, "PuntaWeb/PuntaCEFBridge.h"), errors="replace").read()
+    wm_h = open(os.path.join(ROOT, "puntawm/puntawm.h"), errors="replace").read()
+    wm_cli = open(os.path.join(ROOT, "puntawm/client.c"), errors="replace").read()
+    scr_h = open(os.path.join(ROOT, "PuntaKit/PuntaScreen.h"), errors="replace").read()
+
+    if (
+        "PuntaDropOutcome" in fops_h
+        and "PuntaDropNoTarget" in fops_h
+        and "PuntaDropPending" in fops_h
+        and "PuntaPendingDropFinalizer" in fops_h
+        and "puntaValidateDropAckDict" in fops_h
+        and "puntaDeliverDropToApp" in fops_h
+        and "puntaDeliverDropToApp" in dock_m
+        and "PUNTA_COLD_DROP_REQ_ID" in fops_h
+        and "PUNTA_COLD_DROP_REQ_ID" in theme_m
+        and "PuntaDropNoTarget" in finder_m
+    ):
+        ok("Audit #45 DND guards pass (PuntaDropOutcome target lock, pending finalizer, unified Finder/Dock delivery, ack identity)")
+    else:
+        fail("Audit #45 DND guard failed (P45-01 / P45-08)")
+
+    if (
+        "punta_runtime_dir" in wm_h
+        and "S_ISLNK" in wm_h
+        and "S_ISLNK" in scr_h
+        and "getenv(\"XDG_RUNTIME_DIR\")" not in wm_ev
+        and "getenv(\"XDG_RUNTIME_DIR\")" not in wm_cli
+        and "report_lock_delivery_failure" in wm_ev
+        and "_PUNTA_LOCK_STATUS" in wm_ev
+    ):
+        ok("Audit #45 Runtime/Lock guards pass (unified XDG/fallback validation, atomic publish, visible lock failure alert)")
+    else:
+        fail("Audit #45 Runtime/Lock guard failed (P45-02)")
+
+    if (
+        "init_maximized" in wm_ev
+        and "init_save_x" in wm_ev
+        and "c->is_maximized = st.init_maximized" in wm_ev
+        and "_queryXrandrOutputsWithStatus:" in disp_m
+        and "hasActiveOutput" in disp_m
+        and "\"--off\"" in disp_m
+        and '"$_lmode" = "off"' in sess_txt
+        and "autoRecovered" in disp_m
+    ):
+        ok("Audit #45 WM/Display guards pass (CSD maximize cancel restore, inactive --off output split, verified revert)")
+    else:
+        fail("Audit #45 WM/Display guard failed (P45-03 / P45-04)")
+
+    if (
+        "BOOL puntaCEFShutdown(void);" in web_h
+        and "puntaCEFShutdownDiagnostic" in web_h
+        and "finalizeShutdownIfReady" in cef_m
+        and "gCefOpenBrowsers" in cef_m
+        and "cefAddsSeen" in cef_m
+        and "reqCtxConsumed" in cef_m
+        and "gCefLiveReqCtxHandlers" in cef_m
+        and "puntaCEFShutdown()" in web_m
+    ):
+        ok("Audit #45 CEF guards pass (reactive shutdown status, locked popup/browser registration, separate client/reqCtx tracking)")
+    else:
+        fail("Audit #45 CEF guard failed (P45-05..P45-07)")
+
+    if (
+        "PuntaHandoffLockError" in sdk_h
+        and "puntaAcquireSingleInstanceBatchEx" in sdk_h
+        and "puntaDebugStuckHandoffKeyCount" in sdk_h
+        and "handoff_consumed_" in sdk_h
+        and "puntaAcquireSingleInstanceBatchEx" in notes_m
+    ):
+        ok("Audit #45 Handoff guards pass (lock open error separation, batch mid-handoff takeover, bounded persistent stuck ledger)")
+    else:
+        fail("Audit #45 Handoff guard failed (P45-09 / P45-10)")
+
+    # Audit #46 regression guards (P46-01..P46-10)
+    if (
+        "_PLANNED_ACTIVE" in sess_txt
+        and "_has_active_xrandr_geom" in sess_txt
+        and "display_recovery_failed" in sess_txt
+        and "_isOutputActive:" in disp_m
+        and "_activeOutputCount" in disp_m
+        and "DisplayInactivePrimaryMsg" in disp_m
+        and "DisplayMirrorNeedsTwoActiveMsg" in disp_m
+    ):
+        ok("Audit #46 Display/Session guards pass (never disable all outputs, verify active geom, active-only extend/primary/mirror)")
+    else:
+        fail("Audit #46 Display/Session guard failed (P46-01 / P46-08)")
+
+    if (
+        "hasContextError" in web_h
+        and "PrivateContextErrorTitle" in cef_m
+        and "cef_request_context_cef_create_context_shared" in cef_m
+        and "wi.size > 0 && bs.size > 0" not in cef_m
+        and "refusing global profile fallback" in cef_m
+    ):
+        ok("Audit #46 CEF guards pass (no global fallback on private ctx failure, per-tab shared reqCtx measured directly)")
+    else:
+        fail("Audit #46 CEF guard failed (P46-02 / P46-09)")
+
+    if (
+        "ownXWins" in fops_h
+        and "else if (wpid <= 0)" in fops_h
+        and "puntaReportPendingDropStatus" in fops_h
+        and "puntaReportCompletedDropStatus" in fops_h
+        and "dropOut == PuntaDropPending" in dock_m
+    ):
+        ok("Audit #46 DND guards pass (unreadable PID blocks fall-through, Dock owns pending delivery with single terminal notification)")
+    else:
+        fail("Audit #46 DND guard failed (P46-03 / P46-05)")
+
+    if (
+        "punta_verify_owned_dir_fd" in wm_h
+        and "puntaVerifyOwnedDirFd" in sec_h
+        and "puntaScreenVerifyOwnedDirFd" in scr_h
+        and "O_NOFOLLOW" in wm_h
+        and "O_NOFOLLOW" in sec_h
+        and "O_NOFOLLOW" in scr_h
+        and "fchmod(" in wm_h
+        and "fchmod(" in sec_h
+        and "fchmod(" in scr_h
+        and "puntawm_housekeeping_tick" in wm_ev
+        and "puntawm_housekeeping_tick" in wm_main
+    ):
+        ok("Audit #46 Runtime/Lock guards pass (uniform O_NOFOLLOW/fchmod dir validation, nil failure contract, event-independent lock alert timeout)")
+    else:
+        fail("Audit #46 Runtime/Lock guard failed (P46-04 / P46-10)")
+
+    if (
+        "undeliveredFailed" in sdk_h
+        and "unstatableSuffixes" in sdk_h
+        and "scanComplete" in sdk_h
+        and "opendir(" in sdk_h
+        and "failedLaunchNames" in notes_m
+    ):
+        ok("Audit #46 Handoff guards pass (failed items preserved on takeover, opendir/lstat error skips pruning)")
+    else:
+        fail("Audit #46 Handoff guard failed (P46-06 / P46-07)")
+
+    # Audit #47 regression guards (P47-01..P47-09)
+    player_m = open(os.path.join(ROOT, "PuntaPlayer/main.m"), errors="replace").read()
+    web_main_m = open(os.path.join(ROOT, "PuntaWeb/main.m"), errors="replace").read()
+
+    if (
+        "puntaValidateUnixSocketPath" in sec_h
+        and "puntaRuntimePath" in sec_h
+        and "puntaValidateUnixSocketPath" in player_m
+        and "strncpy(addr.sun_path" not in player_m
+        and "PlayerIPCError" in player_m
+        and "ipcErrorShown" in player_m
+    ):
+        ok("Audit #47 Player/Runtime guards pass (validated AF_UNIX sun_path, no NULL strncpy or truncation)")
+    else:
+        fail("Audit #47 Player/Runtime guard failed (P47-01)")
+
+    if (
+        "puntaWriteRuntimeLockMarker" in sec_h
+        and "puntaClearAllRuntimeLockMarkers" in sec_h
+        and "_PUNTA_LOCK_CMD" in wm_ev
+        and "_PUNTA_LOCK_WM_ACK" in wm_ev
+        and "puntawm_is_session_locked" in wm_h
+        and "puntawm_is_session_locked" in wm_ev
+        and "LockStateDegradedMsg" in ms_m
+        and "_PUNTA_LOCK_CMD" in ms_m
+    ):
+        ok("Audit #47 Lock guards pass (latched WM lock state, atomic marker write, degraded warning & authenticated unlock)")
+    else:
+        fail("Audit #47 Lock guard failed (P47-02)")
+
+    if (
+        "puntaRchLocalRelease" in cef_m
+        and "gCefRchTrace" in cef_m
+        and "puntaCEFHandlerRefTraceSummary" in web_h
+        and "puntaPccLocalRelease" in cef_m
+        and "attemptId" in cef_m
+        and "refusing global profile fallback for URL" not in cef_m
+        and "create_browser failed for URL" not in cef_m
+        and "if (!cefClient && !isSleeping && !hasContextError)" in cef_m
+        and "hasContextError" in web_main_m
+    ):
+        ok("Audit #47 CEF guards pass (private URLs redacted, no layout auto-retry, separated local/CEF handler ref trace)")
+    else:
+        fail("Audit #47 CEF guard failed (P47-03 / P47-04 / P47-08)")
+
+    if (
+        "PuntaRootDropPoint" in scr_h
+        and "puntaRootDropPointFromEvent" in scr_h
+        and "puntaTopmostWindowAtX11RootPoint" in fops_h
+        and "fnPtr" not in fops_h
+        and "dock_x11_rect" in dock_m
+        and "puntaRootDropPointFromEvent(ev)" in finder_m
+    ):
+        ok("Audit #47 DND guards pass (single frozen event root point, live XQueryPointer removed, Dock X11 rect parity)")
+    else:
+        fail("Audit #47 DND guard failed (P47-05)")
+
+    if (
+        "puntaDrainAndConsumeHandoffNotification" in sdk_h
+        and "puntaPostHandoffAck" in sdk_h
+        and "PuntaHandoffAck" in sdk_h
+        and "puntaDrainAndConsumeHandoffNotification" in notes_m
+        and "_punta_resolve_rt_dir" in sess_txt
+        and "_evaluate_xrandr_plan" in sess_txt
+        and "display_layout_status" in sess_txt
+        and "_PUNTA_RT=" not in sess_txt
+    ):
+        ok("Audit #47 Handoff/Session guards pass (reqId dedup + notify-only ACK, unified PUNTA_RT, exact/partial layout eval)")
+    else:
+        fail("Audit #47 Handoff/Session guard failed (P47-06 / P47-07 / P47-09)")
 
 
 def main():

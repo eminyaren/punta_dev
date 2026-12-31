@@ -256,8 +256,10 @@ static void writeBoolDef(NSString *domain, NSString *key, BOOL val)
     NSString *cmd = [NSString stringWithFormat:
         @"defaults write NSGlobalDomain PuntaTitlebarDblClick '%@' >/dev/null 2>&1", val];
     system([cmd UTF8String]);
-    NSString *rtPath = [puntaRuntimeDir() stringByAppendingPathComponent: @"titlebar_dblclick"];
-    [[val stringByAppendingString: @"\n"] writeToFile: rtPath atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+    NSString *rtPath = puntaRuntimePath(@"titlebar_dblclick");
+    if (rtPath) {
+        [[val stringByAppendingString: @"\n"] writeToFile: rtPath atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+    }
 }
 
 @end

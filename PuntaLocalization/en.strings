@@ -968,4 +968,13 @@
   "OpenWithChooseFmt" = "Choose an application to open \"%@\":";
   "AlwaysOpenExtFmt" = "Always open .%@ files with this app";
   "RememberNoExt" = "Remember for files without extension";
+  "PrivateContextErrorTitle" = "Private Session Could Not Start";
+  "PrivateContextErrorMsg" = "Isolated private browsing context could not be created. Normal profile was not used for your privacy. Click Reload to try again.";
+  "OpeningInAppFmt" = "Opening in %@...";
+  "OpenedInAppFmt" = "Opened in %@.";
+  "DisplayInactiveTag" = "  [Off]";
+  "DisplayInactivePrimaryMsg" = "Enable this display with Apply before setting it as Primary.";
+  "DisplayMirrorNeedsTwoActiveMsg" = "At least two active displays are required for mirroring. Enable the disabled display with Apply first.";
+  "PlayerIPCError" = "Media player cannot start: runtime IPC socket path is unavailable or too long.";
+  "LockStateDegradedMsg" = "Warning: lock state could not be fully synchronized. Keep screen locked until resolved.";
 }

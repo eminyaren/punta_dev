@@ -25,6 +25,7 @@ static NSColor *puntaMenuAccentColor(void)
 #import "PuntaMenuProtocol.h"
 #import "../PuntaIcons/PuntaIconLoader.h"
 #import "../PuntaKit/PuntaKit.h"
+#import "../PuntaKit/PuntaSDK.h"
 #import "../PuntaKit/PuntaToolbar.h"
 #include <unistd.h>
 #include <sys/wait.h>
@@ -1424,6 +1425,10 @@ static void puntaSetBacklightPct(int pct)
     NSWindow         *lockWin;
     NSSecureTextField *lockPassField;
     NSTextField      *lockErrLabel;
+    BOOL              lockEngaged;
+    BOOL              lockStateDegraded;
+    unsigned long     lockEpoch;
+    unsigned long     lockSecretToken;
     NSWindow         *confirmWin;
     NSString         *pendingPowerAction;
     NSTimer          *powerWaitTimer;
@@ -2630,7 +2635,11 @@ static void puntaSetBacklightPct(int pct)
 
     /* Stage capture in temporary session directory instead of cluttering Desktop;
      * Screenshot.app will only save to Desktop when the user clicks Save. */
-    NSString *capDir = [puntaRuntimeDir() stringByAppendingPathComponent: @"captures"];
+    NSString *capDir = puntaRuntimePath(@"captures");
+    if (!capDir) {
+        puntaNotify(PUNTAL(@"OperationFailed", @"Operation failed."), @"Runtime directory unavailable for screenshot capture.");
+        return;
+    }
     [[NSFileManager defaultManager] createDirectoryAtPath: capDir
                               withIntermediateDirectories: YES
                                                attributes: nil
@@ -2867,8 +2876,11 @@ static void puntaSetBacklightPct(int pct)
     if (ok) {
         lockFailCount = 0;
         lockBlockedUntil = 0;
-        NSString *lpath = [puntaRuntimeDir() stringByAppendingPathComponent: @"screen_locked"];
-        unlink([lpath UTF8String]);
+        puntaClearAllRuntimeLockMarkers();
+        [self _sendWMLockCommandEngage: NO markerOk: NO awaitAckMs: 250];
+        lockEngaged = NO;
+        lockStateDegraded = NO;
+        lockSecretToken = 0;
         [lockWin orderOut: nil];
         RELEASE(lockWin);
         lockWin = nil;
@@ -2887,16 +2899,99 @@ static void puntaSetBacklightPct(int pct)
     }
 }
 
+- (unsigned long) _generateLockToken
+{
+    unsigned long tok = 0;
+    FILE *ur = fopen("/dev/urandom", "rb");
+    if (ur) {
+        if (fread(&tok, sizeof(tok), 1, ur) != 1) tok = 0;
+        fclose(ur);
+    }
+    if (tok == 0) {
+        tok = ((unsigned long)getpid() << 16) ^ (unsigned long)time(NULL) ^ 0xA5A5A5UL;
+    }
+    /* Keep within signed 32-bit positive range for XClientMessageEvent data.l[3] compatibility */
+    tok &= 0x7FFFFFFFUL;
+    if (tok == 0) tok = 1UL;
+    return tok;
+}
+
+- (BOOL) _sendWMLockCommandEngage: (BOOL)engage markerOk: (BOOL)markerOk awaitAckMs: (int)waitMs
+{
+    Display *dpy = XOpenDisplay(NULL);
+    if (!dpy) return NO;
+    Window root = DefaultRootWindow(dpy);
+    Atom cmdAtom = XInternAtom(dpy, "_PUNTA_LOCK_CMD", False);
+    Atom ackAtom = XInternAtom(dpy, "_PUNTA_LOCK_WM_ACK", False);
+    if (cmdAtom == None) {
+        XCloseDisplay(dpy);
+        return NO;
+    }
+    XEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = root;
+    ev.xclient.message_type = cmdAtom;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = engage ? 1 : 0;
+    ev.xclient.data.l[1] = (long)lockEpoch;
+    ev.xclient.data.l[2] = markerOk ? 1 : 0;
+    ev.xclient.data.l[3] = (long)lockSecretToken;
+    XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+    XSync(dpy, False);
+
+    NSString *expectedPrefix = engage
+        ? [NSString stringWithFormat: @"LOCKED:%lu:1", lockEpoch]
+        : [NSString stringWithFormat: @"UNLOCKED:%lu", lockEpoch];
+    BOOL fullOk = NO;
+    int elapsed = 0;
+    while (elapsed <= waitMs && ackAtom != None) {
+        Atom actType = None;
+        int actFmt = 0;
+        unsigned long nitems = 0, bytesAfter = 0;
+        unsigned char *data = NULL;
+        if (XGetWindowProperty(dpy, root, ackAtom, 0, 32, False, XA_STRING,
+                               &actType, &actFmt, &nitems, &bytesAfter, &data) == Success && data) {
+            NSString *val = [NSString stringWithUTF8String: (const char *)data];
+            XFree(data);
+            if (val && [val isEqualToString: expectedPrefix]) {
+                fullOk = YES;
+                break;
+            }
+            if (val && engage && [val hasPrefix: [NSString stringWithFormat: @"DEGRADED:%lu:", lockEpoch]]) {
+                fullOk = NO;
+                break;
+            }
+        }
+        if (elapsed >= waitMs) break;
+        usleep(25000);
+        elapsed += 25;
+    }
+    XCloseDisplay(dpy);
+    return fullOk;
+}
+
 - (void) showLockScreen
 {
     if (lockWin && [lockWin isVisible]) return;
     [self closeDropdownsFromLevel: 0];
-    NSString *lpath = [puntaRuntimeDir() stringByAppendingPathComponent: @"screen_locked"];
-    [[NSData data] writeToFile: lpath atomically: NO];
 
+    lockEngaged = YES;
+    lockEpoch++;
+    if (lockSecretToken == 0) lockSecretToken = [self _generateLockToken];
+    int merr = 0;
+    BOOL markerOk = puntaWriteRuntimeLockMarker(&merr);
+    BOOL wmFullOk = [self _sendWMLockCommandEngage: YES markerOk: markerOk awaitAckMs: 400];
+    lockStateDegraded = (!markerOk || !wmFullOk);
+    if (lockStateDegraded) {
+        puntaLog(@"PuntaMenuServer", @"WARNING: Screen lock engaged in DEGRADED state (markerOk=%d errno=%d wmAckOk=%d)",
+                 (int)markerOk, merr, (int)wmFullOk);
+    }
+
+    NSRect vsr = puntaVirtualScreenFrame();
     NSRect sr = puntaLiveScreenFrame();
     lockWin = [[NSWindow alloc]
-        initWithContentRect: sr
+        initWithContentRect: vsr
                   styleMask: NSBorderlessWindowMask
                     backing: NSBackingStoreBuffered
                       defer: NO];
@@ -2904,34 +2999,38 @@ static void puntaSetBacklightPct(int pct)
     [lockWin setBackgroundColor: [NSColor colorWithCalibratedRed: 0.22 green: 0.30 blue: 0.38 alpha: 1.0]];
 
     NSView *cv = [lockWin contentView];
-    CGFloat bw = 370.0, bh = 196.0;
-    NSBox *card = [[[NSBox alloc] initWithFrame: NSMakeRect((sr.size.width - bw) / 2.0,
-                                                             (sr.size.height - bh) / 2.0,
-                                                             bw, bh)] autorelease];
+    CGFloat bw = 370.0, bh = 212.0;
+    CGFloat cardX = (sr.origin.x - vsr.origin.x) + (sr.size.width - bw) / 2.0;
+    CGFloat cardY = (sr.origin.y - vsr.origin.y) + (sr.size.height - bh) / 2.0;
+    NSBox *card = [[[NSBox alloc] initWithFrame: NSMakeRect(cardX, cardY, bw, bh)] autorelease];
     [card setTitle: PUNTAL(@"Punta — Screen Locked", @"Punta — Screen Locked")];
     NSView *bv = [card contentView];
 
-    NSTextField *badge = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 128, bw - 48, 24)] autorelease];
+    NSTextField *badge = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 144, bw - 48, 24)] autorelease];
     [badge setStringValue: PUNTAL(@"Punta Security", @"Punta Security")];
     [badge setFont: [NSFont boldSystemFontOfSize: 13.5]];
     [badge setTextColor: [NSColor colorWithCalibratedRed: 0.16 green: 0.34 blue: 0.58 alpha: 1.0]];
     [badge setBezeled: NO]; [badge setDrawsBackground: NO]; [badge setEditable: NO];
 
-    NSTextField *lbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 98, bw - 48, 20)] autorelease];
+    NSTextField *lbl = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 114, bw - 48, 20)] autorelease];
     [lbl setStringValue: [NSString stringWithFormat: @"Account: %@  —  Enter password to unlock:", NSUserName()]];
     [lbl setFont: [NSFont systemFontOfSize: 11.5]];
     [lbl setBezeled: NO]; [lbl setDrawsBackground: NO]; [lbl setEditable: NO];
 
-    lockPassField = [[[NSSecureTextField alloc] initWithFrame: NSMakeRect(16, 62, bw - 48, 26)] autorelease];
+    lockPassField = [[[NSSecureTextField alloc] initWithFrame: NSMakeRect(16, 78, bw - 48, 26)] autorelease];
     [lockPassField setTarget: self];
     [lockPassField setAction: @selector(onUnlockAttempt:)];
 
-    lockErrLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 36, bw - 140, 18)] autorelease];
+    lockErrLabel = [[[NSTextField alloc] initWithFrame: NSMakeRect(16, 38, bw - 48, 34)] autorelease];
     [lockErrLabel setTextColor: [NSColor colorWithCalibratedRed: 0.80 green: 0.12 blue: 0.12 alpha: 1.0]];
     [lockErrLabel setBezeled: NO]; [lockErrLabel setDrawsBackground: NO]; [lockErrLabel setEditable: NO];
-    [lockErrLabel setFont: [NSFont systemFontOfSize: 10.5]];
+    [lockErrLabel setFont: [NSFont systemFontOfSize: 10.0]];
+    [[lockErrLabel cell] setWraps: YES];
+    if (lockStateDegraded) {
+        [lockErrLabel setStringValue: PUNTAL(@"LockStateDegradedMsg", @"Warning: lock state could not be fully synchronized. Keep screen locked until resolved.")];
+    }
 
-    NSButton *unlockBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(bw - 122, 16, 90, 28)] autorelease];
+    NSButton *unlockBtn = [[[NSButton alloc] initWithFrame: NSMakeRect(bw - 122, 12, 90, 28)] autorelease];
     [unlockBtn setTitle: PUNTAL(@"Unlock", @"Unlock")];
     [unlockBtn setKeyEquivalent: @"\r"];
     [unlockBtn setTarget: self]; [unlockBtn setAction: @selector(onUnlockAttempt:)];
@@ -3455,8 +3554,9 @@ static int gActiveToastCount = 0;
         return;
     }
     /* Tam ekranda otomatik Rahatsız Etme (Auto-DND): geçmişe kaydedildi, popup bastırılır */
-    NSString *fsFlag = [puntaRuntimeDir() stringByAppendingPathComponent: @"fullscreen_active"];
-    if ([[NSFileManager defaultManager] fileExistsAtPath: fsFlag]) {
+    NSString *rtDir = puntaRuntimeDir();
+    NSString *fsFlag = rtDir ? [rtDir stringByAppendingPathComponent: @"fullscreen_active"] : nil;
+    if (fsFlag && [[NSFileManager defaultManager] fileExistsAtPath: fsFlag]) {
         return;
     }
 
@@ -4137,8 +4237,41 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
 - (void) tick: (NSTimer *)t
 {
     static BOOL wasFsHidden = NO;
-    NSString *fsFlag = [puntaRuntimeDir() stringByAppendingPathComponent: @"fullscreen_active"];
-    BOOL fsNow = (access([fsFlag UTF8String], F_OK) == 0);
+    NSString *rtDir = puntaRuntimeDir();
+    /* P47-02 / MENU-17: Reconcile mid-lock runtime directory loss & recovery without dropping lock */
+    if (lockEngaged) {
+        NSString *lpath = rtDir ? [rtDir stringByAppendingPathComponent: @"screen_locked"] : nil;
+        BOOL markerPresent = (lpath && access([lpath UTF8String], F_OK) == 0);
+        if (!markerPresent) {
+            if (rtDir != nil) {
+                int rerr = 0;
+                if (puntaWriteRuntimeLockMarker(&rerr) &&
+                    [self _sendWMLockCommandEngage: YES markerOk: YES awaitAckMs: 120]) {
+                    lockStateDegraded = NO;
+                    if (lockErrLabel) [lockErrLabel setStringValue: @""];
+                } else if (!lockStateDegraded) {
+                    lockStateDegraded = YES;
+                    [self _sendWMLockCommandEngage: YES markerOk: NO awaitAckMs: 60];
+                    if (lockErrLabel) {
+                        [lockErrLabel setStringValue: PUNTAL(@"LockStateDegradedMsg", @"Warning: lock state could not be fully synchronized. Keep screen locked until resolved.")];
+                    }
+                }
+            } else if (!lockStateDegraded) {
+                lockStateDegraded = YES;
+                [self _sendWMLockCommandEngage: YES markerOk: NO awaitAckMs: 60];
+                if (lockErrLabel) {
+                    [lockErrLabel setStringValue: PUNTAL(@"LockStateDegradedMsg", @"Warning: lock state could not be fully synchronized. Keep screen locked until resolved.")];
+                }
+            }
+        } else if (lockStateDegraded) {
+            if ([self _sendWMLockCommandEngage: YES markerOk: YES awaitAckMs: 120]) {
+                lockStateDegraded = NO;
+                if (lockErrLabel) [lockErrLabel setStringValue: @""];
+            }
+        }
+    }
+    NSString *fsFlag = rtDir ? [rtDir stringByAppendingPathComponent: @"fullscreen_active"] : nil;
+    BOOL fsNow = (fsFlag && access([fsFlag UTF8String], F_OK) == 0);
     if (fsNow != wasFsHidden) {
         wasFsHidden = fsNow;
         if (fsNow) {
@@ -4194,15 +4327,15 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
         }
     }
     /* 1. Dedicated atomic lock flag (never dropped even if shortcut queue was saturated) */
-    NSString *lockReqPath = [puntaRuntimeDir() stringByAppendingPathComponent: @"lock_requested"];
-    if (access([lockReqPath UTF8String], F_OK) == 0) {
+    NSString *lockReqPath = rtDir ? [rtDir stringByAppendingPathComponent: @"lock_requested"] : nil;
+    if (lockReqPath && access([lockReqPath UTF8String], F_OK) == 0) {
         unlink([lockReqPath UTF8String]);
         [self showLockScreen];
     }
 
     /* 2. Ordered atomic shortcut queue (FIFO, zero overwrite between rapid keys) */
-    NSString *qDir = [puntaRuntimeDir() stringByAppendingPathComponent: @"shortcut_q"];
-    NSArray *qFiles = [[NSFileManager defaultManager] directoryContentsAtPath: qDir];
+    NSString *qDir = rtDir ? [rtDir stringByAppendingPathComponent: @"shortcut_q"] : nil;
+    NSArray *qFiles = qDir ? [[NSFileManager defaultManager] directoryContentsAtPath: qDir] : nil;
     if (qFiles && [qFiles count] > 0) {
         NSArray *sorted = [qFiles sortedArrayUsingSelector: @selector(compare:)];
         NSUInteger qi;
@@ -4223,8 +4356,8 @@ static int puntaMenuIgnoreX11Err(Display *d, XErrorEvent *e)
     }
 
     /* 3. Legacy single-file fallback for backward compatibility */
-    NSString *spath = [puntaRuntimeDir() stringByAppendingPathComponent: @"shortcut"];
-    FILE *sfp = fopen([spath UTF8String], "r");
+    NSString *spath = rtDir ? [rtDir stringByAppendingPathComponent: @"shortcut"] : nil;
+    FILE *sfp = spath ? fopen([spath UTF8String], "r") : NULL;
     if (sfp) {
         char kbuf[8] = {0};
         if (fgets(kbuf, sizeof(kbuf), sfp) == NULL) kbuf[0] = '\0';

@@ -31,7 +31,7 @@ static NSString *capArch(NSString *cmd, int *exitCode)
     NSMutableArray *entries;
     NSString *currentArchive;
 }
-- (void) openArchiveAtPath: (NSString *)path;
+- (BOOL) openArchiveAtPath: (NSString *)path;
 @end
 
 @implementation PuntaArchiveController
@@ -44,9 +44,11 @@ static NSString *capArch(NSString *cmd, int *exitCode)
     [super dealloc];
 }
 
-- (void) openArchiveAtPath: (NSString *)path
+- (BOOL) openArchiveAtPath: (NSString *)path
 {
-    if (!path || ![[NSFileManager defaultManager] fileExistsAtPath: path]) return;
+    if (!path || ![[NSFileManager defaultManager] isReadableFileAtPath: path]) return NO;
+    BOOL isDir = NO;
+    if (![[NSFileManager defaultManager] fileExistsAtPath: path isDirectory: &isDir] || isDir) return NO;
     [currentArchive autorelease];
     currentArchive = [path copy];
     [entries removeAllObjects];
@@ -64,6 +66,12 @@ static NSString *capArch(NSString *cmd, int *exitCode)
     } else {
         out = capArch([NSString stringWithFormat: @"tar -tf %@ 2>/dev/null || bsdtar -tf %@ 2>/dev/null", qPath, qPath], &rc);
     }
+    if (rc != 0) {
+        [currentArchive release];
+        currentArchive = nil;
+        [tableView reloadData];
+        return NO;
+    }
 
     NSArray *lines = [out componentsSeparatedByString: @"\n"];
     NSUInteger i;
@@ -79,6 +87,7 @@ static NSString *capArch(NSString *cmd, int *exitCode)
     [statusBar setRightText: [NSString stringWithFormat: PUNTAL(@"ArchiveItemsFmt", @"%lu item(s)"), (unsigned long)[entries count]]];
     [window makeKeyAndOrderFront: nil];
     [NSApp activateIgnoringOtherApps: YES];
+    return YES;
 }
 
 - (void) _extractToDir: (NSString *)destDir
@@ -310,8 +319,7 @@ static NSString *capArch(NSString *cmd, int *exitCode)
 
 - (BOOL) application: (NSApplication *)app openFile: (NSString *)filename
 {
-    [self openArchiveAtPath: filename];
-    return YES;
+    return [self openArchiveAtPath: filename];
 }
 
 - (void) actionNewWindow: (id)sender

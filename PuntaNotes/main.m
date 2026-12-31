@@ -848,28 +848,37 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
     return YES;
 }
 
-- (void) _drainPendingOpenRequestsWithFallback: (NSString *)fallbackPath
+- (void) _drainPendingOpenRequestsFromNotification: (NSNotification *)notif
 {
-    NSArray *queued = puntaDrainSingleInstancePayloads(@"PuntaNotes");
+    NSString *unqueuedReqId = nil;
+    NSArray *reqs = puntaDrainAndConsumeHandoffNotification(@"PuntaNotes", notif, &unqueuedReqId);
     NSUInteger i;
     BOOL handledAny = NO;
-    for (i = 0; i < [queued count]; i++) {
-        NSString *p = [queued objectAtIndex: i];
+    BOOL unqueuedOk = NO;
+    NSMutableArray *failedNames = [NSMutableArray array];
+    for (i = 0; i < [reqs count]; i++) {
+        NSString *p = [reqs objectAtIndex: i];
         handledAny = YES;
-        if ([p length] > 0 && [[NSFileManager defaultManager] fileExistsAtPath: p]) {
-            [self openFileAtPath: p];
+        BOOL isLastUnqueued = (unqueuedReqId != nil && i + 1 == [reqs count]);
+        if ([p length] > 0) {
+            BOOL ok = ([[NSFileManager defaultManager] fileExistsAtPath: p] && [self openFileAtPath: p]);
+            if (isLastUnqueued) unqueuedOk = ok;
+            if (!ok) {
+                puntaLog(@"PuntaNotes", @"ERROR: Could not open handoff file %@", p);
+                [failedNames addObject: [p lastPathComponent]];
+            }
         } else {
             [self buildWindow];
+            if (isLastUnqueued) unqueuedOk = YES;
         }
     }
-    if (!handledAny && fallbackPath != nil) {
-        if ([fallbackPath length] > 0 && [[NSFileManager defaultManager] fileExistsAtPath: fallbackPath]) {
-            [self openFileAtPath: fallbackPath];
-        } else {
-            [self buildWindow];
-        }
+    if (unqueuedReqId != nil) {
+        puntaPostHandoffAck(@"PuntaNotes", unqueuedReqId, unqueuedOk);
     }
-    if (handledAny || fallbackPath != nil) {
+    if ([failedNames count] > 0) {
+        puntaNotify(@"OperationFailed", [failedNames componentsJoinedByString: @", "]);
+    }
+    if (handledAny || notif != nil) {
         [NSApp activateIgnoringOtherApps: YES];
         [win makeKeyAndOrderFront: nil];
     }
@@ -877,8 +886,7 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
 
 - (void) _onRemoteOpenFile: (NSNotification *)n
 {
-    NSString *p = [[n object] isKindOfClass: [NSString class]] ? (NSString *)[n object] : @"";
-    [self _drainPendingOpenRequestsWithFallback: p];
+    [self _drainPendingOpenRequestsFromNotification: n];
 }
 
 - (void) _onGracefulTerminate: (NSNotification *)n
@@ -886,6 +894,8 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
     [NSApp activateIgnoringOtherApps: YES];
     [NSApp terminate: nil];
 }
+
+static NSArray *gNotesLocalLaunchPaths = nil;
 
 - (void) applicationDidFinishLaunching: (NSNotification *)n
 {
@@ -902,18 +912,23 @@ static PuntaThemePalette puntaPaletteForTheme(PuntaNotesTheme t)
                name: @"PuntaNotesOpenFile"
              object: nil];
 
-    NSArray *args = [[NSProcessInfo processInfo] arguments];
+    /* Open only paths owned by this primary instance (excludes items already handed off pre-takeover).
+     * Report any previously failed / unreadable items explicitly (P46-06 / SYS-23). */
+    NSMutableArray *failedLaunchNames = [NSMutableArray array];
     NSUInteger ai;
-    for (ai = 1; ai < [args count]; ai++) {
-        NSString *raw = [args objectAtIndex: ai];
-        if (!raw || [raw hasPrefix: @"-"]) continue;
-        NSString *p = puntaResolveAbsolutePath(raw);
-        if ([p length] > 0 && [[NSFileManager defaultManager] fileExistsAtPath: p]) {
-            [self openFileAtPath: p];
+    for (ai = 0; ai < [gNotesLocalLaunchPaths count]; ai++) {
+        NSString *p = [gNotesLocalLaunchPaths objectAtIndex: ai];
+        if (!p || [p length] == 0) continue;
+        if (![[NSFileManager defaultManager] fileExistsAtPath: p] || ![self openFileAtPath: p]) {
+            puntaLog(@"PuntaNotes", @"ERROR: Could not open launch file %@", p);
+            [failedLaunchNames addObject: [p lastPathComponent]];
         }
     }
+    if ([failedLaunchNames count] > 0) {
+        puntaNotify(@"OperationFailed", [failedLaunchNames componentsJoinedByString: @", "]);
+    }
     /* Soğuk başlangıç sırasında ikinci süreçten gelen istekleri kaybetme */
-    [self _drainPendingOpenRequestsWithFallback: nil];
+    [self _drainPendingOpenRequestsFromNotification: nil];
 }
 
 - (BOOL) application: (NSApplication *)app openFile: (NSString *)filename
@@ -1160,18 +1175,19 @@ int main(int argc, const char *argv[])
         NSString *p = puntaResolveAbsolutePath([NSString stringWithUTF8String: argv[i]]);
         if ([p length] > 0) [argPaths addObject: p];
     }
-    NSString *firstPath = ([argPaths count] > 0) ? [argPaths objectAtIndex: 0] : @"";
-    PuntaHandoffResult firstRes = puntaAcquireSingleInstanceEx(@"PuntaNotes", @"PuntaNotesOpenFile", firstPath);
-    if (firstRes != PuntaHandoffPrimaryAcquired) {
-        BOOL anyFailed = (firstRes == PuntaHandoffFailed);
-        NSUInteger k;
-        for (k = 1; k < [argPaths count]; k++) {
-            PuntaHandoffResult r = puntaAcquireSingleInstanceEx(@"PuntaNotes", @"PuntaNotesOpenFile", [argPaths objectAtIndex: k]);
-            if (r == PuntaHandoffFailed) anyFailed = YES;
-        }
+    NSArray *localPayloads = nil;
+    PuntaHandoffResult hres = puntaAcquireSingleInstanceBatchEx(@"PuntaNotes", @"PuntaNotesOpenFile", argPaths, &localPayloads);
+    if (hres == PuntaHandoffLockError || hres == PuntaHandoffFailed) {
+        puntaLog(@"PuntaNotes", @"ERROR: Single-instance lock/handoff failed (code=%d)", (int)hres);
+        fprintf(stderr, "PuntaNotes: ERROR: Single-instance lock/handoff failed (code=%d)\n", (int)hres);
         [pool release];
-        return anyFailed ? 1 : 0;
+        return 1;
     }
+    if (hres != PuntaHandoffPrimaryAcquired) {
+        [pool release];
+        return 0;
+    }
+    gNotesLocalLaunchPaths = [localPayloads retain];
     puntaInstallCrashLogger(@"PuntaNotes");
     [NSApplication sharedApplication];
     PuntaNotesApp *app = [[PuntaNotesApp alloc] init];

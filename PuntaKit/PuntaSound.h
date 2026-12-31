@@ -57,7 +57,9 @@ static inline void puntaPlayAlertSound(NSString *soundName)
         kind = 2; tag = @"click";
     }
 
-    NSString *wavPath = [puntaRuntimeDir() stringByAppendingPathComponent:
+    NSString *rtDir = puntaRuntimeDir();
+    if (!rtDir) return;
+    NSString *wavPath = [rtDir stringByAppendingPathComponent:
         [NSString stringWithFormat: @"alert_%@.wav", tag]];
     if (![[NSFileManager defaultManager] fileExistsAtPath: wavPath]) {
         const uint32_t sr = 22050;

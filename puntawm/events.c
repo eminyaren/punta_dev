@@ -4,46 +4,267 @@
 #include <time.h>
 #include <X11/XF86keysym.h>
 
-static void enqueue_shortcut_cmd(char ch) {
-    static unsigned long seq = 0;
-    seq++;
+static Window g_lock_warn_win = None;
+static long long g_lock_warn_expire_ms = 0;
 
-    /* Lock requests ALSO set a dedicated atomic flag so lock can NEVER be lost or dropped */
-    if (ch == 'L') {
-        char ltmp[280], ldst[256];
-        punta_runtime_path(ldst, sizeof(ldst), "lock_requested");
-        snprintf(ltmp, sizeof(ltmp), "%s.tmp.%d.%lu", ldst, (int)getpid(), seq);
-        int lfd = open(ltmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-        if (lfd >= 0) {
-            ssize_t u = write(lfd, "L\n", 2);
-            (void)u;
-            close(lfd);
-            rename(ltmp, ldst);
-        }
-    }
+/* Explicit latched session lock state (P47-02 / MENU-16..17).
+ * Once locked/requested/degraded, shortcuts stay blocked until an authenticated
+ * unlock arrives AND screen_locked is absent from disk. */
+static bool g_wm_lock_active = false;
+static bool g_wm_lock_pending = false;
+static bool g_wm_lock_degraded = false;
+static long long g_wm_lock_pending_deadline_ms = 0;
+static unsigned long g_wm_lock_epoch = 0;
+static unsigned long g_wm_lock_token = 0;
 
-    char qdir[256];
-    punta_runtime_path(qdir, sizeof(qdir), "shortcut_q");
-    mkdir(qdir, 0700);
-
+static long long puntawm_now_ms(void) {
     struct timespec ts;
     memset(&ts, 0, sizeof(ts));
     clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + (long long)(ts.tv_nsec / 1000000LL);
+}
 
-    char tmp[360], dst[360];
-    snprintf(tmp, sizeof(tmp), "%s/.tmp.%d.%lu", qdir, (int)getpid(), seq);
-    snprintf(dst, sizeof(dst), "%s/%010ld_%09ld_%06lu_%d.sc",
-             qdir, (long)ts.tv_sec, (long)ts.tv_nsec, seq, (int)getpid());
+static void set_root_ascii_prop(const char *atom_name, const char *val) {
+    if (!dpy || root == None || !atom_name || !val) return;
+    Atom a = XInternAtom(dpy, atom_name, False);
+    if (a != None) {
+        XChangeProperty(dpy, root, a, XA_STRING, 8,
+                        PropModeReplace, (const unsigned char *)val, (int)strlen(val));
+    }
+}
+
+static bool wm_lock_marker_exists(bool *out_rt_ok) {
+    char lpath[280];
+    if (!punta_runtime_path(lpath, sizeof(lpath), "screen_locked")) {
+        if (out_rt_ok) *out_rt_ok = false;
+        return false;
+    }
+    if (out_rt_ok) *out_rt_ok = true;
+    return (access(lpath, F_OK) == 0);
+}
+
+static void dismiss_lock_warning_now(void) {
+    if (g_lock_warn_win != None) {
+        XDestroyWindow(dpy, g_lock_warn_win);
+        g_lock_warn_win = None;
+        g_lock_warn_expire_ms = 0;
+        XFlush(dpy);
+    }
+}
+
+static void puntawm_handle_lock_cmd(long op, unsigned long epoch, bool sender_marker_ok, unsigned long token);
+
+bool puntawm_is_session_locked(void) {
+    bool rt_ok = false;
+    bool marker = wm_lock_marker_exists(&rt_ok);
+    if (marker) {
+        if (!g_wm_lock_active || g_wm_lock_pending || g_wm_lock_degraded) {
+            g_wm_lock_active = true;
+            g_wm_lock_pending = false;
+            g_wm_lock_degraded = false;
+            g_wm_lock_pending_deadline_ms = 0;
+            set_root_ascii_prop("_PUNTA_LOCK_STATUS", "LOCKED");
+            if (g_wm_lock_epoch > 0) {
+                char ack[64];
+                snprintf(ack, sizeof(ack), "LOCKED:%lu:1", g_wm_lock_epoch);
+                set_root_ascii_prop("_PUNTA_LOCK_WM_ACK", ack);
+            }
+            dismiss_lock_warning_now();
+        }
+        return true;
+    }
+    if (g_wm_lock_active) {
+        /* If lock was only inferred from marker (no token), unlock once marker cleanly vanishes (ENOENT).
+         * If lock was engaged via MenuServer handshake (token != 0), keep latched until authenticated unlock! */
+        if (g_wm_lock_token == 0 && rt_ok && errno == ENOENT) {
+            g_wm_lock_active = false;
+            g_wm_lock_degraded = false;
+            set_root_ascii_prop("_PUNTA_LOCK_STATUS", "UNLOCKED");
+            return false;
+        }
+        return true;
+    }
+    return g_wm_lock_pending;
+}
+
+static void report_lock_delivery_failure(int err);
+
+/* Called both from handle_event() AND from puntawm main loop select() timeout
+ * so lock failure warnings expire and clear on real lock even with zero X events (P46-10 / MENU-15, P47-02 / MENU-16..17). */
+void puntawm_housekeeping_tick(void) {
+    bool rt_ok = false;
+    if (wm_lock_marker_exists(&rt_ok)) {
+        if (g_lock_warn_win != None || g_wm_lock_pending || g_wm_lock_degraded || !g_wm_lock_active) {
+            g_wm_lock_active = true;
+            g_wm_lock_pending = false;
+            g_wm_lock_degraded = false;
+            g_wm_lock_pending_deadline_ms = 0;
+            set_root_ascii_prop("_PUNTA_LOCK_STATUS", "LOCKED");
+            if (g_wm_lock_epoch > 0) {
+                char ack[64];
+                snprintf(ack, sizeof(ack), "LOCKED:%lu:1", g_wm_lock_epoch);
+                set_root_ascii_prop("_PUNTA_LOCK_WM_ACK", ack);
+            }
+            dismiss_lock_warning_now();
+        }
+        return;
+    }
+    if (g_wm_lock_pending && puntawm_now_ms() >= g_wm_lock_pending_deadline_ms) {
+        g_wm_lock_pending = false;
+        g_wm_lock_active = true;
+        g_wm_lock_degraded = true;
+        g_wm_lock_pending_deadline_ms = 0;
+        report_lock_delivery_failure(ETIMEDOUT);
+        return;
+    }
+    if (g_lock_warn_win != None && puntawm_now_ms() >= g_lock_warn_expire_ms) {
+        dismiss_lock_warning_now();
+    }
+}
+
+static void report_lock_delivery_failure(int err) {
+    fprintf(stderr, "puntawm: ERROR: Failed to publish screen lock request (errno=%d: %s) — session remains UNLOCKED\n",
+            err, strerror(err));
+    fflush(stderr);
+
+    if (!dpy || root == None) return;
+    Atom status_atom = XInternAtom(dpy, "_PUNTA_LOCK_STATUS", False);
+    if (status_atom != None) {
+        const char *val = "FAILED";
+        XChangeProperty(dpy, root, status_atom, XA_STRING, 8,
+                        PropModeReplace, (const unsigned char *)val, (int)strlen(val));
+    }
+    XBell(dpy, 100);
+
+    if (g_lock_warn_win != None) {
+        XDestroyWindow(dpy, g_lock_warn_win);
+        g_lock_warn_win = None;
+    }
+    int sw = 0, sh = 0;
+    get_live_screen_size(&sw, &sh);
+    if (sw <= 0) sw = 1024;
+    if (sh <= 0) sh = 768;
+    int ww = 420, wh = 44;
+    int wx = (sw - ww) / 2;
+    int wy = 36;
+    XSetWindowAttributes swa;
+    swa.override_redirect = True;
+    swa.background_pixel = 0xB91C1C;
+    swa.event_mask = ExposureMask | ButtonPressMask;
+    Window warn = XCreateWindow(dpy, root, wx, wy, (unsigned int)ww, (unsigned int)wh, 2,
+                                DefaultDepth(dpy, screen), InputOutput,
+                                DefaultVisual(dpy, screen),
+                                CWOverrideRedirect | CWBackPixel | CWEventMask, &swa);
+    if (warn != None) {
+        XMapRaised(dpy, warn);
+        cairo_surface_t *surf = cairo_xlib_surface_create(dpy, warn, DefaultVisual(dpy, screen), ww, wh);
+        if (surf) {
+            cairo_t *cr = cairo_create(surf);
+            if (cr) {
+                cairo_set_source_rgb(cr, 0.72, 0.11, 0.11);
+                cairo_paint(cr);
+                cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+                cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+                cairo_set_font_size(cr, 13.0);
+                cairo_move_to(cr, 18.0, 27.0);
+                cairo_show_text(cr, "Screen Lock Failed — Session is NOT locked!");
+                cairo_destroy(cr);
+            }
+            cairo_surface_destroy(surf);
+        }
+        g_lock_warn_win = warn;
+        g_lock_warn_expire_ms = puntawm_now_ms() + 4000LL;
+    }
+    XFlush(dpy);
+}
+
+static bool write_atomic_2bytes(const char *tmp, const char *dst, char ch, int *out_err) {
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd >= 0) {
-        char buf[2] = { ch, '\n' };
-        ssize_t u = write(fd, buf, 2);
-        (void)u;
-        close(fd);
-        if (rename(tmp, dst) != 0) {
-            unlink(tmp);
+    if (fd < 0) {
+        if (out_err) *out_err = errno;
+        return false;
+    }
+    char buf[2] = { ch, '\n' };
+    ssize_t wr = write(fd, buf, 2);
+    int wr_err = errno;
+    int cr = close(fd);
+    int cl_err = errno;
+    if (wr != 2) {
+        if (out_err) *out_err = wr_err ? wr_err : EIO;
+        unlink(tmp);
+        return false;
+    }
+    if (cr != 0) {
+        if (out_err) *out_err = cl_err ? cl_err : EIO;
+        unlink(tmp);
+        return false;
+    }
+    if (rename(tmp, dst) != 0) {
+        if (out_err) *out_err = errno;
+        unlink(tmp);
+        return false;
+    }
+    return true;
+}
+
+static bool enqueue_shortcut_cmd(char ch) {
+    static unsigned long seq = 0;
+    seq++;
+
+    bool lock_flag_ok = false;
+    int last_err = 0;
+
+    /* Lock requests ALSO set a dedicated atomic flag so lock can NEVER be lost or dropped */
+    if (ch == 'L') {
+        char ltmp[320], ldst[280];
+        if (punta_runtime_path(ldst, sizeof(ldst), "lock_requested")) {
+            int ln = snprintf(ltmp, sizeof(ltmp), "%s.tmp.%d.%lu", ldst, (int)getpid(), seq);
+            if (ln > 0 && ln < (int)sizeof(ltmp)) {
+                lock_flag_ok = write_atomic_2bytes(ltmp, ldst, 'L', &last_err);
+            } else {
+                last_err = ENAMETOOLONG;
+            }
+        } else {
+            last_err = ENOENT;
         }
     }
+
+    bool queue_ok = false;
+    char qdir[280];
+    if (punta_runtime_path(qdir, sizeof(qdir), "shortcut_q")) {
+        if (mkdir(qdir, 0700) == 0 || errno == EEXIST) {
+            struct timespec ts;
+            memset(&ts, 0, sizeof(ts));
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+
+            char tmp[384], dst[384];
+            int tn = snprintf(tmp, sizeof(tmp), "%s/.tmp.%d.%lu", qdir, (int)getpid(), seq);
+            int dn = snprintf(dst, sizeof(dst), "%s/%010ld_%09ld_%06lu_%d.sc",
+                              qdir, (long)ts.tv_sec, (long)ts.tv_nsec, seq, (int)getpid());
+            if (tn > 0 && tn < (int)sizeof(tmp) && dn > 0 && dn < (int)sizeof(dst)) {
+                queue_ok = write_atomic_2bytes(tmp, dst, ch, &last_err);
+            } else {
+                last_err = ENAMETOOLONG;
+            }
+        } else {
+            last_err = errno;
+        }
+    } else if (last_err == 0) {
+        last_err = ENOENT;
+    }
+
+    if (ch == 'L') {
+        if (!lock_flag_ok && !queue_ok) {
+            report_lock_delivery_failure(last_err ? last_err : EIO);
+            return false;
+        }
+        g_wm_lock_pending = true;
+        g_wm_lock_pending_deadline_ms = puntawm_now_ms() + 3000LL;
+        set_root_ascii_prop("_PUNTA_LOCK_STATUS", "REQUESTED");
+        dismiss_lock_warning_now();
+        return true;
+    }
+    return queue_ok;
 }
 
 typedef struct {
@@ -97,10 +318,8 @@ static void query_primary_monitor(int nw, int nh, int *px, int *py, int *pw, int
 }
 
 static unsigned long get_double_click_ms(void) {
-    char p[256];
-    const char *xdg = getenv("XDG_RUNTIME_DIR");
-    if (xdg && xdg[0] == '/') snprintf(p, sizeof(p), "%s/punta/double_click_ms", xdg);
-    else snprintf(p, sizeof(p), "/tmp/punta-rt-%d/double_click_ms", (int)getuid());
+    char p[280];
+    if (!punta_runtime_path(p, sizeof(p), "double_click_ms")) return 400;
     FILE *fp = fopen(p, "r");
     if (fp) {
         int ms = 0;
@@ -114,10 +333,8 @@ static unsigned long get_double_click_ms(void) {
 }
 
 static bool get_titlebar_dblclick_zoom(void) {
-    char p[256];
-    const char *xdg = getenv("XDG_RUNTIME_DIR");
-    if (xdg && xdg[0] == '/') snprintf(p, sizeof(p), "%s/punta/titlebar_dblclick", xdg);
-    else snprintf(p, sizeof(p), "/tmp/punta-rt-%d/titlebar_dblclick", (int)getuid());
+    char p[280];
+    if (!punta_runtime_path(p, sizeof(p), "titlebar_dblclick")) return false;
     FILE *fp = fopen(p, "r");
     if (fp) {
         char buf[32] = {0};
@@ -163,47 +380,43 @@ void handle_screen_resize(int nw, int nh) {
     query_primary_monitor(nw, nh, &px, &py, &pw, &ph);
     prim_x = px; prim_y = py; prim_w = pw; prim_h = ph;
     {
-        char dir[256], s_tmp[300], s_dst[280], p_tmp[300], p_dst[280];
-        const char *xdg = getenv("XDG_RUNTIME_DIR");
-        if (xdg && xdg[0] == '/') {
-            snprintf(dir, sizeof(dir), "%s/punta", xdg);
-        } else {
-            snprintf(dir, sizeof(dir), "/tmp/punta-rt-%d", (int)getuid());
-        }
-        mkdir(dir, 0700);
-        punta_runtime_path(s_dst, sizeof(s_dst), "screen_size");
-        snprintf(s_tmp, sizeof(s_tmp), "%s.tmp", s_dst);
-        FILE *sfp = fopen(s_tmp, "w");
-        if (sfp) {
-            fprintf(sfp, "%d %d\n", nw, nh);
-            fclose(sfp);
-            rename(s_tmp, s_dst);
-        }
-        punta_runtime_path(p_dst, sizeof(p_dst), "primary_screen");
-        snprintf(p_tmp, sizeof(p_tmp), "%s.tmp", p_dst);
-        FILE *pfp = fopen(p_tmp, "w");
-        if (pfp) {
-            fprintf(pfp, "%d %d %d %d\n", px, py, pw, ph);
-            fclose(pfp);
-            rename(p_tmp, p_dst);
-        }
-        char m_dst[280], m_tmp[300];
-        punta_runtime_path(m_dst, sizeof(m_dst), "monitors");
-        snprintf(m_tmp, sizeof(m_tmp), "%s.tmp", m_dst);
-        FILE *mfp = fopen(m_tmp, "w");
-        if (mfp) {
-            if (num_monitors > 0) {
-                for (int mi = 0; mi < num_monitors; mi++) {
-                    fprintf(mfp, "%d %d %d %d %d\n",
-                            monitors[mi].x, monitors[mi].y,
-                            monitors[mi].w, monitors[mi].h,
-                            monitors[mi].is_primary ? 1 : 0);
-                }
-            } else {
-                fprintf(mfp, "%d %d %d %d 1\n", px, py, pw, ph);
+        char s_tmp[320], s_dst[280], p_tmp[320], p_dst[280];
+        if (punta_runtime_path(s_dst, sizeof(s_dst), "screen_size")) {
+            snprintf(s_tmp, sizeof(s_tmp), "%s.tmp", s_dst);
+            FILE *sfp = fopen(s_tmp, "w");
+            if (sfp) {
+                fprintf(sfp, "%d %d\n", nw, nh);
+                fclose(sfp);
+                rename(s_tmp, s_dst);
             }
-            fclose(mfp);
-            rename(m_tmp, m_dst);
+        }
+        if (punta_runtime_path(p_dst, sizeof(p_dst), "primary_screen")) {
+            snprintf(p_tmp, sizeof(p_tmp), "%s.tmp", p_dst);
+            FILE *pfp = fopen(p_tmp, "w");
+            if (pfp) {
+                fprintf(pfp, "%d %d %d %d\n", px, py, pw, ph);
+                fclose(pfp);
+                rename(p_tmp, p_dst);
+            }
+        }
+        char m_dst[280], m_tmp[320];
+        if (punta_runtime_path(m_dst, sizeof(m_dst), "monitors")) {
+            snprintf(m_tmp, sizeof(m_tmp), "%s.tmp", m_dst);
+            FILE *mfp = fopen(m_tmp, "w");
+            if (mfp) {
+                if (num_monitors > 0) {
+                    for (int mi = 0; mi < num_monitors; mi++) {
+                        fprintf(mfp, "%d %d %d %d %d\n",
+                                monitors[mi].x, monitors[mi].y,
+                                monitors[mi].w, monitors[mi].h,
+                                monitors[mi].is_primary ? 1 : 0);
+                    }
+                } else {
+                    fprintf(mfp, "%d %d %d %d 1\n", px, py, pw, ph);
+                }
+                fclose(mfp);
+                rename(m_tmp, m_dst);
+            }
         }
     }
     if (desktop_win != None) {
@@ -277,6 +490,10 @@ typedef struct {
     long dir;
     int start_rx, start_ry;
     int orig_x, orig_y, orig_w, orig_h;
+    /* Immutable initial state captured at drag/resize start for Escape / cancel restore (P45-03) */
+    int init_x, init_y, init_w, init_h;
+    int init_save_x, init_save_y, init_save_w, init_save_h;
+    bool init_maximized;
     int last_rx, last_ry;
     Time last_resize_time;
     int pending_w, pending_h;
@@ -312,12 +529,27 @@ static void finish_moveresize(bool apply_commit, bool restore_orig) {
     if (!c) return;
 
     if (restore_orig) {
-        if (c->x != st.orig_x || c->y != st.orig_y) {
-            client_move(c, st.orig_x, st.orig_y);
+        c->save_x = st.init_save_x;
+        c->save_y = st.init_save_y;
+        c->save_w = st.init_save_w;
+        c->save_h = st.init_save_h;
+        if (c->x != st.init_x || c->y != st.init_y) {
+            client_move(c, st.init_x, st.init_y);
         }
-        if (st.mode != MR_CLASSIC_MOVE && (c->w != st.orig_w || c->h != st.orig_h)) {
-            client_resize(c, st.orig_w, st.orig_h);
+        if (c->w != st.init_w || c->h != st.init_h) {
+            client_resize(c, st.init_w, st.init_h);
         }
+        c->is_maximized = st.init_maximized;
+        if (net_wm_state != None) {
+            if (st.init_maximized) {
+                Atom atoms[2] = { net_wm_state_max_vert, net_wm_state_max_horz };
+                XChangeProperty(dpy, c->win, net_wm_state, XA_ATOM, 32,
+                                PropModeReplace, (unsigned char *)atoms, 2);
+            } else {
+                XDeleteProperty(dpy, c->win, net_wm_state);
+            }
+        }
+        render_frame(c);
         return;
     }
 
@@ -399,6 +631,15 @@ static bool start_moveresize(MoveResizeMode mode, Client *c, long dir,
     mr_state.orig_y = c->y;
     mr_state.orig_w = c->w;
     mr_state.orig_h = c->h;
+    mr_state.init_x = c->x;
+    mr_state.init_y = c->y;
+    mr_state.init_w = c->w;
+    mr_state.init_h = c->h;
+    mr_state.init_save_x = c->save_x;
+    mr_state.init_save_y = c->save_y;
+    mr_state.init_save_w = c->save_w;
+    mr_state.init_save_h = c->save_h;
+    mr_state.init_maximized = c->is_maximized;
     mr_state.last_rx = start_rx;
     mr_state.last_ry = start_ry;
     mr_state.last_resize_time = 0;
@@ -563,7 +804,69 @@ static void handle_interactive_resize(Client *c, int start_x, int start_y, unsig
     start_moveresize(MR_CLASSIC_RESIZE, c, 4, start_x, start_y, btn);
 }
 
+static void puntawm_handle_lock_cmd(long op, unsigned long epoch, bool sender_marker_ok, unsigned long token) {
+    if (op == 1) {
+        /* ENGAGE */
+        g_wm_lock_active = true;
+        g_wm_lock_pending = false;
+        g_wm_lock_pending_deadline_ms = 0;
+        g_wm_lock_epoch = epoch;
+        if (token != 0) g_wm_lock_token = token;
+        if (alttab_state.active) finish_alttab(false);
+        if (mr_state.mode != MR_NONE) finish_moveresize(false, false);
+
+        bool wm_rt_ok = false;
+        bool wm_marker_ok = sender_marker_ok && wm_lock_marker_exists(&wm_rt_ok);
+        char ack[64];
+        if (wm_marker_ok) {
+            g_wm_lock_degraded = false;
+            set_root_ascii_prop("_PUNTA_LOCK_STATUS", "LOCKED");
+            snprintf(ack, sizeof(ack), "LOCKED:%lu:1", epoch);
+            set_root_ascii_prop("_PUNTA_LOCK_WM_ACK", ack);
+            dismiss_lock_warning_now();
+        } else {
+            g_wm_lock_degraded = true;
+            set_root_ascii_prop("_PUNTA_LOCK_STATUS", "DEGRADED");
+            snprintf(ack, sizeof(ack), "DEGRADED:%lu:0", epoch);
+            set_root_ascii_prop("_PUNTA_LOCK_WM_ACK", ack);
+        }
+        XFlush(dpy);
+    } else if (op == 0) {
+        /* RELEASE: require matching token (if one was latched) AND marker absent */
+        if (g_wm_lock_token != 0 && token != g_wm_lock_token) {
+            char ack[64];
+            snprintf(ack, sizeof(ack), "DENIED:%lu", epoch);
+            set_root_ascii_prop("_PUNTA_LOCK_WM_ACK", ack);
+            XFlush(dpy);
+            return;
+        }
+        bool rt_ok = false;
+        if (wm_lock_marker_exists(&rt_ok)) {
+            char ack[64];
+            snprintf(ack, sizeof(ack), "LOCKED:%lu:1", epoch);
+            set_root_ascii_prop("_PUNTA_LOCK_WM_ACK", ack);
+            XFlush(dpy);
+            return;
+        }
+        g_wm_lock_active = false;
+        g_wm_lock_pending = false;
+        g_wm_lock_degraded = false;
+        g_wm_lock_pending_deadline_ms = 0;
+        g_wm_lock_epoch = epoch;
+        g_wm_lock_token = 0;
+        set_root_ascii_prop("_PUNTA_LOCK_STATUS", "UNLOCKED");
+        {
+            char ack[64];
+            snprintf(ack, sizeof(ack), "UNLOCKED:%lu", epoch);
+            set_root_ascii_prop("_PUNTA_LOCK_WM_ACK", ack);
+        }
+        dismiss_lock_warning_now();
+        XFlush(dpy);
+    }
+}
+
 void handle_event(XEvent *ev) {
+    puntawm_housekeeping_tick();
     if (randr_event_base >= 0 &&
         (ev->type == randr_event_base + RRScreenChangeNotify ||
          ev->type == randr_event_base + RRNotify)) {
@@ -665,7 +968,12 @@ void handle_event(XEvent *ev) {
                     if (dir == 4 || dir == 5 || dir == 6) { nh = mr_state.orig_h + dy; }
                     if (nw < 200) { if (nx != mr_state.orig_x) nx -= (200 - nw); nw = 200; }
                     if (nh < 120) { if (ny != mr_state.orig_y) ny -= (120 - nh); nh = 120; }
-                    c->is_maximized = false;
+                    if (c->is_maximized) {
+                        c->is_maximized = false;
+                        if (net_wm_state != None) {
+                            XDeleteProperty(dpy, c->win, net_wm_state);
+                        }
+                    }
                     if (nx != c->x || ny != c->y) client_move(c, nx, ny);
                     client_resize(c, nw, nh);
                 }
@@ -901,29 +1209,45 @@ void handle_event(XEvent *ev) {
         }
 
         case ClientMessage: {
+            Atom lock_cmd_atom = XInternAtom(dpy, "_PUNTA_LOCK_CMD", False);
+            if (lock_cmd_atom != None && ev->xclient.message_type == lock_cmd_atom) {
+                puntawm_handle_lock_cmd(ev->xclient.data.l[0],
+                                        (unsigned long)ev->xclient.data.l[1],
+                                        (ev->xclient.data.l[2] != 0),
+                                        (unsigned long)ev->xclient.data.l[3]);
+                break;
+            }
+            bool locked_now = puntawm_is_session_locked();
             Atom wm_change_state = XInternAtom(dpy, "WM_CHANGE_STATE", False);
             if (ev->xclient.message_type == net_active_window) {
                 Window w = ev->xclient.window;
                 Client *c = client_from_window(w);
                 if (c) {
-                    XMapWindow(dpy, c->frame);
-                    XMapWindow(dpy, c->win);
-                    client_focus(c);
-                } else if (w != None && w == desktop_win) {
-                    client_focus(NULL);
-                    XLowerWindow(dpy, desktop_win);
-                    if (net_active_window) {
-                        XChangeProperty(dpy, root, net_active_window, XA_WINDOW, 32,
-                                        PropModeReplace, (unsigned char *)&desktop_win, 1);
+                    if (!locked_now) {
+                        XMapWindow(dpy, c->frame);
+                        XMapWindow(dpy, c->win);
+                        client_focus(c);
                     }
-                    XSetInputFocus(dpy, desktop_win, RevertToPointerRoot, CurrentTime);
+                } else if (w != None && w == desktop_win) {
+                    if (!locked_now) {
+                        client_focus(NULL);
+                        XLowerWindow(dpy, desktop_win);
+                        if (net_active_window) {
+                            XChangeProperty(dpy, root, net_active_window, XA_WINDOW, 32,
+                                            PropModeReplace, (unsigned char *)&desktop_win, 1);
+                        }
+                        XSetInputFocus(dpy, desktop_win, RevertToPointerRoot, CurrentTime);
+                    }
                 } else if (w != None && w != root) {
-                    /* Çerçevesiz GNUstep pencerelerine (PuntaBar, PuntaDock vb.) odak ver */
+                    /* Çerçevesiz GNUstep pencerelerine (PuntaBar, PuntaDock, LockWin vb.) odak ver */
                     XWindowAttributes wa;
                     if (XGetWindowAttributes(dpy, w, &wa) && wa.map_state == IsViewable) {
                         XSetInputFocus(dpy, w, RevertToPointerRoot, CurrentTime);
                     }
                 }
+            } else if (locked_now) {
+                /* Block desktop switching, moveresize, maximize/fullscreen and iconify while locked */
+                break;
             } else if (ev->xclient.message_type == net_wm_state) {
                 Client *c = client_from_window(ev->xclient.window);
                 if (c) {
@@ -988,15 +1312,17 @@ void handle_event(XEvent *ev) {
         }
 
         case KeyPress: {
-            char lpath[256];
-            punta_runtime_path(lpath, sizeof(lpath), "screen_locked");
-            if (access(lpath, F_OK) == 0) {
-                if (alttab_state.active) finish_alttab(false);
-                if (mr_state.mode != MR_NONE) finish_moveresize(false, false);
-                break;
-            }
             KeySym ks = XLookupKeysym(&ev->xkey, 0);
             unsigned int mods = ev->xkey.state & (ShiftMask | ControlMask | Mod1Mask | Mod4Mask);
+            if (puntawm_is_session_locked()) {
+                if (alttab_state.active) finish_alttab(false);
+                if (mr_state.mode != MR_NONE) finish_moveresize(false, false);
+                /* Only permit Ctrl+Alt+L re-poke while lock is pending/degraded so MenuServer can always be re-triggered */
+                if ((g_wm_lock_degraded || g_wm_lock_pending) && (mods & ControlMask) && (mods & Mod1Mask) && (ks == XK_l || ks == XK_L)) {
+                    enqueue_shortcut_cmd('L');
+                }
+                break;
+            }
 
             /* Priority 1: Screen lock MUST work even during active drag, resize, or Alt+Tab */
             if ((mods & ControlMask) && (mods & Mod1Mask) && (ks == XK_l || ks == XK_L)) {

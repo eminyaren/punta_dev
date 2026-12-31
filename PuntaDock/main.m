@@ -785,9 +785,8 @@ static DockItem *puntaDockItemFromSender(id obj)
         puntaResolveVerifiedAppPid(pName, YES, &rejects);
         if (rejects) return NSDragOperationNone;
     }
-    if (srcMask & NSDragOperationCopy) return NSDragOperationCopy;
-    if (srcMask & NSDragOperationGeneric) return NSDragOperationGeneric;
-    if (srcMask & NSDragOperationLink) return NSDragOperationLink;
+    /* Non-trash app icon drops are always non-destructive Copy (never move/delete source on pending) */
+    if (srcMask & (NSDragOperationCopy | NSDragOperationGeneric | NSDragOperationLink)) return NSDragOperationCopy;
     return NSDragOperationNone;
 }
 
@@ -858,48 +857,11 @@ static DockItem *puntaDockItemFromSender(id obj)
         return NO;
     }
 
-    /* Uygulama çalışıyorsa yalnızca tek doğrulanmış canlı PID'ye teslim et ve alıcı onayını bekle */
-    if ([item isRunning] && pName && [pName length] > 0) {
-        BOOL rejects = NO;
-        pid_t targetPid = puntaResolveVerifiedAppPid(pName, YES, &rejects);
-        if (rejects || targetPid <= 0) return NO;
-        return puntaDeliverFilesToRunningPid(targetPid, files);
-    }
-
-    /* Uygulama çalışmıyorsa okunabilir dosyaları doğrula, başlat ve kısmi hatayı bildir */
+    /* Unified Finder + Dock delivery path (P45-08 / P46-05 / DND-20..21, DND-24..25).
+     * Return YES for both Completed and Pending because Dock owns tracking & single terminal notification. */
     NSString *launchTarget = (target && [target length] > 0) ? target : pName;
-    if (!launchTarget || [launchTarget length] == 0 || !puntaAppSupportsFileDrops(launchTarget)) return NO;
-    NSFileManager *fm = [NSFileManager defaultManager];
-    if (![fm isExecutableFileAtPath: @"/usr/bin/openapp"]) return NO;
-
-    NSMutableArray *validFiles = [NSMutableArray array];
-    NSMutableArray *failedFiles = [NSMutableArray array];
-    NSUInteger fi;
-    for (fi = 0; fi < [files count]; fi++) {
-        NSString *fp = [files objectAtIndex: fi];
-        if (fp && [fm isReadableFileAtPath: fp]) {
-            [validFiles addObject: fp];
-        } else {
-            [failedFiles addObject: (fp ? [fp lastPathComponent] : @"?")];
-        }
-    }
-    if ([validFiles count] == 0) return NO;
-
-    NSMutableArray *args = [NSMutableArray arrayWithObject: launchTarget];
-    [args addObjectsFromArray: validFiles];
-    BOOL launched = NO;
-    @try {
-        NSTask *t = [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp" arguments: args];
-        launched = (t != nil);
-    } @catch (NSException *ex) {
-        launched = NO;
-    }
-    if (!launched) return NO;
-    if ([failedFiles count] > 0) {
-        puntaReportPartialDropFailure([validFiles count], [files count], failedFiles);
-        return NO;
-    }
-    return YES;
+    PuntaDropOutcome dropOut = puntaDeliverDropToApp(launchTarget, pName, files);
+    return (dropOut == PuntaDropCompleted || dropOut == PuntaDropPending);
 }
 
 - (void) mouseUp: (NSEvent *)event
@@ -1431,7 +1393,10 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
 
     /* Masaüstünden ve Finder'dan sürükle-bırak için Çöp Kutusu & tüm Dock ikon koordinatlarını kaydet */
     NSString *rtDir = puntaRuntimeDir();
-    if ([dockItems count] > 0) {
+    if (rtDir && [dockItems count] > 0) {
+        NSRect dockCocoaRect = NSMakeRect(dockX, dockY, dockW, dockH);
+        NSRect dockX11Rect = puntaCocoaRectToX11Root(dockCocoaRect);
+
         CGFloat tx = dockX + DOCK_PADDING_X + ([dockItems count] - 1) * itemW;
         NSString *trect = [NSString stringWithFormat: @"%.1f %.1f %.1f %.1f", tx, dockY, itemW, dockH];
         NSString *tpath = [rtDir stringByAppendingPathComponent: @"trash_rect"];
@@ -1441,17 +1406,26 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
         NSString *dpath = [rtDir stringByAppendingPathComponent: @"dock_rect"];
         [drect writeToFile: dpath atomically: YES encoding: NSUTF8StringEncoding error: nil];
 
+        NSString *dxrect = [NSString stringWithFormat: @"%.1f %.1f %.1f %.1f",
+                            dockX11Rect.origin.x, dockX11Rect.origin.y,
+                            dockX11Rect.size.width, dockX11Rect.size.height];
+        NSString *dxpath = [rtDir stringByAppendingPathComponent: @"dock_x11_rect"];
+        [dxrect writeToFile: dxpath atomically: YES encoding: NSUTF8StringEncoding error: nil];
+
         NSMutableArray *exportItems = [NSMutableArray arrayWithCapacity: [dockItems count]];
         NSUInteger di;
         for (di = 0; di < [dockItems count]; di++) {
             DockItem *dit = [dockItems objectAtIndex: di];
             CGFloat ix = dockX + DOCK_PADDING_X + di * itemW;
+            NSRect ix11 = puntaCocoaRectToX11Root(NSMakeRect(ix, dockY, itemW, dockH));
             BOOL isTr = [[dit procName] isEqualToString: @"PuntaTrash"];
             [exportItems addObject: [NSDictionary dictionaryWithObjectsAndKeys:
                 [NSNumber numberWithDouble: ix], @"x",
                 [NSNumber numberWithDouble: dockY], @"y",
                 [NSNumber numberWithDouble: itemW], @"w",
                 [NSNumber numberWithDouble: dockH], @"h",
+                [NSNumber numberWithDouble: ix11.origin.x], @"x11x",
+                [NSNumber numberWithDouble: ix11.origin.y], @"x11y",
                 ([dit appName] ?: @""), @"appName",
                 ([dit procName] ?: @""), @"procName",
                 [NSNumber numberWithBool: isTr], @"isTrash",
@@ -1462,11 +1436,13 @@ static NSImage *loadUncachedBitmapIcon(NSString *appPath, NSWorkspace *ws)
     }
 
     /* puntawm tam ekran (Zoom) için güncel Dock alt payını yaz */
-    BOOL autoHide = [[NSUserDefaults standardUserDefaults] boolForKey: @"DockAutoHide"];
-    int reserveH = autoHide ? 6 : (int)(dockH + DOCK_MARGIN_Y + 4.0);
-    NSString *rpath = [rtDir stringByAppendingPathComponent: @"dock_reserve"];
-    [[NSString stringWithFormat: @"%d", reserveH]
-        writeToFile: rpath atomically: YES encoding: NSUTF8StringEncoding error: nil];
+    if (rtDir) {
+        BOOL autoHide = [[NSUserDefaults standardUserDefaults] boolForKey: @"DockAutoHide"];
+        int reserveH = autoHide ? 6 : (int)(dockH + DOCK_MARGIN_Y + 4.0);
+        NSString *rpath = [rtDir stringByAppendingPathComponent: @"dock_reserve"];
+        [[NSString stringWithFormat: @"%d", reserveH]
+            writeToFile: rpath atomically: YES encoding: NSUTF8StringEncoding error: nil];
+    }
 }
 
 - (void) onPickIconSize: (id)sender

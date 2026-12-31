@@ -154,8 +154,10 @@
     NSString *cmd = [NSString stringWithFormat:
         @"defaults write NSGlobalDomain PuntaDoubleClickMs -int %d >/dev/null 2>&1", ms];
     system([cmd UTF8String]);
-    NSString *rtPath = [puntaRuntimeDir() stringByAppendingPathComponent: @"double_click_ms"];
-    [[NSString stringWithFormat: @"%d\n", ms] writeToFile: rtPath atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+    NSString *rtPath = puntaRuntimePath(@"double_click_ms");
+    if (rtPath) {
+        [[NSString stringWithFormat: @"%d\n", ms] writeToFile: rtPath atomically: YES encoding: NSUTF8StringEncoding error: NULL];
+    }
 }
 
 - (void) onPrimaryChanged: (id)sender

@@ -968,4 +968,13 @@
   "OpenWithChooseFmt" = "\"%@\" dosyasını açmak için bir uygulama seçin:";
   "AlwaysOpenExtFmt" = ".%@ dosyalarını her zaman bu uygulama ile aç";
   "RememberNoExt" = "Uzantısız dosyalar için hatırla";
+  "PrivateContextErrorTitle" = "Gizli Oturum Başlatılamadı";
+  "PrivateContextErrorMsg" = "Yalıtılmış gizli tarama bağlamı oluşturulamadı. Gizliliğiniz için normal profil kullanılmadı. Yeniden denemek için Yenile düğmesine tıklayın.";
+  "OpeningInAppFmt" = "%@ içinde açılıyor...";
+  "OpenedInAppFmt" = "%@ içinde açıldı.";
+  "DisplayInactiveTag" = "  [Kapalı]";
+  "DisplayInactivePrimaryMsg" = "Bu ekranı birincil yapmadan önce bir çözünürlük seçip Uygula ile etkinleştirin.";
+  "DisplayMirrorNeedsTwoActiveMsg" = "Yansıtma için en az iki etkin ekran gerekir. Önce kapalı ekranı Uygula ile etkinleştirin.";
+  "PlayerIPCError" = "Medya oynatıcı başlatılamadı: çalışma zamanı IPC soket yolu kullanılamıyor veya çok uzun.";
+  "LockStateDegradedMsg" = "Uyarı: kilit durumu tam olarak eşleştirilemedi. Sorun çözülene kadar ekranı kilitli tutun.";
 }

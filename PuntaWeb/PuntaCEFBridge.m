@@ -349,41 +349,193 @@ typedef enum {
 static volatile int gCefRunState = PUNTA_CEF_STATE_UNINIT;
 static volatile int gCefLiveClients = 0;
 static volatile int gCefLiveBrowsers = 0;
+static volatile int gCefLiveReqCtxHandlers = 0;
+static volatile unsigned long gCefCreateAttemptSeq = 0;
 static pthread_mutex_t gCefPopupsLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t gCefRchTraceLock = PTHREAD_MUTEX_INITIALIZER;
 static NSMutableArray *gCefOpenPopups = nil;
+static NSMutableArray *gCefOpenBrowsers = nil;
+static NSString *gCefShutdownDiag = nil;
+
+typedef struct PuntaCefRchTraceEntry {
+    void *addr;
+    int kind; /* 1=base, 2=shared */
+    int cefAdds;
+    int cefRels;
+    int localRels;
+    int wrapConsumed;
+    int freeCount;
+} PuntaCefRchTraceEntry;
+
+static PuntaCefRchTraceEntry gCefRchTrace[128];
+static unsigned int gCefRchTraceNext = 0;
+
+typedef struct PuntaCefReqCtxHandler {
+    cef_request_context_handler_t handler;
+    volatile int refcount;
+    volatile int cefAddsSeen;
+    volatile int cefRelsSeen;
+    int traceSlot;
+    int kind;
+} PuntaCefReqCtxHandler;
+
+static void puntaRchDestroyIfZero(PuntaCefReqCtxHandler *h, BOOL fromLocal)
+{
+    pthread_mutex_lock(&gCefRchTraceLock);
+    if (h->traceSlot >= 0 && h->traceSlot < 128 && gCefRchTrace[h->traceSlot].addr == h) {
+        if (fromLocal) gCefRchTrace[h->traceSlot].localRels++;
+        else gCefRchTrace[h->traceSlot].cefRels++;
+    }
+    pthread_mutex_unlock(&gCefRchTraceLock);
+
+    if (__sync_sub_and_fetch(&h->refcount, 1) == 0) {
+        pthread_mutex_lock(&gCefRchTraceLock);
+        if (h->traceSlot >= 0 && h->traceSlot < 128 && gCefRchTrace[h->traceSlot].addr == h) {
+            gCefRchTrace[h->traceSlot].freeCount++;
+        }
+        pthread_mutex_unlock(&gCefRchTraceLock);
+        free(h);
+        __sync_sub_and_fetch(&gCefLiveReqCtxHandlers, 1);
+    }
+}
+
+static void CEF_CALLBACK rch_add_ref(cef_base_ref_counted_t *base)
+{
+    PuntaCefReqCtxHandler *h = (PuntaCefReqCtxHandler *)base;
+    __sync_add_and_fetch(&h->cefAddsSeen, 1);
+    __sync_add_and_fetch(&h->refcount, 1);
+    pthread_mutex_lock(&gCefRchTraceLock);
+    if (h->traceSlot >= 0 && h->traceSlot < 128 && gCefRchTrace[h->traceSlot].addr == h) {
+        gCefRchTrace[h->traceSlot].cefAdds++;
+    }
+    pthread_mutex_unlock(&gCefRchTraceLock);
+}
+static int CEF_CALLBACK rch_release(cef_base_ref_counted_t *base)
+{
+    PuntaCefReqCtxHandler *h = (PuntaCefReqCtxHandler *)base;
+    __sync_add_and_fetch(&h->cefRelsSeen, 1);
+    int prev = __sync_fetch_and_add(&h->refcount, 0);
+    puntaRchDestroyIfZero(h, NO);
+    return (prev == 1) ? 1 : 0;
+}
+static int CEF_CALLBACK rch_has_one(cef_base_ref_counted_t *base)
+{
+    return (__sync_fetch_and_add(&((PuntaCefReqCtxHandler *)base)->refcount, 0) == 1) ? 1 : 0;
+}
+static int CEF_CALLBACK rch_has_any(cef_base_ref_counted_t *base)
+{
+    return (__sync_fetch_and_add(&((PuntaCefReqCtxHandler *)base)->refcount, 0) > 0) ? 1 : 0;
+}
+
+static void puntaRchLocalRelease(PuntaCefReqCtxHandler *h)
+{
+    if (!h) return;
+    puntaRchDestroyIfZero(h, YES);
+}
+
+static PuntaCefReqCtxHandler *puntaCreateReqCtxHandler(int kind)
+{
+    PuntaCefReqCtxHandler *h = (PuntaCefReqCtxHandler *)calloc(1, sizeof(PuntaCefReqCtxHandler));
+    if (!h) return NULL;
+    /* Start with refcount==2: 1 transferred ref for CEF + 1 local observer ref (P47-08 / WEB-26..27) */
+    h->refcount = 2;
+    h->kind = kind;
+    h->traceSlot = -1;
+    pthread_mutex_lock(&gCefRchTraceLock);
+    int slot = (int)(gCefRchTraceNext % 128U);
+    gCefRchTraceNext++;
+    memset(&gCefRchTrace[slot], 0, sizeof(gCefRchTrace[slot]));
+    gCefRchTrace[slot].addr = h;
+    gCefRchTrace[slot].kind = kind;
+    h->traceSlot = slot;
+    pthread_mutex_unlock(&gCefRchTraceLock);
+    __sync_add_and_fetch(&gCefLiveReqCtxHandlers, 1);
+    h->handler.base.size = sizeof(cef_request_context_handler_t);
+    h->handler.base.add_ref = rch_add_ref;
+    h->handler.base.release = rch_release;
+    h->handler.base.has_one_ref = rch_has_one;
+    h->handler.base.has_at_least_one_ref = rch_has_any;
+    return h;
+}
+
+static BOOL puntaFinalizeReqCtxHandlerTransfer(PuntaCefReqCtxHandler *h)
+{
+    if (!h) return NO;
+    /* Single atomic monotonic check: CefCToCppRefCounted::Wrap releases the transferred param ref
+     * on BOTH success and post-wrap failure (cefRelsSeen >= 1), and leaves it 0 on early reject. */
+    BOOL hConsumed = (__sync_fetch_and_add(&h->cefRelsSeen, 0) > 0);
+    pthread_mutex_lock(&gCefRchTraceLock);
+    if (h->traceSlot >= 0 && h->traceSlot < 128 && gCefRchTrace[h->traceSlot].addr == h) {
+        gCefRchTrace[h->traceSlot].wrapConsumed = hConsumed ? 1 : 0;
+    }
+    pthread_mutex_unlock(&gCefRchTraceLock);
+    if (!hConsumed) {
+        puntaRchLocalRelease(h);
+    }
+    puntaRchLocalRelease(h);
+    return hConsumed;
+}
+
+NSString *puntaCEFHandlerRefTraceSummary(void)
+{
+    NSMutableString *s = [NSMutableString stringWithFormat: @"live=%d ",
+                          __sync_fetch_and_add(&gCefLiveReqCtxHandlers, 0)];
+    pthread_mutex_lock(&gCefRchTraceLock);
+    int i;
+    for (i = 0; i < 128; i++) {
+        if (!gCefRchTrace[i].addr) continue;
+        [s appendFormat: @"[k=%d a=%d r=%d l=%d w=%d f=%d] ",
+         gCefRchTrace[i].kind, gCefRchTrace[i].cefAdds, gCefRchTrace[i].cefRels,
+         gCefRchTrace[i].localRels, gCefRchTrace[i].wrapConsumed, gCefRchTrace[i].freeCount];
+    }
+    pthread_mutex_unlock(&gCefRchTraceLock);
+    return s;
+}
+
+static void puntaCefCloseBrowserArrayLockedSnap(NSArray *snap)
+{
+    if (!snap) return;
+    NSUInteger i;
+    for (i = 0; i < [snap count]; i++) {
+        cef_browser_t *br = (cef_browser_t *)[[snap objectAtIndex: i] pointerValue];
+        if (br) {
+            cef_browser_host_t *host = br->get_host(br);
+            if (host) {
+                host->close_browser(host, 1);
+                host->base.release(&host->base);
+            }
+            br->base.release(&br->base);
+        }
+    }
+}
 
 static void puntaCefCloseAllPopups(void)
 {
-    NSArray *snap = nil;
+    NSMutableArray *snap = [NSMutableArray array];
     pthread_mutex_lock(&gCefPopupsLock);
-    if (gCefOpenPopups && [gCefOpenPopups count] > 0) {
-        NSMutableArray *tmp = [NSMutableArray arrayWithCapacity: [gCefOpenPopups count]];
-        NSUInteger i;
+    NSUInteger i;
+    if (gCefOpenPopups) {
         for (i = 0; i < [gCefOpenPopups count]; i++) {
             cef_browser_t *br = (cef_browser_t *)[[gCefOpenPopups objectAtIndex: i] pointerValue];
             if (br) {
                 br->base.add_ref(&br->base);
-                [tmp addObject: [NSValue valueWithPointer: br]];
+                [snap addObject: [NSValue valueWithPointer: br]];
             }
         }
-        snap = tmp;
+    }
+    if (gCefOpenBrowsers) {
+        for (i = 0; i < [gCefOpenBrowsers count]; i++) {
+            cef_browser_t *br = (cef_browser_t *)[[gCefOpenBrowsers objectAtIndex: i] pointerValue];
+            if (br) {
+                br->base.add_ref(&br->base);
+                [snap addObject: [NSValue valueWithPointer: br]];
+            }
+        }
     }
     pthread_mutex_unlock(&gCefPopupsLock);
 
-    if (snap) {
-        NSUInteger i;
-        for (i = 0; i < [snap count]; i++) {
-            cef_browser_t *br = (cef_browser_t *)[[snap objectAtIndex: i] pointerValue];
-            if (br) {
-                cef_browser_host_t *host = br->get_host(br);
-                if (host) {
-                    host->close_browser(host, 1);
-                    host->base.release(&host->base);
-                }
-                br->base.release(&br->base);
-            }
-        }
-    }
+    /* CEF close_browser calls MUST stay outside gCefPopupsLock (P45-06) */
+    puntaCefCloseBrowserArrayLockedSnap(snap);
 }
 
 @interface PuntaCefPumpHelper : NSObject
@@ -392,9 +544,36 @@ static void puntaCefCloseAllPopups(void)
 - (void) releaseObjOnMain: (id)obj;
 - (void) addDownloadEntryDict: (NSDictionary *)info;
 - (void) updateDownloadEntryDict: (NSDictionary *)info;
+- (void) finalizeShutdownIfReady;
 @end
 
+static PuntaCefPumpHelper *gCefPumpHelper = nil;
+
+static void puntaCefOnCounterDecremented(void)
+{
+    if (__sync_fetch_and_add(&gCefRunState, 0) != PUNTA_CEF_STATE_CLOSING) return;
+    if (__sync_fetch_and_add(&gCefLiveClients, 0) == 0 &&
+        __sync_fetch_and_add(&gCefLiveBrowsers, 0) == 0 &&
+        gCefPumpHelper) {
+        [gCefPumpHelper performSelectorOnMainThread: @selector(finalizeShutdownIfReady)
+                                         withObject: nil
+                                      waitUntilDone: NO];
+    }
+}
+
 @implementation PuntaCefPumpHelper
+
+- (void) finalizeShutdownIfReady
+{
+    if (__sync_fetch_and_add(&gCefLiveClients, 0) > 0 ||
+        __sync_fetch_and_add(&gCefLiveBrowsers, 0) > 0) {
+        return;
+    }
+    if (__sync_bool_compare_and_swap(&gCefRunState, PUNTA_CEF_STATE_CLOSING, PUNTA_CEF_STATE_SHUTDOWN)) {
+        gCefInitialized = NO;
+        cef_shutdown();
+    }
+}
 
 - (void) destroyContainerNum: (NSNumber *)num
 {
@@ -490,8 +669,6 @@ static void puntaCefCloseAllPopups(void)
     puntaCEFNotifyDownloadsChanged();
 }
 @end
-
-static PuntaCefPumpHelper *gCefPumpHelper = nil;
 
 static cef_browser_process_handler_t gCefBPH;
 static cef_app_t gCefApp;
@@ -604,17 +781,33 @@ void puntaCEFDoMessageLoopWork(void)
     /* No-op when multi_threaded_message_loop = 1 */
 }
 
-void puntaCEFShutdown(void)
+NSString *puntaCEFShutdownDiagnostic(void)
+{
+    return gCefShutdownDiag ? gCefShutdownDiag : @"ok";
+}
+
+BOOL puntaCEFShutdown(void)
 {
     int st = __sync_fetch_and_add(&gCefRunState, 0);
-    if (st == PUNTA_CEF_STATE_UNINIT || st == PUNTA_CEF_STATE_SHUTDOWN) return;
+    if (st == PUNTA_CEF_STATE_UNINIT || st == PUNTA_CEF_STATE_SHUTDOWN) return YES;
 
+    BOOL enteredClosing = NO;
+    /* Transition RUNNING -> CLOSING while holding gCefPopupsLock so pop_on_after_created /
+     * ls_on_after_created cannot register a browser after snapshot begins (P45-06 / WEB-19). */
+    pthread_mutex_lock(&gCefPopupsLock);
     if (__sync_bool_compare_and_swap(&gCefRunState, PUNTA_CEF_STATE_RUNNING, PUNTA_CEF_STATE_CLOSING)) {
+        enteredClosing = YES;
+    }
+    pthread_mutex_unlock(&gCefPopupsLock);
+
+    if (enteredClosing) {
         if (gCefIncognitoCtx) {
             gCefIncognitoCtx->base.base.release(&gCefIncognitoCtx->base.base);
             gCefIncognitoCtx = NULL;
         }
         puntaCEFCancelAllDownloads();
+        puntaCefCloseAllPopups();
+    } else {
         puntaCefCloseAllPopups();
     }
 
@@ -637,16 +830,27 @@ void puntaCEFShutdown(void)
     int remClients = __sync_fetch_and_add(&gCefLiveClients, 0);
     int remBrowsers = __sync_fetch_and_add(&gCefLiveBrowsers, 0);
     if (remClients > 0 || remBrowsers > 0) {
-        /* Stay in PUNTA_CEF_STATE_CLOSING so a follow-up call can finish cef_shutdown() once counts reach 0 */
-        NSLog(@"PuntaWeb CEF: shutdown wait ended with clients=%d browsers=%d; keeping CLOSING state",
-              remClients, remBrowsers);
-        return;
+        NSUInteger remPopups = 0, remTabs = 0;
+        pthread_mutex_lock(&gCefPopupsLock);
+        remPopups = gCefOpenPopups ? [gCefOpenPopups count] : 0;
+        remTabs = gCefOpenBrowsers ? [gCefOpenBrowsers count] : 0;
+        pthread_mutex_unlock(&gCefPopupsLock);
+        int remRch = __sync_fetch_and_add(&gCefLiveReqCtxHandlers, 0);
+        RELEASE(gCefShutdownDiag);
+        gCefShutdownDiag = [[NSString stringWithFormat:
+            @"incomplete shutdown: liveClients=%d liveBrowsers=%d trackedPopups=%lu trackedTabs=%lu liveReqCtxHandlers=%d",
+            remClients, remBrowsers, (unsigned long)remPopups, (unsigned long)remTabs, remRch] retain];
+        NSLog(@"PuntaWeb CEF: ERROR: %@", gCefShutdownDiag);
+        fprintf(stderr, "PuntaWeb CEF: ERROR: %s\n", [gCefShutdownDiag UTF8String]);
+        fflush(stderr);
+        return NO;
     }
 
     if (__sync_bool_compare_and_swap(&gCefRunState, PUNTA_CEF_STATE_CLOSING, PUNTA_CEF_STATE_SHUTDOWN)) {
         gCefInitialized = NO;
         cef_shutdown();
     }
+    return (__sync_fetch_and_add(&gCefRunState, 0) == PUNTA_CEF_STATE_SHUTDOWN);
 }
 
 void puntaCEFClearBrowsingData(void)
@@ -670,6 +874,7 @@ typedef struct PuntaCefClient {
     cef_find_handler_t find;
     cef_download_handler_t download;
     volatile int refcount;
+    volatile int cefAddsSeen;
     volatile int cefRelsSeen;
     pthread_mutex_t viewLock;
     PuntaWebView *view; /* non-owning; guarded by viewLock, cleared in shutdown/dealloc */
@@ -696,15 +901,8 @@ static void pccDispatchToView(PuntaCefClient *pc, SEL sel, id arg)
     }
 }
 
-static void CEF_CALLBACK pcc_add_ref(cef_base_ref_counted_t *base)
+static int puntaPccDestroyIfZero(PuntaCefClient *c)
 {
-    PuntaCefClient *c = (PuntaCefClient *)base;
-    __sync_add_and_fetch(&c->refcount, 1);
-}
-static int CEF_CALLBACK pcc_release(cef_base_ref_counted_t *base)
-{
-    PuntaCefClient *c = (PuntaCefClient *)base;
-    __sync_add_and_fetch(&c->cefRelsSeen, 1);
     if (__sync_sub_and_fetch(&c->refcount, 1) == 0) {
         pthread_mutex_lock(&c->viewLock);
         unsigned long cw = c->pendingDestroyContainer;
@@ -716,9 +914,33 @@ static int CEF_CALLBACK pcc_release(cef_base_ref_counted_t *base)
         pthread_mutex_destroy(&c->viewLock);
         free(c);
         __sync_sub_and_fetch(&gCefLiveClients, 1);
+        puntaCefOnCounterDecremented();
         return 1;
     }
     return 0;
+}
+
+static void puntaPccLocalAddRef(PuntaCefClient *c)
+{
+    if (c) __sync_add_and_fetch(&c->refcount, 1);
+}
+
+static int puntaPccLocalRelease(PuntaCefClient *c)
+{
+    return c ? puntaPccDestroyIfZero(c) : 0;
+}
+
+static void CEF_CALLBACK pcc_add_ref(cef_base_ref_counted_t *base)
+{
+    PuntaCefClient *c = (PuntaCefClient *)base;
+    __sync_add_and_fetch(&c->cefAddsSeen, 1);
+    __sync_add_and_fetch(&c->refcount, 1);
+}
+static int CEF_CALLBACK pcc_release(cef_base_ref_counted_t *base)
+{
+    PuntaCefClient *c = (PuntaCefClient *)base;
+    __sync_add_and_fetch(&c->cefRelsSeen, 1);
+    return puntaPccDestroyIfZero(c);
 }
 static int CEF_CALLBACK pcc_has_one_ref(cef_base_ref_counted_t *base)
 {
@@ -780,6 +1002,7 @@ static int CEF_CALLBACK pop_release(cef_base_ref_counted_t *base)
     if (__sync_sub_and_fetch(&c->refcount, 1) == 0) {
         free(c);
         __sync_sub_and_fetch(&gCefLiveClients, 1);
+        puntaCefOnCounterDecremented();
         return 1;
     }
     return 0;
@@ -854,19 +1077,24 @@ static void CEF_CALLBACK pop_on_after_created(cef_life_span_handler_t *self, cef
     (void)self;
     if (!browser) return;
     __sync_add_and_fetch(&gCefLiveBrowsers, 1);
-    if (__sync_fetch_and_add(&gCefRunState, 0) != PUNTA_CEF_STATE_RUNNING) {
+    /* Re-check gCefRunState UNDER gCefPopupsLock so shutdown snapshot cannot miss a racing popup (P45-06 / WEB-19) */
+    pthread_mutex_lock(&gCefPopupsLock);
+    BOOL runningNow = (__sync_fetch_and_add(&gCefRunState, 0) == PUNTA_CEF_STATE_RUNNING);
+    if (runningNow) {
+        browser->base.add_ref(&browser->base);
+        if (!gCefOpenPopups) gCefOpenPopups = [[NSMutableArray alloc] init];
+        [gCefOpenPopups addObject: [NSValue valueWithPointer: browser]];
+    }
+    pthread_mutex_unlock(&gCefPopupsLock);
+
+    if (!runningNow) {
+        /* CEF calls MUST stay outside gCefPopupsLock */
         cef_browser_host_t *host = browser->get_host(browser);
         if (host) {
             host->close_browser(host, 1);
             host->base.release(&host->base);
         }
-        return;
     }
-    browser->base.add_ref(&browser->base);
-    pthread_mutex_lock(&gCefPopupsLock);
-    if (!gCefOpenPopups) gCefOpenPopups = [[NSMutableArray alloc] init];
-    [gCefOpenPopups addObject: [NSValue valueWithPointer: browser]];
-    pthread_mutex_unlock(&gCefPopupsLock);
 }
 
 static void CEF_CALLBACK pop_on_before_close(cef_life_span_handler_t *self, cef_browser_t *browser)
@@ -891,6 +1119,7 @@ static void CEF_CALLBACK pop_on_before_close(cef_life_span_handler_t *self, cef_
         removed->base.release(&removed->base);
     }
     __sync_sub_and_fetch(&gCefLiveBrowsers, 1);
+    puntaCefOnCounterDecremented();
 }
 
 static void CEF_CALLBACK pop_on_title_change(cef_display_handler_t *self, cef_browser_t *browser,
@@ -1049,10 +1278,19 @@ static void CEF_CALLBACK ls_on_after_created(cef_life_span_handler_t *self, cef_
     PuntaCefClient *pc = ls_parent(self);
     if (pc && browser) {
         __sync_add_and_fetch(&gCefLiveBrowsers, 1);
+        pthread_mutex_lock(&gCefPopupsLock);
+        BOOL runningNow = (__sync_fetch_and_add(&gCefRunState, 0) == PUNTA_CEF_STATE_RUNNING);
+        if (runningNow) {
+            browser->base.add_ref(&browser->base);
+            if (!gCefOpenBrowsers) gCefOpenBrowsers = [[NSMutableArray alloc] init];
+            [gCefOpenBrowsers addObject: [NSValue valueWithPointer: browser]];
+        }
+        pthread_mutex_unlock(&gCefPopupsLock);
+
         pthread_mutex_lock(&pc->viewLock);
         PuntaWebView *v = pc->view ? [pc->view retain] : nil;
         pthread_mutex_unlock(&pc->viewLock);
-        if (v && __sync_fetch_and_add(&gCefRunState, 0) == PUNTA_CEF_STATE_RUNNING) {
+        if (v && runningNow) {
             browser->base.add_ref(&browser->base);
             NSDictionary *info = [NSDictionary dictionaryWithObjectsAndKeys:
                 [NSValue valueWithPointer: browser], @"browser",
@@ -1077,8 +1315,26 @@ static void CEF_CALLBACK ls_on_after_created(cef_life_span_handler_t *self, cef_
 
 static void CEF_CALLBACK ls_on_before_close(cef_life_span_handler_t *self, cef_browser_t *browser)
 {
-    (void)browser;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    cef_browser_t *removed = NULL;
+    int closeId = browser ? browser->get_identifier(browser) : -1;
+    pthread_mutex_lock(&gCefPopupsLock);
+    if (gCefOpenBrowsers) {
+        NSUInteger i;
+        for (i = 0; i < [gCefOpenBrowsers count]; i++) {
+            cef_browser_t *cur = (cef_browser_t *)[[gCefOpenBrowsers objectAtIndex: i] pointerValue];
+            if (cur == browser || (cur && closeId >= 0 && cur->get_identifier(cur) == closeId)) {
+                removed = cur;
+                [gCefOpenBrowsers removeObjectAtIndex: i];
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&gCefPopupsLock);
+    if (removed) {
+        removed->base.release(&removed->base);
+    }
+
     PuntaCefClient *pc = ls_parent(self);
     if (pc) {
         pthread_mutex_lock(&pc->viewLock);
@@ -1091,6 +1347,7 @@ static void CEF_CALLBACK ls_on_before_close(cef_life_span_handler_t *self, cef_b
         pccDispatchToView(pc, @selector(_cefBeforeCloseClientVal:), [NSValue valueWithPointer: pc]);
     }
     __sync_sub_and_fetch(&gCefLiveBrowsers, 1);
+    puntaCefOnCounterDecremented();
     [pool release];
 }
 
@@ -1488,7 +1745,8 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
 - (void) _createCEFBrowserIfNeeded
 {
     if (__sync_fetch_and_add(&gCefRunState, 0) != PUNTA_CEF_STATE_RUNNING ||
-        isShutDown || cefBrowser || cefClient || hostXWin == 0) return;
+        isShutDown || hasContextError || cefBrowser || cefClient || hostXWin == 0) return;
+    unsigned long attemptId = __sync_add_and_fetch(&gCefCreateAttemptSeq, 1);
     int w = (lastW > 32) ? lastW : 820;
     int h = (lastH > 32) ? lastH : 500;
 
@@ -1542,40 +1800,114 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
     puntaCefStrFromNS(initURL, &curl);
 
     cef_request_context_t *reqCtx = NULL;
+    const char *ctxFailStage = "private_shared_context";
     if (isPrivate) {
         if (!gCefIncognitoCtx) {
+            ctxFailStage = "private_base_context";
             cef_request_context_settings_t rcs;
             memset(&rcs, 0, sizeof(rcs));
             rcs.size = sizeof(cef_request_context_settings_t);
-            gCefIncognitoCtx = cef_request_context_create_context(&rcs, NULL);
+            PuntaCefReqCtxHandler *baseRch = puntaCreateReqCtxHandler(1);
+            gCefIncognitoCtx = cef_request_context_create_context(&rcs, baseRch ? &baseRch->handler : NULL);
+            if (baseRch) puntaFinalizeReqCtxHandlerTransfer(baseRch);
         }
-        reqCtx = gCefIncognitoCtx;
-        if (reqCtx) reqCtx->base.base.add_ref(&reqCtx->base.base);
+        if (gCefIncognitoCtx) {
+            ctxFailStage = "private_shared_context";
+            /* Create a per-tab shared context backed by the private incognito storage (P46-09 / WEB-23).
+             * Each shared context starts with refcount==1 so its ref transfer into create_browser is
+             * directly observable via has_one_ref (no size-based assumption). */
+            PuntaCefReqCtxHandler *tabRch = puntaCreateReqCtxHandler(2);
+            gCefIncognitoCtx->base.base.add_ref(&gCefIncognitoCtx->base.base);
+            reqCtx = cef_request_context_cef_create_context_shared(gCefIncognitoCtx, tabRch ? &tabRch->handler : NULL);
+            if (tabRch) puntaFinalizeReqCtxHandlerTransfer(tabRch);
+        }
+        /* P46-02 / WEB-21: NEVER pass NULL reqCtx for a private tab (CEF would silently use the global profile!). */
+        if (!reqCtx) {
+            cef_string_clear(&wi.window_name);
+            cef_string_clear(&curl);
+            if (initURL && [initURL length] > 0) {
+                ASSIGN(pendingURL, initURL);
+            }
+            pthread_mutex_lock(&pc->viewLock);
+            pc->view = nil;
+            pthread_mutex_unlock(&pc->viewLock);
+            puntaPccLocalRelease(pc);
+            cefClient = NULL;
+            if (containerXWin != 0) {
+                Display *dpy = puntaCefXDisplay();
+                if (dpy) {
+                    XUnmapWindow(dpy, (Window)containerXWin);
+                    XFlush(dpy);
+                }
+            }
+            hasContextError = YES;
+            isLoading = NO;
+            loadProgress = 0.0;
+            /* P47-03 / WEB-24: NEVER log URL or query string for private tabs */
+            NSLog(@"PuntaWeb CEF: ERROR: stage=%s attemptId=%lu private=1 — refusing global profile fallback",
+                  ctxFailStage, attemptId);
+            [self setNeedsDisplay: YES];
+            if (delegate) [delegate webViewDidUpdate: self];
+            return;
+        }
+        /* Add 1 observer ref so create_browser consumes 1 transferred ref (2 -> 1 iff consumed). */
+        reqCtx->base.base.add_ref(&reqCtx->base.base);
     }
 
-    /* CEF takes one ref on client; measure whether libcef actually adopted/released it on failure */
+    /* CEF 150 empirically verified contract (client & reqCtx measured independently):
+     * - Local caller refs stay separated from CEF base.add_ref/release callbacks so cefRelsSeen
+     *   strictly records CEF Wrap/Unwrap consumption (P47-08 / WEB-26..27). */
+    puntaPccLocalAddRef(pc);
+    __sync_lock_test_and_set(&pc->cefAddsSeen, 0);
     __sync_lock_test_and_set(&pc->cefRelsSeen, 0);
-    pcc_add_ref(&pc->client.base);
     int created = cef_browser_host_create_browser(&wi, &pc->client, &curl, &bs, NULL, reqCtx);
     cef_string_clear(&wi.window_name);
     cef_string_clear(&curl);
-    if (!created) {
-        BOOL cefReleased = (__sync_fetch_and_add(&pc->cefRelsSeen, 0) > 0);
-        NSLog(@"PuntaWeb CEF: cef_browser_host_create_browser failed for URL %@ (cefReleased=%d)",
-              initURL, (int)cefReleased);
+    if (created) {
+        hasContextError = NO;
+        if (reqCtx) {
+            /* Drop our single observer ref; CEF owns the transferred ref. */
+            reqCtx->base.base.release(&reqCtx->base.base);
+        }
+    } else {
+        int cAdds = __sync_fetch_and_add(&pc->cefAddsSeen, 0);
+        int cRels = __sync_fetch_and_add(&pc->cefRelsSeen, 0);
+        BOOL clientConsumed = (cRels > 0);
+        BOOL reqCtxConsumed = NO;
+        if (reqCtx) {
+            /* Direct observation on per-tab shared reqCtx (refcount was exactly 1 before observer add_ref). */
+            reqCtxConsumed = (reqCtx->base.base.has_one_ref(&reqCtx->base.base) != 0);
+            if (!reqCtxConsumed) {
+                reqCtx->base.base.release(&reqCtx->base.base);
+            }
+            reqCtx->base.base.release(&reqCtx->base.base);
+        }
+        /* P47-03 / WEB-24: NEVER log URL or query string for private tabs */
+        NSLog(@"PuntaWeb CEF: stage=create_browser attemptId=%lu private=%d failed (clientAdds=%d clientRels=%d clientConsumed=%d reqCtxConsumed=%d)",
+              attemptId, (int)isPrivate, cAdds, cRels, (int)clientConsumed, (int)reqCtxConsumed);
         if (initURL && ![initURL isEqualToString: @"about:blank"]) {
             ASSIGN(pendingURL, initURL);
         }
         pthread_mutex_lock(&pc->viewLock);
         pc->view = nil;
         pthread_mutex_unlock(&pc->viewLock);
-        if (!cefReleased) {
-            /* Early C validation failure before libcef wrapped/released transferred ref */
-            pcc_release(&pc->client.base);
-            if (reqCtx) reqCtx->base.base.release(&reqCtx->base.base);
+        if (!clientConsumed) {
+            puntaPccLocalRelease(pc);
         }
-        pcc_release(&pc->client.base);
+        puntaPccLocalRelease(pc);
         cefClient = NULL;
+        if (containerXWin != 0) {
+            Display *dpy = puntaCefXDisplay();
+            if (dpy) {
+                XUnmapWindow(dpy, (Window)containerXWin);
+                XFlush(dpy);
+            }
+        }
+        hasContextError = YES;
+        isLoading = NO;
+        loadProgress = 0.0;
+        [self setNeedsDisplay: YES];
+        if (delegate) [delegate webViewDidUpdate: self];
     }
 }
 
@@ -1584,6 +1916,13 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
     if (lastW < 16 || lastH < 16) return;
     Display *dpy = puntaCefXDisplay();
     if (!dpy) return;
+    if (hasContextError || (!cefBrowser && !cefClient)) {
+        if (containerXWin != 0) {
+            XUnmapWindow(dpy, (Window)containerXWin);
+            XFlush(dpy);
+        }
+        return;
+    }
     if (containerXWin != 0) {
         XMoveResizeWindow(dpy, (Window)containerXWin, lastX, lastY, (unsigned int)lastW, (unsigned int)lastH);
         XMapWindow(dpy, (Window)containerXWin);
@@ -1661,7 +2000,7 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
     if (xw == 0) return;
     hostXWin = xw;
     lastX = x; lastY = y; lastW = w; lastH = h;
-    if (!cefClient && !isSleeping) {
+    if (!cefClient && !isSleeping && !hasContextError) {
         [self _createCEFBrowserIfNeeded];
     } else {
         [self _applyX11Geometry];
@@ -1678,7 +2017,9 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
             if (sleepingURI && [sleepingURI length] > 0) {
                 ASSIGN(pendingURL, sleepingURI);
             }
-            [self _createCEFBrowserIfNeeded];
+            if (!hasContextError) {
+                [self _createCEFBrowserIfNeeded];
+            }
         }
     }
     [self _applyX11Geometry];
@@ -1745,6 +2086,7 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
 }
 - (BOOL) isPrivate { return isPrivate; }
 - (BOOL) hasTLSError { return hasTLSError; }
+- (BOOL) hasContextError { return hasContextError; }
 - (NSString *) currentTitle { return currentTitle; }
 - (NSString *) currentURI { return currentURI; }
 - (double) loadProgress { return loadProgress; }
@@ -1773,7 +2115,7 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
             }
             containerXWin = 0;
         }
-        pcc_release(&pc->client.base);
+        puntaPccLocalRelease(pc);
         cefClient = NULL;
     }
     if (cefBrowser) {
@@ -1962,7 +2304,9 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
 
     ASSIGN(currentURI, target);
     if (!cefBrowser) {
+        hasContextError = NO;
         ASSIGN(pendingURL, target);
+        [self setNeedsDisplay: YES];
         if (hostXWin != 0) [self _createCEFBrowserIfNeeded];
         return;
     }
@@ -1993,7 +2337,21 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
 
 - (void) goBack      { if (cefBrowser) { cef_browser_t *b = cefBrowser; b->go_back(b); } }
 - (void) goForward   { if (cefBrowser) { cef_browser_t *b = cefBrowser; b->go_forward(b); } }
-- (void) reload      { if (cefBrowser) { cef_browser_t *b = cefBrowser; b->reload(b); } }
+- (void) reload
+{
+    if (cefBrowser) {
+        cef_browser_t *b = cefBrowser;
+        b->reload(b);
+    } else if (!isShutDown) {
+        /* Retry creating browser (e.g. after private context failure — WEB-22) */
+        hasContextError = NO;
+        if ((!pendingURL || [pendingURL length] == 0) && currentURI && [currentURI length] > 0) {
+            ASSIGN(pendingURL, currentURI);
+        }
+        [self setNeedsDisplay: YES];
+        if (hostXWin != 0) [self _createCEFBrowserIfNeeded];
+    }
+}
 - (void) stopLoading { if (cefBrowser) { cef_browser_t *b = cefBrowser; b->stop_load(b); } }
 
 - (void) _applyZoom
@@ -2165,6 +2523,25 @@ static void CEF_CALLBACK sv_visit(cef_string_visitor_t *self, const cef_string_t
 
 - (void) drawRect: (NSRect)dirtyRect
 {
+    if (hasContextError && !cefBrowser) {
+        NSRect b = [self bounds];
+        [[NSColor colorWithCalibratedRed: 0.98 green: 0.95 blue: 0.95 alpha: 1.0] setFill];
+        NSRectFill(b);
+        NSString *title = PUNTAL(@"PrivateContextErrorTitle", @"Private Session Could Not Start");
+        NSString *msg = PUNTAL(@"PrivateContextErrorMsg", @"Isolated private browsing context could not be created. Normal profile was not used for your privacy. Click Reload to try again.");
+        NSDictionary *tAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSFont boldSystemFontOfSize: 16.0], NSFontAttributeName,
+            [NSColor colorWithCalibratedRed: 0.65 green: 0.12 blue: 0.12 alpha: 1.0], NSForegroundColorAttributeName, nil];
+        NSDictionary *mAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSFont systemFontOfSize: 12.5], NSFontAttributeName,
+            [NSColor colorWithCalibratedWhite: 0.25 alpha: 1.0], NSForegroundColorAttributeName, nil];
+        NSSize ts = [title sizeWithAttributes: tAttrs];
+        CGFloat cy = NSMidY(b);
+        [title drawAtPoint: NSMakePoint(MAX(20.0, NSMidX(b) - ts.width * 0.5), cy + 16.0) withAttributes: tAttrs];
+        NSRect mRect = NSMakeRect(MAX(24.0, NSMidX(b) - 240.0), cy - 52.0, MIN(480.0, b.size.width - 48.0), 58.0);
+        [msg drawInRect: mRect withAttributes: mAttrs];
+        return;
+    }
     [[NSColor whiteColor] set];
     NSRectFill(dirtyRect);
 }

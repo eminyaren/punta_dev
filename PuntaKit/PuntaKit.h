@@ -832,7 +832,9 @@ static inline void puntaLaunchAppBundle(NSString *appPath)
         }
     }
     if (isNoExec) {
-        NSString *stageRoot = [puntaRuntimeDir() stringByAppendingPathComponent: @"run-apps"];
+        NSString *rtDir = puntaRuntimeDir();
+        if (!rtDir) return;
+        NSString *stageRoot = [rtDir stringByAppendingPathComponent: @"run-apps"];
         NSString *dst = [stageRoot stringByAppendingPathComponent: [appPath lastPathComponent]];
         NSString *srcParent = [appPath stringByDeletingLastPathComponent];
         NSString *cmd = [NSString stringWithFormat:
@@ -883,8 +885,9 @@ static inline NSTimeInterval puntaDoubleClickInterval(void)
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     if (lastCheck == 0.0 || (now - lastCheck) >= 2.0) {
         lastCheck = now;
-        NSString *rtPath = [puntaRuntimeDir() stringByAppendingPathComponent: @"double_click_ms"];
-        NSString *s = [NSString stringWithContentsOfFile: rtPath encoding: NSUTF8StringEncoding error: NULL];
+        NSString *rtDir = puntaRuntimeDir();
+        NSString *rtPath = rtDir ? [rtDir stringByAppendingPathComponent: @"double_click_ms"] : nil;
+        NSString *s = rtPath ? [NSString stringWithContentsOfFile: rtPath encoding: NSUTF8StringEncoding error: NULL] : nil;
         NSInteger ms = 0;
         if (s && [s length] > 0) {
             ms = [s integerValue];

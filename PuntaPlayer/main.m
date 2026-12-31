@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "../PuntaKit/PuntaKit.h"
+#import "../PuntaKit/PuntaSDK.h"
 #import <GNUstepGUI/GSDisplayServer.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
@@ -719,6 +720,7 @@ typedef enum {
     BOOL             isAudioOnly;
     BOOL             isFullscreen;
     BOOL             fsControlsVisible;
+    BOOL             ipcErrorShown;
     NSTimeInterval   fsLastHoverTime;
     NSRect           savedWinFrame;
     double           durationSecs;
@@ -753,10 +755,10 @@ static NSString *puntaFmtTime(double secs)
 {
     self = [super init];
     if (self) {
-        ipcSockPath = [[puntaRuntimeDir() stringByAppendingPathComponent:
-            [NSString stringWithFormat: @"player-%d.sock", (int)getpid()]] retain];
-        coverTmpPath = [[puntaRuntimeDir() stringByAppendingPathComponent:
-            [NSString stringWithFormat: @"player-cover-%d.png", (int)getpid()]] retain];
+        NSString *sock = puntaRuntimePath([NSString stringWithFormat: @"player-%d.sock", (int)getpid()]);
+        NSString *cov  = puntaRuntimePath([NSString stringWithFormat: @"player-cover-%d.png", (int)getpid()]);
+        ipcSockPath = (sock && puntaValidateUnixSocketPath(sock, NULL)) ? [sock retain] : nil;
+        coverTmpPath = (cov && [cov length] > 0) ? [cov retain] : nil;
         playlist = [[NSMutableArray alloc] init];
         playlistIdx = -1;
         NSInteger savedW = [[NSUserDefaults standardUserDefaults] integerForKey: @"PuntaPlayerPlaylistWidth"];
@@ -784,8 +786,12 @@ static NSString *puntaFmtTime(double secs)
         XCloseDisplay(xDpy);
         xDpy = NULL;
     }
-    unlink([ipcSockPath UTF8String]);
-    unlink([coverTmpPath UTF8String]);
+    if (puntaValidateUnixSocketPath(ipcSockPath, NULL)) {
+        unlink([ipcSockPath UTF8String]);
+    }
+    if (coverTmpPath && [coverTmpPath length] > 0) {
+        unlink([coverTmpPath UTF8String]);
+    }
     RELEASE(mpvTask);
     RELEASE(ipcSockPath);
     RELEASE(coverTmpPath);
@@ -794,15 +800,29 @@ static NSString *puntaFmtTime(double secs)
     [super dealloc];
 }
 
+- (BOOL) _resolveAndValidateRuntimePaths
+{
+    if (!puntaValidateUnixSocketPath(ipcSockPath, NULL)) {
+        NSString *sock = puntaRuntimePath([NSString stringWithFormat: @"player-%d.sock", (int)getpid()]);
+        RELEASE(ipcSockPath);
+        ipcSockPath = (sock && puntaValidateUnixSocketPath(sock, NULL)) ? [sock retain] : nil;
+    }
+    if (!coverTmpPath || [coverTmpPath length] == 0) {
+        NSString *cov = puntaRuntimePath([NSString stringWithFormat: @"player-cover-%d.png", (int)getpid()]);
+        RELEASE(coverTmpPath);
+        coverTmpPath = (cov && [cov length] > 0) ? [cov retain] : nil;
+    }
+    return puntaValidateUnixSocketPath(ipcSockPath, NULL);
+}
+
 - (NSString *) sendMpvCmd: (NSString *)jsonLine expectReply: (BOOL)needReply
 {
+    struct sockaddr_un addr;
+    if (!puntaValidateUnixSocketPath(ipcSockPath, &addr)) {
+        return nil;
+    }
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) return nil;
-
-    struct sockaddr_un addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    strncpy(addr.sun_path, [ipcSockPath UTF8String], sizeof(addr.sun_path) - 1);
 
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         close(fd);
@@ -897,6 +917,20 @@ static NSString *puntaFmtTime(double secs)
 
     [self ensureVideoChildWindow];
     if (videoXid == None) return;
+
+    if (![self _resolveAndValidateRuntimePaths]) {
+        NSString *errMsg = PUNTAL(@"PlayerIPCError", @"Media player cannot start: runtime IPC socket path is unavailable or too long.");
+        puntaLog(@"PuntaPlayer", @"ERROR: %@", errMsg);
+        [mainWin setTitle: [NSString stringWithFormat: @"%@ — %@", PUNTAL(@"Player", @"Player"), errMsg]];
+        [stageView setShowBigPlay: NO];
+        [stageView setCoverImage: nil title: PUNTAL(@"Player", @"Player") subtitle: errMsg];
+        if (!ipcErrorShown) {
+            ipcErrorShown = YES;
+            puntaNotify(PUNTAL(@"Player", @"Player"), errMsg);
+        }
+        return;
+    }
+    ipcErrorShown = NO;
 
     unlink([ipcSockPath UTF8String]);
 
@@ -1037,13 +1071,15 @@ static NSString *puntaFmtTime(double secs)
 {
     NSImage *cov = nil;
     NSFileManager *fm = [NSFileManager defaultManager];
-    unlink([coverTmpPath UTF8String]);
-    /* Try extracting embedded album art via ffmpeg */
-    NSString *cmd = [NSString stringWithFormat:
-        @"ffmpeg -y -v error -i %@ -an -vcodec png -frames:v 1 %@ >/dev/null 2>&1",
-        puntaShellQuote(path), puntaShellQuote(coverTmpPath)];
-    if (system([cmd UTF8String]) == 0 && [fm fileExistsAtPath: coverTmpPath]) {
-        cov = [[[NSImage alloc] initWithContentsOfFile: coverTmpPath] autorelease];
+    if (coverTmpPath && [coverTmpPath length] > 0) {
+        unlink([coverTmpPath UTF8String]);
+        /* Try extracting embedded album art via ffmpeg */
+        NSString *cmd = [NSString stringWithFormat:
+            @"ffmpeg -y -v error -i %@ -an -vcodec png -frames:v 1 %@ >/dev/null 2>&1",
+            puntaShellQuote(path), puntaShellQuote(coverTmpPath)];
+        if (system([cmd UTF8String]) == 0 && [fm fileExistsAtPath: coverTmpPath]) {
+            cov = [[[NSImage alloc] initWithContentsOfFile: coverTmpPath] autorelease];
+        }
     }
     /* Fallback: folder cover image */
     if (!cov) {
@@ -1101,6 +1137,11 @@ static NSString *puntaFmtTime(double secs)
         XFlush(xDpy);
     }
     [self ensureMpvRunning];
+    if (!mpvTask || ![mpvTask isRunning] || !puntaValidateUnixSocketPath(ipcSockPath, NULL)) {
+        isPaused = YES;
+        [playBtn setKind: PuntaIconPlay];
+        return;
+    }
 
     NSString *esc = [path stringByReplacingOccurrencesOfString: @"\\" withString: @"\\\\"];
     esc = [esc stringByReplacingOccurrencesOfString: @"\"" withString: @"\\\""];

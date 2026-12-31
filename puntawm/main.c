@@ -36,6 +36,7 @@ int randr_event_base = -1;
 volatile sig_atomic_t running = 1;
 
 static int x_error_handler(Display *d, XErrorEvent *ee) {
+    (void)d;
     /* X11 istemcileri aniden kapandığında WM'in çökmesini engelle */
     if (ee->error_code == BadWindow ||
         ee->error_code == BadDrawable ||
@@ -48,6 +49,7 @@ static int x_error_handler(Display *d, XErrorEvent *ee) {
 }
 
 static int x_init_error_handler(Display *d, XErrorEvent *ee) {
+    (void)d; (void)ee;
     fprintf(stderr, "[puntawm] HATA: Başka bir pencere yöneticisi zaten çalışıyor!\n");
     exit(1);
     return 0;
@@ -136,6 +138,7 @@ static void grab_key_with_locks(KeySym sym, unsigned int mods) {
 }
 
 int main(int argc, char **argv) {
+    (void)argc; (void)argv;
     signal(SIGINT, sig_handler);
     signal(SIGTERM, sig_handler);
 
@@ -228,6 +231,7 @@ int main(int argc, char **argv) {
         struct timeval tv = { 0, 300000 };
         int sel = select(xfd + 1, &fds, NULL, NULL, &tv);
         if (sel == 0) {
+            puntawm_housekeeping_tick();
             int cur_w = 0, cur_h = 0;
             get_live_screen_size(&cur_w, &cur_h);
             if (cur_w > 0 && cur_h > 0 && (cur_w != last_sw || cur_h != last_sh)) {

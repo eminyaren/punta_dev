@@ -925,16 +925,11 @@ static void update_fullscreen_state_file(void) {
         if (dock_win != None) XMapRaised(dpy, dock_win);
         if (menu_server_win != None) XMapRaised(dpy, menu_server_win);
     }
-    const char *rt = getenv("XDG_RUNTIME_DIR");
-    char dir[256], path[320];
-    if (rt && rt[0]) {
-        snprintf(dir, sizeof(dir), "%s/punta", rt);
-    } else {
-        snprintf(dir, sizeof(dir), "/tmp/punta-rt-%d", (int)getuid());
+    char path[320];
+    if (!punta_runtime_path(path, sizeof(path), "fullscreen_active")) {
+        return;
     }
-    snprintf(path, sizeof(path), "%s/fullscreen_active", dir);
     if (any_fs) {
-        mkdir(dir, 0700);
         FILE *f = fopen(path, "w");
         if (f) { fputs("1\n", f); fclose(f); }
     } else {

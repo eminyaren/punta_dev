@@ -28,8 +28,11 @@ BOOL puntaCEFInitialize(int argc, char **argv, NSString *cacheRoot, NSString *ce
 /* Pump CEF work on the main UI thread (call from NSTimer ~10ms). */
 void puntaCEFDoMessageLoopWork(void);
 
-/* Shutdown CEF cleanly before process exit. */
-void puntaCEFShutdown(void);
+/* Shutdown CEF cleanly before process exit.
+ * Returns YES iff cef_shutdown() completed (or CEF was never initialized); NO on timeout with live objects. */
+BOOL puntaCEFShutdown(void);
+NSString *puntaCEFShutdownDiagnostic(void);
+NSString *puntaCEFHandlerRefTraceSummary(void);
 
 /* Clear all CEF cookies & cache data. */
 void puntaCEFClearBrowsingData(void);
@@ -64,6 +67,7 @@ void puntaWebSetWindowFullscreen(NSWindow *nsWin, BOOL enable);
     BOOL canGoBack;
     BOOL canGoForward;
     BOOL hasTLSError;
+    BOOL hasContextError;
     BOOL domFullscreenActive;
     double loadProgress;
     double zoomLevel;
@@ -87,6 +91,7 @@ void puntaWebSetWindowFullscreen(NSWindow *nsWin, BOOL enable);
 - (BOOL) hasActiveDownload;
 - (BOOL) isPrivate;
 - (BOOL) hasTLSError;
+- (BOOL) hasContextError;
 - (BOOL) isMuted;
 - (void) setMuted: (BOOL)m;
 - (void) toggleMute;

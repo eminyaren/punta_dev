@@ -14,6 +14,9 @@
 #include <string.h>
 #include <stdbool.h>
 #include <signal.h>
+#include <limits.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -132,16 +135,80 @@ void handle_screen_resize(int nw, int nh);
 void get_monitor_for_point(int cx, int cy, int *mx, int *my, int *mw, int *mh, bool *is_primary);
 void setup_atoms(void);
 
-static inline void punta_runtime_path(char *buf, size_t sz, const char *name) {
-    char dir[256];
-    const char *xdg = getenv("XDG_RUNTIME_DIR");
-    if (xdg && xdg[0] == '/') {
-        snprintf(dir, sizeof(dir), "%s/punta", xdg);
-    } else {
-        snprintf(dir, sizeof(dir), "/tmp/punta-rt-%d", (int)getuid());
+void puntawm_housekeeping_tick(void);
+bool puntawm_is_session_locked(void);
+
+static inline bool punta_verify_owned_dir_fd(const char *path, uid_t uid, bool create_if_missing) {
+    if (!path || path[0] != '/') return false;
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        if (!create_if_missing || errno != ENOENT) return false;
+        if (mkdir(path, 0700) != 0 && errno != EEXIST) return false;
+        if (lstat(path, &st) != 0) return false;
     }
-    mkdir(dir, 0700);
-    snprintf(buf, sz, "%s/%s", dir, name);
+    /* Never chmod/fchmod if path is not a real directory owned by uid (P46-04 / MENU-14) */
+    if (!S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode) || st.st_uid != uid) {
+        return false;
+    }
+    int dfd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dfd < 0) return false;
+    if (fstat(dfd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != uid) {
+        close(dfd);
+        return false;
+    }
+    if ((st.st_mode & 0777) != 0700) {
+        if (fchmod(dfd, 0700) != 0) {
+            close(dfd);
+            return false;
+        }
+        if (fstat(dfd, &st) != 0 || (st.st_mode & 0700) != 0700) {
+            close(dfd);
+            return false;
+        }
+    }
+    close(dfd);
+    return (access(path, R_OK | W_OK | X_OK) == 0);
+}
+
+static inline bool punta_runtime_dir(char *dir, size_t sz) {
+    if (!dir || sz < 32) return false;
+    uid_t uid = getuid();
+    const char *xdg = getenv("XDG_RUNTIME_DIR");
+    if (xdg && xdg[0] == '/' && strlen(xdg) < 200) {
+        struct stat xst;
+        int xfd = open(xdg, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (xfd >= 0) {
+            bool xok = (fstat(xfd, &xst) == 0 && S_ISDIR(xst.st_mode) && xst.st_uid == uid);
+            close(xfd);
+            if (xok) {
+                int dn = snprintf(dir, sz, "%s/punta", xdg);
+                if (dn > 0 && dn < (int)sz && punta_verify_owned_dir_fd(dir, uid, true)) {
+                    return true;
+                }
+            }
+        }
+    }
+    int fn = snprintf(dir, sz, "/tmp/punta-rt-%d", (int)uid);
+    if (fn > 0 && fn < (int)sz && punta_verify_owned_dir_fd(dir, uid, true)) {
+        return true;
+    }
+    dir[0] = '\0';
+    return false;
+}
+
+static inline bool punta_runtime_path(char *buf, size_t sz, const char *name) {
+    if (!buf || sz == 0 || !name || name[0] == '\0') return false;
+    char dir[256];
+    if (!punta_runtime_dir(dir, sizeof(dir))) {
+        buf[0] = '\0';
+        return false;
+    }
+    int n = snprintf(buf, sz, "%s/%s", dir, name);
+    if (n <= 0 || n >= (int)sz) {
+        buf[0] = '\0';
+        return false;
+    }
+    return true;
 }
 
 #endif /* PuntaWM_H */

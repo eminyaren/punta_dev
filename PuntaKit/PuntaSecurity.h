@@ -3,6 +3,10 @@
 
 #import <Foundation/Foundation.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <fcntl.h>
+#include <errno.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -38,23 +42,167 @@ static inline BOOL puntaIsSafeArchiveMember(NSString *member)
     return YES;
 }
 
+static inline BOOL puntaVerifyOwnedDirFd(const char *path, uid_t uid, BOOL createIfMissing)
+{
+    if (!path || path[0] != '/') return NO;
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        if (!createIfMissing || errno != ENOENT) return NO;
+        if (mkdir(path, 0700) != 0 && errno != EEXIST) return NO;
+        if (lstat(path, &st) != 0) return NO;
+    }
+    /* Never chmod/fchmod if path is not a real directory owned by uid (P46-04 / MENU-14) */
+    if (!S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode) || st.st_uid != uid) {
+        return NO;
+    }
+    int dfd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dfd < 0) return NO;
+    if (fstat(dfd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != uid) {
+        close(dfd);
+        return NO;
+    }
+    if ((st.st_mode & 0777) != 0700) {
+        if (fchmod(dfd, 0700) != 0) {
+            close(dfd);
+            return NO;
+        }
+        if (fstat(dfd, &st) != 0 || (st.st_mode & 0700) != 0700) {
+            close(dfd);
+            return NO;
+        }
+    }
+    close(dfd);
+    return (access(path, R_OK | W_OK | X_OK) == 0);
+}
+
 static inline NSString *puntaRuntimeDir(void)
 {
     uid_t uid = getuid();
     const char *xdg = getenv("XDG_RUNTIME_DIR");
-    struct stat st;
-    if (xdg && xdg[0] == '/' && lstat(xdg, &st) == 0 &&
-        S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode) && st.st_uid == uid) {
-        NSString *d = [[NSString stringWithUTF8String: xdg] stringByAppendingPathComponent: @"punta"];
-        mkdir([d UTF8String], 0700);
-        if (lstat([d UTF8String], &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == uid) {
-            return d;
+    char dir[256];
+    if (xdg && xdg[0] == '/' && strlen(xdg) < 200) {
+        struct stat xst;
+        int xfd = open(xdg, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (xfd >= 0) {
+            BOOL xok = (fstat(xfd, &xst) == 0 && S_ISDIR(xst.st_mode) && xst.st_uid == uid);
+            close(xfd);
+            if (xok) {
+                int dn = snprintf(dir, sizeof(dir), "%s/punta", xdg);
+                if (dn > 0 && dn < (int)sizeof(dir) && puntaVerifyOwnedDirFd(dir, uid, YES)) {
+                    return [NSString stringWithUTF8String: dir];
+                }
+            }
         }
     }
-    NSString *fb = [NSString stringWithFormat: @"/tmp/punta-rt-%d", (int)uid];
-    mkdir([fb UTF8String], 0700);
-    chmod([fb UTF8String], 0700);
-    return fb;
+    int fn = snprintf(dir, sizeof(dir), "/tmp/punta-rt-%d", (int)uid);
+    if (fn > 0 && fn < (int)sizeof(dir) && puntaVerifyOwnedDirFd(dir, uid, YES)) {
+        return [NSString stringWithUTF8String: dir];
+    }
+    /* Same strict failure contract as puntawm and PuntaScreen.h (P46-04 / MENU-13) */
+    return nil;
+}
+
+static inline NSString *puntaRuntimePath(NSString *relComponent)
+{
+    if (!relComponent || [relComponent length] == 0) return nil;
+    NSString *rt = puntaRuntimeDir();
+    if (!rt || [rt length] == 0) return nil;
+    return [rt stringByAppendingPathComponent: relComponent];
+}
+
+/* Strictly validate Unix domain socket path for AF_UNIX sun_path (P47-01 / PLAYER-01..02).
+ * Rejects nil, empty, relative, embedded-NUL, or overlong paths WITHOUT silent truncation. */
+static inline BOOL puntaValidateUnixSocketPath(NSString *sockPath, struct sockaddr_un *outAddr)
+{
+    if (!sockPath || [sockPath length] == 0) return NO;
+    const char *utf8 = [sockPath UTF8String];
+    if (!utf8 || utf8[0] != '/') return NO;
+    NSUInteger byteLen = [sockPath lengthOfBytesUsingEncoding: NSUTF8StringEncoding];
+    size_t cLen = strlen(utf8);
+    if (byteLen == 0 || cLen != (size_t)byteLen) return NO; /* Reject embedded NUL */
+    size_t cap = sizeof(((struct sockaddr_un *)0)->sun_path);
+    if (cLen + 1 > cap) return NO; /* Reject without truncating */
+    if (outAddr) {
+        memset(outAddr, 0, sizeof(*outAddr));
+        outAddr->sun_family = AF_UNIX;
+        memcpy(outAddr->sun_path, utf8, cLen + 1);
+    }
+    return YES;
+}
+
+/* Atomically write screen_locked marker into verified runtime dir (P47-02 / MENU-16..17). */
+static inline BOOL puntaWriteRuntimeLockMarker(int *outErrno)
+{
+    if (outErrno) *outErrno = 0;
+    NSString *rtDir = puntaRuntimeDir();
+    if (!rtDir || [rtDir length] == 0) {
+        if (outErrno) *outErrno = ENOENT;
+        return NO;
+    }
+    NSString *tmpPath = [rtDir stringByAppendingPathComponent:
+                         [NSString stringWithFormat: @".screen_locked.tmp.%d", (int)getpid()]];
+    NSString *dstPath = [rtDir stringByAppendingPathComponent: @"screen_locked"];
+    const char *tmpC = [tmpPath UTF8String];
+    const char *dstC = [dstPath UTF8String];
+    if (!tmpC || !dstC) {
+        if (outErrno) *outErrno = EINVAL;
+        return NO;
+    }
+    int fd = open(tmpC, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        if (outErrno) *outErrno = errno;
+        return NO;
+    }
+    ssize_t wr = write(fd, "1\n", 2);
+    int wrErr = errno;
+    int cr = close(fd);
+    int clErr = errno;
+    if (wr != 2) {
+        if (outErrno) *outErrno = wrErr ? wrErr : EIO;
+        unlink(tmpC);
+        return NO;
+    }
+    if (cr != 0) {
+        if (outErrno) *outErrno = clErr ? clErr : EIO;
+        unlink(tmpC);
+        return NO;
+    }
+    if (rename(tmpC, dstC) != 0) {
+        if (outErrno) *outErrno = errno;
+        unlink(tmpC);
+        return NO;
+    }
+    struct stat st;
+    if (lstat(dstC, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != getuid()) {
+        if (outErrno) *outErrno = EIO;
+        return NO;
+    }
+    return YES;
+}
+
+/* Remove screen_locked from active runtime dir AND any owned XDG/fallback dir (prevents orphan markers). */
+static inline void puntaClearAllRuntimeLockMarkers(void)
+{
+    uid_t uid = getuid();
+    NSString *rtDir = puntaRuntimeDir();
+    if (rtDir && [rtDir length] > 0) {
+        NSString *lp = [rtDir stringByAppendingPathComponent: @"screen_locked"];
+        if ([lp UTF8String]) unlink([lp UTF8String]);
+    }
+    const char *xdg = getenv("XDG_RUNTIME_DIR");
+    char dir[256], marker[300];
+    if (xdg && xdg[0] == '/' && strlen(xdg) < 200) {
+        int dn = snprintf(dir, sizeof(dir), "%s/punta", xdg);
+        if (dn > 0 && dn < (int)sizeof(dir) && puntaVerifyOwnedDirFd(dir, uid, NO)) {
+            int mn = snprintf(marker, sizeof(marker), "%s/screen_locked", dir);
+            if (mn > 0 && mn < (int)sizeof(marker)) unlink(marker);
+        }
+    }
+    int fn = snprintf(dir, sizeof(dir), "/tmp/punta-rt-%d", (int)uid);
+    if (fn > 0 && fn < (int)sizeof(dir) && puntaVerifyOwnedDirFd(dir, uid, NO)) {
+        int mn = snprintf(marker, sizeof(marker), "%s/screen_locked", dir);
+        if (mn > 0 && mn < (int)sizeof(marker)) unlink(marker);
+    }
 }
 
 static inline int puntaRunPrivileged(NSString *shellCmd)

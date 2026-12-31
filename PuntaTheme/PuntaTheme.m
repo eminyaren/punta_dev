@@ -1357,6 +1357,25 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
 
 - (void) _syncWindowRects: (NSNotification *)notif
 {
+    if ([[notif name] isEqualToString: NSApplicationDidFinishLaunchingNotification]) {
+        const char *coldEnv = getenv("PUNTA_COLD_DROP_REQ_ID");
+        if (coldEnv && coldEnv[0] != '\0') {
+            NSString *coldReqId = [NSString stringWithUTF8String: coldEnv];
+            unsetenv("PUNTA_COLD_DROP_REQ_ID");
+            NSString *rtDir = puntaRuntimeDir();
+            NSString *reqPath = rtDir ? [rtDir stringByAppendingPathComponent:
+                                 [NSString stringWithFormat: @"drop_req_%@.plist", coldReqId]] : nil;
+            NSDictionary *reqDict = reqPath ? [NSDictionary dictionaryWithContentsOfFile: reqPath] : nil;
+            if (reqPath) unlink([reqPath UTF8String]);
+            if (reqDict) {
+                NSString *dReqId = [reqDict objectForKey: @"reqId"];
+                NSArray *dPaths = [reqDict objectForKey: @"paths"];
+                if (dReqId && [dReqId isEqualToString: coldReqId] && dPaths && [dPaths count] > 0) {
+                    [self _processDropPaths: dPaths forReqId: coldReqId];
+                }
+            }
+        }
+    }
     NSString *wpath = [NSString stringWithFormat: @"/tmp/punta_win_%d_%d.plist", (int)getuid(), (int)getpid()];
     NSWindow *closingWin = ([[notif name] isEqualToString: NSWindowWillCloseNotification]) ? [notif object] : nil;
     NSMutableArray *rects = [NSMutableArray array];
@@ -1397,10 +1416,8 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
     }
 }
 
-- (void) _onGlobalDropFiles: (NSNotification *)notif
+- (void) _processDropPaths: (NSArray *)paths forReqId: (NSString *)reqId
 {
-    NSArray *paths = [[notif userInfo] objectForKey: @"paths"];
-    NSString *reqId = [[notif userInfo] objectForKey: @"reqId"];
     if (!paths || [paths count] == 0) return;
 
     [NSApp unhide: nil];
@@ -1451,17 +1468,32 @@ static void puntaShowPuntaInfoPanel(NSDictionary *options)
     }
 
     if (reqId && [reqId length] > 0) {
-        NSString *ackPath = [puntaRuntimeDir() stringByAppendingPathComponent:
-                             [NSString stringWithFormat: @"drop_ack_%@.plist", reqId]];
-        NSDictionary *ack = [NSDictionary dictionaryWithObjectsAndKeys:
-            [NSNumber numberWithInt: (int)getpid()], @"pid",
-            [NSNumber numberWithBool: supported], @"supported",
-            [NSNumber numberWithUnsignedInteger: [paths count]], @"total",
-            [NSNumber numberWithUnsignedInteger: accepted], @"accepted",
-            failed, @"failed",
-            nil];
-        [ack writeToFile: ackPath atomically: YES];
+        unsigned long long myTicks = 0ULL;
+        char myState = '\0';
+        puntaReadProcStatAndTicks(getpid(), &myState, &myTicks);
+        NSString *rtDir = puntaRuntimeDir();
+        if (rtDir) {
+            NSString *ackPath = [rtDir stringByAppendingPathComponent:
+                                 [NSString stringWithFormat: @"drop_ack_%@.plist", reqId]];
+            NSDictionary *ack = [NSDictionary dictionaryWithObjectsAndKeys:
+                reqId, @"reqId",
+                [NSNumber numberWithInt: (int)getpid()], @"pid",
+                [NSNumber numberWithUnsignedLongLong: myTicks], @"startTicks",
+                [NSNumber numberWithBool: supported], @"supported",
+                [NSNumber numberWithUnsignedInteger: [paths count]], @"total",
+                [NSNumber numberWithUnsignedInteger: accepted], @"accepted",
+                failed, @"failed",
+                nil];
+            [ack writeToFile: ackPath atomically: YES];
+        }
     }
+}
+
+- (void) _onGlobalDropFiles: (NSNotification *)notif
+{
+    NSArray *paths = [[notif userInfo] objectForKey: @"paths"];
+    NSString *reqId = [[notif userInfo] objectForKey: @"reqId"];
+    [self _processDropPaths: paths forReqId: reqId];
 }
 
 - (void) _onMenuServerReady: (NSNotification *)notif

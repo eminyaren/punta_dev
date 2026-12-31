@@ -575,13 +575,21 @@ static BOOL puntaEjectMountPath(NSString *p)
     if (!p || [p isEqualToString: @"/"]) return NO;
     [[NSNotificationCenter defaultCenter] postNotificationName: @"PuntaWillEjectMount" object: p];
     NSString *qp = puntaShellQuote(p);
-    NSString *ejFile = [puntaRuntimeDir() stringByAppendingPathComponent: @"ejected_devs"];
-    NSString *qEj = puntaShellQuote(ejFile);
+    NSString *ejFile = puntaRuntimePath(@"ejected_devs");
+    NSString *recordEj = @"";
+    NSString *revertEj = @"";
+    if (ejFile) {
+        NSString *qEj = puntaShellQuote(ejFile);
+        recordEj = [NSString stringWithFormat:
+            @"if [ -n \"$DEV\" ]; then grep -qxF \"$DEV\" %@ 2>/dev/null || printf '%%s\\n' \"$DEV\" >> %@; fi; ",
+            qEj, qEj];
+        revertEj = [NSString stringWithFormat:
+            @"if [ -n \"$DEV\" ] && [ -f %@ ]; then grep -vxF \"$DEV\" %@ > %@.tmp 2>/dev/null && mv -f %@.tmp %@ || true; fi; ",
+            qEj, qEj, qEj, qEj, qEj];
+    }
     NSString *cmd = [NSString stringWithFormat:
         @"DEV=$(findmnt -no SOURCE --target %@ 2>/dev/null); "
-         "if [ -n \"$DEV\" ]; then "
-         "  grep -qxF \"$DEV\" %@ 2>/dev/null || printf '%%s\\n' \"$DEV\" >> %@; "
-         "fi; "
+         "%@"
          "if [ -n \"$DEV\" ] && command -v udisksctl >/dev/null 2>&1; then "
          "  udisksctl unmount -b \"$DEV\" --no-user-interaction >/dev/null 2>&1 || true; "
          "fi; "
@@ -598,12 +606,10 @@ static BOOL puntaEjectMountPath(NSString *p)
          "  fi; "
          "  exit 0; "
          "else "
-         "  if [ -n \"$DEV\" ] && [ -f %@ ]; then "
-         "    grep -vxF \"$DEV\" %@ > %@.tmp 2>/dev/null && mv -f %@.tmp %@ || true; "
-         "  fi; "
+         "  %@"
          "  exit 1; "
          "fi",
-         qp, qEj, qEj, qp, qp, qp, qp, qEj, qEj, qEj, qEj, qEj];
+         qp, recordEj, qp, qp, qp, qp, revertEj];
     int rc = system([cmd UTF8String]);
     if (rc == 0) {
         [[NSDistributedNotificationCenter defaultCenter]
@@ -625,11 +631,22 @@ static BOOL puntaHasExternalTargetAtScreenPoint(NSPoint sp)
     return puntaHasExternalDropTargetAtPoint(sp);
 }
 
-static BOOL puntaHandleExternalTargetDrop(NSArray *srcPaths, BOOL isDisk, NSPoint sp)
+static PuntaDropOutcome puntaHandleExternalTargetDropAtRootPoint(NSArray *srcPaths, BOOL isDisk, PuntaRootDropPoint pt)
 {
-    if (puntaHandleDockDropAtScreenPoint(srcPaths, isDisk, sp, puntaEjectMountPath)) return YES;
-    if (!isDisk && puntaHandleExternalAppDropAtScreenPoint(srcPaths, sp)) return YES;
-    return NO;
+    PuntaDropOutcome dockOut = puntaHandleDockDropAtRootPoint(srcPaths, isDisk, pt, puntaEjectMountPath);
+    if (dockOut != PuntaDropNoTarget) return dockOut;
+    if (!isDisk) {
+        return puntaHandleExternalAppDropAtRootPoint(srcPaths, pt);
+    }
+    return PuntaDropNoTarget;
+}
+
+static PuntaDropOutcome puntaHandleExternalTargetDrop(NSArray *srcPaths, BOOL isDisk, NSPoint sp)
+{
+    PuntaRootDropPoint pt;
+    pt.cocoaPt = sp;
+    puntaScreenPointToX11Root(sp, &pt.x11x, &pt.x11y);
+    return puntaHandleExternalTargetDropAtRootPoint(srcPaths, isDisk, pt);
 }
 
 static NSWindow *gDragGhostWin = nil;
@@ -1792,13 +1809,14 @@ static void closePuntaMenusDirect(void)
     isDraggingIcon = YES;
     NSMutableDictionary *it = [deskItems objectAtIndex: (NSUInteger)selectedIdx];
     NSString *dragKind = [it objectForKey: @"kind"];
-    NSPoint sp = [NSEvent mouseLocation];
+    PuntaRootDropPoint dropPt = puntaRootDropPointFromEvent(ev);
+    NSPoint sp = dropPt.cocoaPt;
 
     BOOL isDisk = (([dragKind isEqualToString: @"disk"] || [dragKind isEqualToString: @"share"]) &&
                    ![[it objectForKey: @"path"] isEqualToString: @"/"]);
-    BOOL overExternal = puntaHasExternalDropTargetAtPoint(sp);
+    BOOL overExternal = puntaHasExternalDropTargetAtRootPoint(dropPt);
     if (!overExternal && ([dragKind isEqualToString: @"file"] || [dragKind isEqualToString: @"folder"])) {
-        if (puntaFindInProcessDirectoryWindowAtPoint(sp, [self window]) != nil) {
+        if (puntaFindInProcessDirectoryWindowAtRootPoint(dropPt, [self window]) != nil) {
             overExternal = YES;
         }
     }
@@ -1939,17 +1957,24 @@ static void closePuntaMenusDirect(void)
         NSString *tKind = [targetIt objectForKey: @"kind"];
         NSString *tPath = [targetIt objectForKey: @"path"];
         if ([tKind isEqualToString: @"trash"]) {
-            BOOL anyMoved = NO;
+            NSUInteger moved = 0;
+            NSMutableArray *failed = [NSMutableArray array];
             NSUInteger pi;
             for (pi = 0; pi < [paths count]; pi++) {
-                if (puntaMoveToTrashPath([paths objectAtIndex: pi])) anyMoved = YES;
+                NSString *spth = [paths objectAtIndex: pi];
+                if (puntaMoveToTrashPath(spth)) {
+                    moved++;
+                } else {
+                    [failed addObject: (spth ? [spth lastPathComponent] : @"?")];
+                }
             }
-            if (anyMoved) [self reloadDesktopItems];
-            return anyMoved;
+            if (moved > 0) [self reloadDesktopItems];
+            if ([failed count] > 0) {
+                puntaReportPartialDropFailure(moved, [paths count], failed);
+            }
+            return YES; /* Target matched: never fall through to Desktop folder */
         } else if ([tPath hasSuffix: @".app"]) {
-            NSMutableArray *args = [NSMutableArray arrayWithObject: tPath];
-            [args addObjectsFromArray: paths];
-            [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp" arguments: args];
+            puntaDeliverDropToApp(tPath, nil, paths);
             return YES;
         } else if ([tKind isEqualToString: @"folder"] || [tKind isEqualToString: @"home"] ||
                    [tKind isEqualToString: @"share"] || [tKind isEqualToString: @"disk"]) {
@@ -1961,7 +1986,7 @@ static void closePuntaMenusDirect(void)
                     return YES;
                 }
             }
-            return NO;
+            return YES; /* Target matched: lock target */
         }
     }
     NSString *deskDir = [NSHomeDirectory() stringByAppendingPathComponent: @"Desktop"];
@@ -2008,7 +2033,7 @@ static void closePuntaMenusDirect(void)
     NSMutableDictionary *it = [deskItems objectAtIndex: (NSUInteger)selectedIdx];
     NSString *kind = [it objectForKey: @"kind"];
     NSString *src = [it objectForKey: @"path"];
-    NSPoint sp = [NSEvent mouseLocation];
+    PuntaRootDropPoint dropPt = puntaRootDropPointFromEvent(ev);
 
     BOOL isDisk = (([kind isEqualToString: @"disk"] || [kind isEqualToString: @"share"]) &&
                    src && ![src isEqualToString: @"/"]);
@@ -2031,22 +2056,30 @@ static void closePuntaMenusDirect(void)
         }
         if ([dragPaths count] == 0) [dragPaths addObject: src];
 
-        /* 0. Dock (Çöp / Uygulama / Pin) üzerine bırakıldı mı? */
-        if (puntaHandleDockDropAtScreenPoint(dragPaths, isDisk, sp, puntaEjectMountPath)) {
-            [self reloadDesktopItems];
+        /* 0. Dock (Çöp / Uygulama / Pin) üzerine bırakıldı mı? (P45-01 / P47-05: tek dondurulmuş olay noktası!) */
+        PuntaDropOutcome dockOut = puntaHandleDockDropAtRootPoint(dragPaths, isDisk, dropPt, puntaEjectMountPath);
+        if (dockOut != PuntaDropNoTarget) {
+            if (dockOut == PuntaDropCompleted || dockOut == PuntaDropPartial) {
+                [self reloadDesktopItems];
+            }
             return;
         }
 
         /* 1. Önce Z-sırasına göre en üstteki harici uygulama penceresini kontrol et */
-        if (!isDisk && puntaHandleExternalAppDropAtScreenPoint(dragPaths, sp)) {
-            [self reloadDesktopItems];
-            return;
+        if (!isDisk) {
+            PuntaDropOutcome extOut = puntaHandleExternalAppDropAtRootPoint(dragPaths, dropPt);
+            if (extOut != PuntaDropNoTarget) {
+                if (extOut == PuntaDropCompleted || extOut == PuntaDropPartial) {
+                    [self reloadDesktopItems];
+                }
+                return;
+            }
         }
 
         /* 1.5. Açık Finder penceresine (USB disk / klasör penceresi) bırakıldı mı? */
         PuntaTransferMode tMode = puntaTransferModeFromEvent(ev);
         if (!isDisk) {
-            NSWindow *fw = puntaFindInProcessDirectoryWindowAtPoint(sp, [self window]);
+            NSWindow *fw = puntaFindInProcessDirectoryWindowAtRootPoint(dropPt, [self window]);
             if (fw) {
                 id del = [fw delegate];
                 NSString *dstDir = [del currentDirectoryPath];
@@ -2055,8 +2088,8 @@ static void closePuntaMenusDirect(void)
                 if (anyOk) {
                     [del reloadCurrentDirectory];
                     [self reloadDesktopItems];
-                    return;
                 }
+                return; /* Locked to topmost Finder window; never fall through to desktop */
             }
         }
 
@@ -2075,23 +2108,27 @@ static void closePuntaMenusDirect(void)
                 if (isDisk) {
                     if (puntaEjectMountPath(src)) {
                         [self reloadDesktopItems];
-                        return;
                     }
-                    break;
-                }
-                BOOL anyMoved = NO;
-                NSUInteger pi;
-                for (pi = 0; pi < [dragPaths count]; pi++) {
-                    if (puntaMoveToTrashPath([dragPaths objectAtIndex: pi])) anyMoved = YES;
-                }
-                if (anyMoved) {
-                    [self reloadDesktopItems];
                     return;
                 }
+                NSUInteger moved = 0;
+                NSMutableArray *failed = [NSMutableArray array];
+                NSUInteger pi;
+                for (pi = 0; pi < [dragPaths count]; pi++) {
+                    NSString *spth = [dragPaths objectAtIndex: pi];
+                    if (puntaMoveToTrashPath(spth)) {
+                        moved++;
+                    } else {
+                        [failed addObject: (spth ? [spth lastPathComponent] : @"?")];
+                    }
+                }
+                if (moved > 0) [self reloadDesktopItems];
+                if ([failed count] > 0) {
+                    puntaReportPartialDropFailure(moved, [dragPaths count], failed);
+                }
+                return;
             } else if (!isDisk && [tPath hasSuffix: @".app"]) {
-                NSMutableArray *args = [NSMutableArray arrayWithObject: tPath];
-                [args addObjectsFromArray: dragPaths];
-                [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp" arguments: args];
+                puntaDeliverDropToApp(tPath, nil, dragPaths);
                 [self reloadDesktopItems];
                 return;
             } else if (!isDisk && ([tKind isEqualToString: @"folder"] || [tKind isEqualToString: @"home"] ||
@@ -2109,9 +2146,9 @@ static void closePuntaMenusDirect(void)
                                         userInfo: [NSDictionary dictionaryWithObjectsAndKeys:
                                             (lastDidCopy ? @"Copied" : @"Moved"), @"title",
                                             [NSString stringWithFormat: @"%@ -> %@", [src lastPathComponent], [targetIt objectForKey: @"title"]], @"message", nil]];
-                        return;
                     }
                 }
+                return;
             }
         }
     }
@@ -3398,9 +3435,10 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
     dropTargetIdx = -1;
 
     NSPoint winPt = [ev locationInWindow];
-    NSPoint sp = [[self window] convertBaseToScreen: winPt];
+    PuntaRootDropPoint dropPt = puntaRootDropPointFromEvent(ev);
+    NSPoint sp = dropPt.cocoaPt;
     NSDictionary *dragItem = [entries objectAtIndex: (NSUInteger)selectedIndex];
-    BOOL outsideWin = !NSPointInRect(sp, [[self window] frame]);
+    BOOL outsideWin = !puntaX11RootPointInWindow(dropPt, [self window]);
 
     PuntaFinderSidebar *sb = puntaFindSidebarInWindow([self window]);
     NSInteger sbIdx = sb ? [sb indexAtWindowPoint: winPt] : -1;
@@ -3455,7 +3493,8 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
     isDragging = NO;
     NSPoint winPt = [ev locationInWindow];
     NSPoint pt = [self convertPoint: winPt fromView: nil];
-    NSPoint sp = [NSEvent mouseLocation];
+    PuntaRootDropPoint dropPt = puntaRootDropPointFromEvent(ev);
+    NSPoint sp = dropPt.cocoaPt;
     NSDictionary *srcItem = [entries objectAtIndex: (NSUInteger)selectedIndex];
     NSString *srcPath = [srcItem objectForKey: @"fullPath"];
 
@@ -3510,18 +3549,23 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
         }
     }
 
-    /* 2. Önce Z-sırasına göre en üstteki Dock veya harici uygulama penceresini kontrol et */
-    if (!NSPointInRect(sp, [[self window] frame]) && puntaHandleExternalTargetDrop(dragPaths, NO, sp)) {
-        if (dv) [dv reloadDesktopItems];
-        if ([delegate respondsToSelector: @selector(actionRefresh:)]) {
-            [delegate performSelector: @selector(actionRefresh:) withObject: nil];
+    /* 2. Önce Z-sırasına göre en üstteki Dock veya harici uygulama penceresini kontrol et (P45-01 / P47-05: dondurulmuş olay noktası!) */
+    if (!puntaX11RootPointInWindow(dropPt, [self window])) {
+        PuntaDropOutcome extOut = puntaHandleExternalTargetDropAtRootPoint(dragPaths, NO, dropPt);
+        if (extOut != PuntaDropNoTarget) {
+            if (extOut == PuntaDropCompleted || extOut == PuntaDropPartial) {
+                if (dv) [dv reloadDesktopItems];
+                if ([delegate respondsToSelector: @selector(actionRefresh:)]) {
+                    [delegate performSelector: @selector(actionRefresh:) withObject: nil];
+                }
+            }
+            return;
         }
-        return;
     }
 
     /* 2.5. Başka bir açık Finder penceresine bırakıldı mı? */
-    if (!NSPointInRect(sp, [[self window] frame])) {
-        NSWindow *fw = puntaFindInProcessDirectoryWindowAtPoint(sp, [self window]);
+    if (!puntaX11RootPointInWindow(dropPt, [self window])) {
+        NSWindow *fw = puntaFindInProcessDirectoryWindowAtRootPoint(dropPt, [self window]);
         if (fw) {
             id del = [fw delegate];
             NSString *dstDir = [del currentDirectoryPath];
@@ -3567,9 +3611,7 @@ static NSArray *puntaLoadColumnEntries(NSString *dirPath)
         NSDictionary *dstItem = [entries objectAtIndex: (NSUInteger)dropIdx];
         NSString *dstDir = [dstItem objectForKey: @"fullPath"];
         if ([dstDir hasSuffix: @".app"]) {
-            NSMutableArray *args = [NSMutableArray arrayWithObject: dstDir];
-            [args addObjectsFromArray: dragPaths];
-            [NSTask launchedTaskWithLaunchPath: @"/usr/bin/openapp" arguments: args];
+            puntaDeliverDropToApp(dstDir, nil, dragPaths);
             [self setNeedsDisplay: YES];
             return;
         }
@@ -5105,7 +5147,7 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
     NSString *esc = puntaShellQuote(url);
     NSString *netDir = [NSHomeDirectory() stringByAppendingPathComponent: @"Network"];
     [[NSFileManager defaultManager] createDirectoryAtPath: netDir withIntermediateDirectories: YES attributes: nil error: NULL];
-    NSString *logPath = [puntaRuntimeDir() stringByAppendingPathComponent: @"mount.log"];
+    NSString *logPath = puntaRuntimePath(@"mount.log") ?: @"/dev/null";
 
     if (system("command -v gio >/dev/null 2>&1") == 0) {
         NSString *cmd = [NSString stringWithFormat: @"gio mount %@ >%@ 2>&1", esc, puntaShellQuote(logPath)];
@@ -6363,9 +6405,15 @@ static NSInteger compareFinderEntries(id a, id b, void *ctx)
 int main(int argc, const char **argv)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    NSString *lockStr = [puntaRuntimeDir() stringByAppendingPathComponent: @"lighthouse.lock"];
-    int lfd = open([lockStr UTF8String], O_CREAT | O_RDWR, 0600);
-    if (lfd >= 0 && flock(lfd, LOCK_EX | LOCK_NB) != 0) {
+    NSString *rtDir = puntaRuntimeDir();
+    NSString *lockStr = rtDir ? [rtDir stringByAppendingPathComponent: @"lighthouse.lock"] : nil;
+    int lfd = lockStr ? open([lockStr UTF8String], O_CREAT | O_RDWR, 0600) : -1;
+    if (lfd < 0) {
+        fprintf(stderr, "PuntaFinder: ERROR: Failed to open single-instance lock\n");
+        RELEASE(pool);
+        return 1;
+    }
+    if (flock(lfd, LOCK_EX | LOCK_NB) != 0) {
         if (argc > 1 && argv[1] && argv[1][0] == '/') {
             [[NSDistributedNotificationCenter defaultCenter]
                 postNotificationName: @"PuntaOpenPath"

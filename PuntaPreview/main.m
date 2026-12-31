@@ -92,7 +92,7 @@ static void punta_prev_segv(int sig)
     NSInteger currentIdx;
     NSString *currentPath;
 }
-- (void) openFileAtPath: (NSString *)path;
+- (BOOL) openFileAtPath: (NSString *)path;
 @end
 
 @implementation PuntaPreviewController
@@ -156,11 +156,11 @@ static void punta_prev_segv(int sig)
     }
 }
 
-- (void) openFileAtPath: (NSString *)path
+- (BOOL) openFileAtPath: (NSString *)path
 {
-    if (!path || ![[NSFileManager defaultManager] fileExistsAtPath: path]) return;
+    if (!path || ![[NSFileManager defaultManager] fileExistsAtPath: path]) return NO;
     NSImage *img = [[[NSImage alloc] initWithContentsOfFile: path] autorelease];
-    if (!img) return;
+    if (!img) return NO;
 
     [currentPath autorelease];
     currentPath = [path copy];
@@ -172,6 +172,7 @@ static void punta_prev_segv(int sig)
     [self onFit: nil];
     [window makeKeyAndOrderFront: nil];
     [NSApp activateIgnoringOtherApps: YES];
+    return YES;
 }
 
 - (void) _doOpenModal
@@ -260,11 +261,14 @@ static void punta_prev_segv(int sig)
     NSString *pr = puntaSelectCUPSPrinter(PUNTAL(@"Print Image", @"Print Image"));
     if (!pr || [pr length] == 0) return;
 
-    NSString *logPath = [puntaRuntimeDir() stringByAppendingPathComponent: @"print.log"];
-    NSString *cmd = [NSString stringWithFormat: @"lp -d %@ -- %@ >%@ 2>&1",
-        puntaShellQuote(pr), puntaShellQuote(currentPath), puntaShellQuote(logPath)];
+    NSString *logPath = puntaRuntimePath(@"print.log");
+    NSString *cmd = logPath
+        ? [NSString stringWithFormat: @"lp -d %@ -- %@ >%@ 2>&1",
+           puntaShellQuote(pr), puntaShellQuote(currentPath), puntaShellQuote(logPath)]
+        : [NSString stringWithFormat: @"lp -d %@ -- %@ >/dev/null 2>&1",
+           puntaShellQuote(pr), puntaShellQuote(currentPath)];
     if (system([cmd UTF8String]) != 0) {
-        NSString *err = [NSString stringWithContentsOfFile: logPath encoding: NSUTF8StringEncoding error: nil];
+        NSString *err = logPath ? [NSString stringWithContentsOfFile: logPath encoding: NSUTF8StringEncoding error: nil] : nil;
         NSRunAlertPanel(PUNTAL(@"Print Error", @"Print Error"), @"%@", PUNTAL(@"OK", @"OK"), nil, nil, (err ? err : PUNTAL(@"lp failed.", @"lp failed.")));
     }
 }
@@ -348,8 +352,7 @@ static void punta_prev_segv(int sig)
 
 - (BOOL) application: (NSApplication *)app openFile: (NSString *)filename
 {
-    [self openFileAtPath: filename];
-    return YES;
+    return [self openFileAtPath: filename];
 }
 
 - (void) actionNewWindow: (id)sender
